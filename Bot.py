@@ -87,7 +87,7 @@ def scan_markets():
                     if market.get("enableOrderBook") is not True:
             continue
 
-        if market.get("acceptingOrders") is not True:
+                if market.get("enableOrderBook") is not True:
             continue
 
         bitcoin_candidates += 1
