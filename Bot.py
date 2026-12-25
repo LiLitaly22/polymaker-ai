@@ -58,7 +58,6 @@ def scan_markets():
         page = get_json(
             f"{GAMMA}/markets?active=true&closed=false&limit=100&offset={offset}"
         )
-
         markets.extend(page)
 
         if len(page) < 100:
@@ -68,6 +67,7 @@ def scan_markets():
 
     opportunities = []
     bitcoin_candidates = 0
+    valid_binary_markets = 0
 
     for market in markets:
         question = market.get("question", "")
@@ -91,40 +91,47 @@ def scan_markets():
         tokens = parse_list(market.get("clobTokenIds"))
 
         if len(outcomes) != 2 or len(tokens) != 2:
+            print("Skipped invalid binary market:", question)
             continue
 
+        valid_binary_markets += 1
+
         try:
-            yes_index = next(
-                i for i, x in enumerate(outcomes)
-                if x.lower() == "yes"
-            )
-            no_index = next(
-                i for i, x in enumerate(outcomes)
-                if x.lower() == "no"
-            )
+            first = best_ask(tokens[0])
+            second = best_ask(tokens[1])
 
-            yes = best_ask(tokens[yes_index])
-            no = best_ask(tokens[no_index])
-
-            if yes is None or no is None:
+            if first is None or second is None:
+                print("No available asks:", question)
                 continue
 
-            pair_cost = yes[0] + no[0]
+            pair_cost = first[0] + second[0]
             edge = 1.0 - pair_cost
+
+            print(
+                "CHECKED:", question,
+                "|", outcomes[0], first[0],
+                "|", outcomes[1], second[0],
+                "| COST:", round(pair_cost, 4)
+            )
 
             if pair_cost <= MAX_PAIR_COST:
                 opportunities.append({
                     "question": question,
-                    "yes": yes[0],
-                    "no": no[0],
+                    "outcome_1": outcomes[0],
+                    "price_1": first[0],
+                    "outcome_2": outcomes[1],
+                    "price_2": second[0],
                     "cost": pair_cost,
                     "edge": edge
                 })
 
         except Exception as error:
-            print("Market skipped:", error)
+            print("Market error:", repr(error))
 
     print("Bitcoin short-term candidates:", bitcoin_candidates)
+    print("Valid binary markets:", valid_binary_markets)
 
     return opportunities
+
+
 
