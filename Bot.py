@@ -125,8 +125,15 @@ def scan_markets():
                     "edge": edge
                 })
 
-        except Exception as error:
-            print("Market error:", repr(error))
+                except Exception as error:
+            print("MARKET:", question)
+            print("OUTCOMES:", outcomes)
+            print("TOKEN IDS:", [str(t)[:25] for t in tokens])
+            print("ACTIVE:", market.get("active"))
+            print("CLOSED:", market.get("closed"))
+            print("ORDER BOOK ENABLED:", market.get("enableOrderBook"))
+            print("ACCEPTING ORDERS:", market.get("acceptingOrders"))
+            print("ERROR:", repr(error))
 
     print("Bitcoin short-term candidates:", bitcoin_candidates)
     print("Valid binary markets:", valid_binary_markets)
