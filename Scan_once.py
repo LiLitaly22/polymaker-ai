@@ -1,15 +1,16 @@
 
+
 import json
 import urllib.request
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com"
 
-def main():
-    print("POLYMAKER AI - MARKET DIAGNOSTIC")
-    print(datetime.now(timezone.utc).isoformat())
-
-    url = f"{GAMMA}/markets?active=true&closed=false&limit=500"
+def get_markets(offset):
+    url = (
+        f"{GAMMA}/markets"
+        f"?active=true&closed=false&limit=100&offset={offset}"
+    )
 
     request = urllib.request.Request(
         url,
@@ -17,21 +18,39 @@ def main():
     )
 
     with urllib.request.urlopen(request, timeout=20) as response:
-        markets = json.loads(response.read())
+        return json.loads(response.read())
 
-    print("\nTOTAL MARKETS RECEIVED:", len(markets))
+def main():
+    print("POLYMAKER AI - PAGINATION DIAGNOSTIC")
+    print(datetime.now(timezone.utc).isoformat())
 
-    btc_markets = []
+    all_btc = []
+    total = 0
 
-    for market in markets:
-        question = market.get("question", "")
-        slug = market.get("slug", "")
-        description = (question + " " + slug).lower()
+    for offset in range(0, 2000, 100):
+        try:
+            markets = get_markets(offset)
+            total += len(markets)
 
-        if "bitcoin" in description or "btc" in description:
-            btc_markets.append(market)
+            print("PAGE", offset // 100 + 1, "MARKETS:", len(markets))
 
-    print("BITCOIN/BTC MARKETS:", len(btc_markets))
+            for market in markets:
+                question = market.get("question", "")
+                slug = market.get("slug", "")
+                description = (question + " " + slug).lower()
+
+                if "bitcoin" in description or "btc" in description:
+                    all_btc.append(market)
+
+            if len(markets) < 100:
+                break
+
+        except Exception as error:
+            print("PAGE ERROR:", offset, error)
+            break
+
+    print("\nTOTAL MARKETS CHECKED:", total)
+    print("BITCOIN/BTC MARKETS FOUND:", len(all_btc))
 
     time_words = [
         "5m", "15m",
@@ -40,25 +59,26 @@ def main():
         "5 min", "15 min"
     ]
 
-    time_matches = [
-        m for m in btc_markets
+    matches = [
+        m for m in all_btc
         if any(word in (
             m.get("question", "") + " " + m.get("slug", "")
         ).lower() for word in time_words)
     ]
 
-    print("BITCOIN MARKETS MATCHING OLD TIME FILTER:", len(time_matches))
+    print("MATCHING OLD TIME FILTER:", len(matches))
 
-    print("\n--- FIRST 30 BITCOIN MARKETS ---")
+    print("\n--- BITCOIN MARKET RESULTS ---")
 
-    for market in btc_markets[:30]:
+    for market in all_btc[:50]:
         print("\nQUESTION:", market.get("question"))
         print("SLUG:", market.get("slug"))
         print("OUTCOMES:", market.get("outcomes"))
         print("TOKEN IDS:", market.get("clobTokenIds"))
 
-    print("\nDIAGNOSTIC FINISHED")
+    print("\nPAGINATION DIAGNOSTIC FINISHED")
 
 if __name__ == "__main__":
     main()
+
 
