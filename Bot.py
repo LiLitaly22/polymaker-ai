@@ -77,14 +77,14 @@ def scan_markets():
     for page in range(MAX_PAGES):
         offset = page * PAGE_SIZE
 
-    start_time = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    end_time = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
+        start_time = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_time = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    url = (
+        url = (
         f"{GAMMA}/markets?active=true&closed=false"
         f"&end_date_min={start_time}&end_date_max={end_time}"
         f"&limit=100&offset={offset}"
-    )
+        )
 
         try:
             markets = get_json(url)
