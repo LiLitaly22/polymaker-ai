@@ -20,7 +20,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r Requirements.txt
 
       - name: Run market scanner
-        run: python scan_once.py
+        run: python Scan_once.py
