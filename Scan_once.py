@@ -1,6 +1,6 @@
 import json
 from datetime import datetime, timezone
-from bot import scan_markets
+from Bot import scan_markets
 
 def main():
     print("POLYMAKER AI - ONE TIME SCAN")
