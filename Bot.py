@@ -125,7 +125,7 @@ def scan_markets():
                     "edge": edge
                 })
 
-                except Exception as error:
+        except Exception as error:
             print("MARKET:", question)
             print("OUTCOMES:", outcomes)
             print("TOKEN IDS:", [str(t)[:25] for t in tokens])
