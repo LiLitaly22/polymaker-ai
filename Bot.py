@@ -50,19 +50,30 @@ def best_ask(token_id):
     return min(valid) if valid else None
 
 
+
 def scan_markets():
-    markets = get_json(
-        f"{GAMMA}/markets?active=true&closed=false&limit=500"
-    )
+    markets = []
+
+    for offset in range(0, 2000, 100):
+        page = get_json(
+            f"{GAMMA}/markets?active=true&closed=false&limit=100&offset={offset}"
+        )
+
+        markets.extend(page)
+
+        if len(page) < 100:
+            break
+
+    print("Total markets scanned:", len(markets))
 
     opportunities = []
+    bitcoin_candidates = 0
 
     for market in markets:
         question = market.get("question", "")
         slug = market.get("slug", "")
         description = (question + " " + slug).lower()
 
-        
         if not any(x in description for x in ["bitcoin", "btc"]):
             continue
 
@@ -74,6 +85,7 @@ def scan_markets():
         ]):
             continue
 
+        bitcoin_candidates += 1
 
         outcomes = parse_list(market.get("outcomes"))
         tokens = parse_list(market.get("clobTokenIds"))
@@ -112,43 +124,7 @@ def scan_markets():
         except Exception as error:
             print("Market skipped:", error)
 
+    print("Bitcoin short-term candidates:", bitcoin_candidates)
+
     return opportunities
 
-
-def main():
-    print("=" * 45)
-    print("        POLYMAKER AI")
-    print("        PAPER SCANNER")
-    print("=" * 45)
-    print("LIVE DATA | NO REAL ORDERS")
-    print("Maximum pair cost:", MAX_PAIR_COST)
-
-    while RUNNING:
-        try:
-            print("\nScanning:", datetime.now(
-                timezone.utc
-            ).strftime("%H:%M:%S UTC"))
-
-            results = scan_markets()
-
-            if not results:
-                print("No qualifying opportunities found.")
-
-            for item in results:
-                print("\nOPPORTUNITY FOUND")
-                print(item["question"])
-                print("YES:", item["yes"])
-                print("NO:", item["no"])
-                print("PAIR COST:", round(item["cost"], 4))
-                print("GROSS EDGE:", round(item["edge"], 4))
-
-            print("\nScan complete.")
-
-        except Exception as error:
-            print("Scanner error:", error)
-
-        time.sleep(POLL_SECONDS)
-
-
-if __name__ == "__main__":
-    main()
