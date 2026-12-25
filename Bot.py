@@ -67,7 +67,7 @@ def scan_markets():
 
         url = (
             f"{GAMMA}/events?active=true&closed=false"
-            f"&order=volume_24hr&ascending=false&limit=100&offset={offset}"
+            f"&order=volume24hr&ascending=false&limit=100&offset={offset}"
         )
 
         try:
