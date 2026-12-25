@@ -83,11 +83,10 @@ def scan_markets():
             "5 minute", "15 minute",
             "5 min", "15 min"
         ]):
-            continue
-                    if market.get("enableOrderBook") is not True:
+        if market.get("enableOrderBook") is not True:
             continue
 
-                if market.get("enableOrderBook") is not True:
+        if market.get("acceptingOrders") is not True:
             continue
 
         bitcoin_candidates += 1
