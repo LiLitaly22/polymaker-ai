@@ -80,7 +80,7 @@ def scan_markets():
         url = (
             f"{GAMMA}/markets"
             f"?active=true&closed=false"
-            f"&limit={PAGE_SIZE}&offset={offset}"
+            f"&order=endDate&ascending=true&limit={PAGE_SIZE}&offset={offset}"
         )
 
         try:
