@@ -1,23 +1,22 @@
 
+
 import json
-import time
 import urllib.request
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 
-POLL_SECONDS = 15
 MAX_PAIR_COST = 0.965
-RUNNING = True
+MAX_EVENT_PAGES = 20
 
 
 def get_json(url):
-    req = urllib.request.Request(
+    request = urllib.request.Request(
         url,
         headers={"User-Agent": "PolyMakerAI/1.0"}
     )
-    with urllib.request.urlopen(req, timeout=15) as response:
+    with urllib.request.urlopen(request, timeout=20) as response:
         return json.loads(response.read())
 
 
@@ -32,82 +31,119 @@ def parse_list(value):
     return []
 
 
-def best_ask(token_id):
-    data = get_json(
-        f"{CLOB}/book?token_id={token_id}"
-    )
-    asks = data.get("asks", [])
-
-    if not asks:
+def parse_date(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, TypeError, AttributeError):
         return None
 
+
+def best_ask(token_id):
+    book = get_json(f"{CLOB}/book?token_id={token_id}")
+    asks = book.get("asks", [])
+
     valid = [
-        (float(x["price"]), float(x["size"]))
-        for x in asks
-        if float(x.get("size", 0)) > 0
+        (float(level["price"]), float(level["size"]))
+        for level in asks
+        if float(level.get("size", 0)) > 0
     ]
 
-    return min(valid) if valid else None
-
+    return min(valid, key=lambda item: item[0]) if valid else None
 
 
 def scan_markets():
-    markets = []
+    now = datetime.now(timezone.utc)
+    found_events = 0
+    seen_markets = set()
+    candidates = []
+    opportunities = []
 
-    for offset in range(0, 2000, 100):
-        page = get_json(
-            f"{GAMMA}/markets?active=true&closed=false&limit=100&offset={offset}"
+    print("Searching newest active Polymarket events...")
+
+    for page_number in range(MAX_EVENT_PAGES):
+        offset = page_number * 100
+
+        url = (
+            f"{GAMMA}/events?active=true&closed=false"
+            f"&order=startDate&ascending=false&limit=100&offset={offset}"
         )
-        markets.extend(page)
 
-        if len(page) < 100:
+        try:
+            events = get_json(url)
+        except Exception as error:
+            print("Event page error:", offset, repr(error))
             break
 
-    print("Total markets scanned:", len(markets))
+        if not events:
+            break
 
-    opportunities = []
-    bitcoin_candidates = 0
-    valid_binary_markets = 0
+        found_events += len(events)
 
-    for market in markets:
-        question = market.get("question", "")
-        slug = market.get("slug", "")
-        description = (question + " " + slug).lower()
+        for event in events:
+            event_title = event.get("title", "")
 
-        if not any(x in description for x in ["bitcoin", "btc"]):
-            continue
+            for market in event.get("markets", []) or []:
+                market_id = str(
+                    market.get("id") or market.get("conditionId") or ""
+                )
 
-        if not any(x in description for x in [
-            "5m", "15m",
-            "5-minute", "15-minute",
-            "5 minute", "15 minute",
-            "5 min", "15 min"
-        ]):
-            continue
-            
-        if market.get("enableOrderBook") is not True:
-            continue
+                if market_id and market_id in seen_markets:
+                    continue
 
-        if market.get("acceptingOrders") is not True:
-            continue
+                if market_id:
+                    seen_markets.add(market_id)
 
-        bitcoin_candidates += 1
+                question = market.get("question", "") or event_title
+                slug = market.get("slug", "")
 
-        outcomes = parse_list(market.get("outcomes"))
-        tokens = parse_list(market.get("clobTokenIds"))
+                description = (
+                    question + " " + slug + " " + event_title
+                ).lower()
 
-        if len(outcomes) != 2 or len(tokens) != 2:
-            print("Skipped invalid binary market:", question)
-            continue
+                if "bitcoin" not in description and "btc" not in description:
+                    continue
 
-        valid_binary_markets += 1
+                if "up or down" not in description:
+                    continue
 
+                if market.get("enableOrderBook") is not True:
+                    continue
+
+                if market.get("acceptingOrders") is False:
+                    continue
+
+                end_date = parse_date(
+                    market.get("endDate") or event.get("endDate")
+                )
+
+                if end_date and end_date <= now:
+                    continue
+
+                outcomes = parse_list(market.get("outcomes"))
+                tokens = parse_list(market.get("clobTokenIds"))
+
+                if len(outcomes) != 2 or len(tokens) != 2:
+                    print("Unexpected outcomes:", question)
+                    continue
+
+                candidates.append((question, outcomes, tokens))
+
+        if len(events) < 100:
+            break
+
+    print("Active events checked:", found_events)
+    print("Unique markets checked:", len(seen_markets))
+    print("Open Bitcoin Up/Down candidates:", len(candidates))
+
+    for question, outcomes, tokens in candidates:
         try:
             first = best_ask(tokens[0])
             second = best_ask(tokens[1])
 
             if first is None or second is None:
-                print("No available asks:", question)
+                print("No asks currently posted:", question)
                 continue
 
             pair_cost = first[0] + second[0]
@@ -117,7 +153,7 @@ def scan_markets():
                 "CHECKED:", question,
                 "|", outcomes[0], first[0],
                 "|", outcomes[1], second[0],
-                "| COST:", round(pair_cost, 4)
+                "| PAIR COST:", round(pair_cost, 4)
             )
 
             if pair_cost <= MAX_PAIR_COST:
@@ -128,23 +164,29 @@ def scan_markets():
                     "outcome_2": outcomes[1],
                     "price_2": second[0],
                     "cost": pair_cost,
-                    "edge": edge
+                    "gross_edge": edge
                 })
 
         except Exception as error:
-            print("MARKET:", question)
-            print("OUTCOMES:", outcomes)
-            print("TOKEN IDS:", [str(t)[:25] for t in tokens])
-            print("ACTIVE:", market.get("active"))
-            print("CLOSED:", market.get("closed"))
-            print("ORDER BOOK ENABLED:", market.get("enableOrderBook"))
-            print("ACCEPTING ORDERS:", market.get("acceptingOrders"))
-            print("ERROR:", repr(error))
+            print("Order book unavailable:", question, repr(error))
 
-    print("Bitcoin short-term candidates:", bitcoin_candidates)
-    print("Valid binary markets:", valid_binary_markets)
+    print("Qualifying paper opportunities:", len(opportunities))
 
     return opportunities
+
+
+def main():
+    print("POLYMAKER AI - READ-ONLY PAPER SCANNER")
+    print("No real orders will be placed.")
+
+    results = scan_markets()
+
+    print(json.dumps(results, indent=2))
+    print("SCAN FINISHED")
+
+
+if __name__ == "__main__":
+    main()
 
 
 
