@@ -77,7 +77,7 @@ def scan_markets():
     for page in range(MAX_PAGES):
         offset = page * PAGE_SIZE
 
-        start_time = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    start_time = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     end_time = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     url = (
