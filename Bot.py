@@ -62,16 +62,18 @@ def scan_markets():
         slug = market.get("slug", "")
         description = (question + " " + slug).lower()
 
-        if "bitcoin" not in description:
+        
+        if not any(x in description for x in ["bitcoin", "btc"]):
             continue
 
         if not any(x in description for x in [
-    "5m", "15m",
-    "5-minute", "15-minute",
-    "5 minute", "15 minute",
-    "5 min", "15 min"
-]):
-    continue
+            "5m", "15m",
+            "5-minute", "15-minute",
+            "5 minute", "15 minute",
+            "5 min", "15 min"
+        ]):
+            continue
+
 
         outcomes = parse_list(market.get("outcomes"))
         tokens = parse_list(market.get("clobTokenIds"))
