@@ -22,6 +22,16 @@ class ScannerHelperTests(unittest.TestCase):
             Bot.get_json = lambda url, value=book: value
             self.assertIsNone(Bot.best_ask("token"))
 
+    def test_best_ask_rejects_boolean_price_and_size(self):
+        Bot.get_json = lambda url: {
+            "asks": [
+                {"price": True, "size": 2},
+                {"price": 0.4, "size": True},
+                {"price": 0.5, "size": 3},
+            ]
+        }
+        self.assertEqual(Bot.best_ask("token"), (0.5, 3.0))
+
     def test_best_ask_skips_malformed_levels(self):
         Bot.get_json = lambda url: {"asks": [None, {}, {"price": 0.5}]}
         self.assertIsNone(Bot.best_ask("token"))
