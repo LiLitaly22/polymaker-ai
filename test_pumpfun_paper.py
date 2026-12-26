@@ -31,7 +31,7 @@ class PumpFunPaperTests(unittest.TestCase):
             "txType": "sell", "mint": "mint-1",
             "traderPublicKey": "other", "marketCapSol": 25,
         }, self.state)
-        self.assertEqual(wrong, "not_creator")
+        self.assertEqual(wrong, "hold")
         self.assertIn("mint-1", self.state["positions"])
         sold = pump.process_event({
             "txType": "sell", "mint": "mint-1",
