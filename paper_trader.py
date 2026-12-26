@@ -317,6 +317,10 @@ def process_opportunities(opportunities, market_fetcher=None):
     performance = paper_performance_summary(state)
     print("REALIZED PAPER P&L USD:", performance["realized_pnl"])
     print("SETTLED PAPER TRADES:", performance["settled_trades"])
+    print("WINNING PAPER TRADES:", performance["winning_trades"])
+    print("LOSING PAPER TRADES:", performance["losing_trades"])
+    print("BREAKEVEN PAPER TRADES:", performance["breakeven_trades"])
+    print("PAPER WIN RATE PERCENT:", performance["win_rate_percent"])
     print("OPEN PAPER POSITIONS:", performance["open_positions"])
     print("NOTE: Simulated top-of-book fills are estimates, not confirmed executions.")
     return state
