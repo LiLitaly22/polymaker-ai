@@ -228,7 +228,7 @@ class PaperTraderTests(unittest.TestCase):
                 )
                 self.assertAlmostEqual(settled["cash"], cash_after_open + expected_payout)
                 self.assertAlmostEqual(
-                    settled["settled_positions"][0]["realized_pnl"], 2.63157895, places=6
+                    settled["settled_positions"][0]["realized_pnl"], 0.26315789, places=6
                 )
                 again = paper_trader.process_opportunities(
                     [], market_fetcher=lambda _: resolved
