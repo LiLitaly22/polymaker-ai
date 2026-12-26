@@ -1513,6 +1513,30 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(summary["settled_trades"], 0)
         self.assertEqual(summary["open_positions"], 1)
 
+    def test_performance_summary_counts_breakeven_and_zero_trade_rate(self):
+        state = {
+            "cash": 1000.0,
+            "positions": {},
+            "settled_positions": [
+                {"realized_pnl": 0.0},
+                {"realized_pnl": 0.0},
+            ],
+        }
+        summary = paper_trader.paper_performance_summary(state)
+        self.assertEqual(summary["breakeven_trades"], 2)
+        self.assertEqual(summary["winning_trades"], 0)
+        self.assertEqual(summary["losing_trades"], 0)
+        self.assertEqual(summary["win_rate_percent"], 0.0)
+
+    def test_performance_summary_has_zero_rate_when_no_trades_settle(self):
+        summary = paper_trader.paper_performance_summary({
+            "cash": 1000.0,
+            "positions": {},
+            "settled_positions": [],
+        })
+        self.assertEqual(summary["settled_trades"], 0)
+        self.assertEqual(summary["win_rate_percent"], 0.0)
+
     def test_performance_summary_rejects_invalid_settlement_profit(self):
         for value in (True, float("nan"), float("inf"), "bad", None):
             with self.subTest(value=value):
