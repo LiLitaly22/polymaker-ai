@@ -885,5 +885,35 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(state.get("settled_positions", []), [])
 
 
+    def test_zero_share_or_zero_cost_position_is_not_settled(self):
+        for shares, cost in ((0, 0), (50, 0), (0, 10)):
+            state = {
+                "cash": 950.0,
+                "positions": {
+                    "market-zero-accounting": {
+                        "shares_each": shares,
+                        "cost": cost,
+                        "outcome_1": "Up",
+                        "outcome_2": "Down"
+                    }
+                },
+                "trades": [],
+                "seen_markets": ["market-zero-accounting"]
+            }
+            resolved = {
+                "closed": True,
+                "outcomes": '["Up", "Down"]',
+                "outcomePrices": '["1", "0"]'
+            }
+            with self.subTest(shares=shares, cost=cost):
+                count = paper_trader.settle_resolved_positions(
+                    state, market_fetcher=lambda _: resolved
+                )
+                self.assertEqual(count, 0)
+                self.assertIn("market-zero-accounting", state["positions"])
+                self.assertEqual(state["cash"], 950.0)
+                self.assertEqual(state.get("settled_positions", []), [])
+
+
 if __name__ == "__main__":
     unittest.main()
