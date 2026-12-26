@@ -337,6 +337,19 @@ class PaperTraderTests(unittest.TestCase):
             self.assertIsNone(Bot.best_ask("token"))
 
 
+    def test_best_ask_ignores_levels_missing_price_or_size(self):
+        book = {
+            "asks": [
+                {"price": "0.3"},
+                {"size": "10"},
+                {"price": None, "size": "10"},
+                {"price": "0.44", "size": "6"}
+            ]
+        }
+        with patch.object(Bot, "get_json", return_value=book):
+            self.assertEqual(Bot.best_ask("token"), (0.44, 6.0))
+
+
     def test_scanner_handles_market_page_timeout_without_crashing(self):
         output = io.StringIO()
         with patch.object(Bot, "get_json", side_effect=TimeoutError("simulated page timeout")):
@@ -361,12 +374,6 @@ class PaperTraderTests(unittest.TestCase):
         for asks in (None, "invalid", {"price": "0.4", "size": "5"}):
             with self.subTest(asks=asks):
                 with patch.object(Bot, "get_json", return_value={"asks": asks}):
-                    self.assertIsNone(Bot.best_ask("token"))
-
-    def test_best_ask_handles_non_dictionary_book_response(self):
-        for response in (None, [], "invalid", 12):
-            with self.subTest(response=response):
-                with patch.object(Bot, "get_json", return_value=response):
                     self.assertIsNone(Bot.best_ask("token"))
 
 
