@@ -213,9 +213,17 @@ def paper_performance_summary(state):
     realized_pnl = round(sum(realized_values), 8)
     if not math.isfinite(realized_pnl):
         raise ValueError("Paper realized P&L total is not finite")
+    wins = sum(value > 0 for value in realized_values)
+    losses = sum(value < 0 for value in realized_values)
+    breakeven = len(realized_values) - wins - losses
+    win_rate = round((wins / len(realized_values)) * 100, 2) if realized_values else 0.0
     return {
         "realized_pnl": realized_pnl,
         "settled_trades": len(realized_values),
+        "winning_trades": wins,
+        "losing_trades": losses,
+        "breakeven_trades": breakeven,
+        "win_rate_percent": win_rate,
         "open_positions": len(state.get("positions", {})),
         "cash": round(float(state["cash"]), 8),
     }
