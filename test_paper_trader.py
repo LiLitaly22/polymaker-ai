@@ -175,6 +175,46 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("market-mismatch", state["positions"])
         self.assertEqual(state["cash"], 950.0)
 
+    def test_settlement_api_error_keeps_position_open(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-api-error": {
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": []
+        }
+        def fail_fetch(_):
+            raise TimeoutError("simulated API timeout")
+        count = paper_trader.settle_resolved_positions(state, market_fetcher=fail_fetch)
+        self.assertEqual(count, 0)
+        self.assertIn("market-api-error", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+
+    def test_rejects_zero_or_negative_available_liquidity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                for index, size in enumerate((0, -1)):
+                    opportunity = {
+                        "market_id": f"no-liquidity-{index}",
+                        "price_1": 0.4,
+                        "price_2": 0.5,
+                        "size_1": size,
+                        "size_2": 100
+                    }
+                    state = paper_trader.process_opportunities(
+                        [opportunity], market_fetcher=lambda _: {"closed": False}
+                    )
+                    self.assertNotIn(opportunity["market_id"], state["positions"])
+                self.assertEqual(state["trades"], [])
+                self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
     def test_rejects_non_finite_and_out_of_range_market_values(self):
         invalid_values = [
             {"price_1": float("nan"), "price_2": 0.4},
