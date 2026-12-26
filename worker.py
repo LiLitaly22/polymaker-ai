@@ -11,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from Bot import scan_markets
 from paper_trader import process_opportunities
 from pumpfun_paper import start_monitor
+from wallet_preflight import validate_wallet_configuration
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -18,10 +19,26 @@ class HealthHandler(BaseHTTPRequestHandler):
         if self.path != "/health":
             self.send_error(404)
             return
+        try:
+            wallets = validate_wallet_configuration()
+            wallet_status = {
+                "configured": wallets["configured"],
+                "paper_only": wallets["paper_only"],
+                "live_execution_enabled": wallets["live_execution_enabled"],
+                "missing_variables": wallets["missing_variables"],
+            }
+        except Exception as error:
+            wallet_status = {
+                "configured": False,
+                "paper_only": True,
+                "live_execution_enabled": False,
+                "configuration_error": str(error),
+            }
         body = json.dumps({
             "status": "ok",
             "mode": "paper",
             "live_orders_enabled": False,
+            "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": bool(os.environ.get("PUMPPORTAL_API_KEY", "").strip()),
         }).encode("utf-8")
         self.send_response(200)
