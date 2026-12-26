@@ -122,6 +122,59 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("market-4", state["positions"])
         self.assertEqual(state["cash"], 950.0)
 
+    def test_settles_when_api_outcome_order_is_reversed(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-reversed": {
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": []
+        }
+        resolved = {
+            "closed": True,
+            "outcomes": '["Down", "Up"]',
+            "outcomePrices": '["0", "1"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: resolved
+        )
+        self.assertEqual(count, 1)
+        settled = state["settled_positions"][0]
+        self.assertEqual(settled["final_outcome_prices"], [1.0, 0.0])
+        self.assertEqual(state["cash"], 1000.0)
+
+    def test_does_not_settle_when_outcome_labels_do_not_match(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-mismatch": {
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": []
+        }
+        resolved = {
+            "closed": True,
+            "outcomes": '["Yes", "No"]',
+            "outcomePrices": '["1", "0"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: resolved
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-mismatch", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+
     def test_rejects_non_finite_and_out_of_range_market_values(self):
         invalid_values = [
             {"price_1": float("nan"), "price_2": 0.4},
