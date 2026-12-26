@@ -39,9 +39,10 @@ def parse_date(value):
     if not value:
         return None
     try:
-        return datetime.fromisoformat(
-            value.replace("Z", "+00:00")
-        )
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
     except Exception:
         return None
 
@@ -153,7 +154,11 @@ def scan_markets():
             outcomes = parse_list(market.get("outcomes"))
             tokens = parse_list(market.get("clobTokenIds"))
 
-            if len(outcomes) != 2 or len(tokens) != 2:
+            if (not isinstance(outcomes, list) or not isinstance(tokens, list)
+                    or len(outcomes) != 2 or len(tokens) != 2
+                    or not all(isinstance(value, str) and value.strip() for value in outcomes)
+                    or not all(isinstance(value, str) and value.strip() for value in tokens)
+                    or len(set(outcomes)) != 2 or len(set(tokens)) != 2):
                 continue
 
             tradable_markets += 1
