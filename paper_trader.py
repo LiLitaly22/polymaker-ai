@@ -197,7 +197,23 @@ def settle_resolved_positions(state, market_fetcher=None):
 
 def paper_performance_summary(state):
     """Summarize realized paper P&L without counting open positions as profit."""
+    if not isinstance(state, dict):
+        raise ValueError("Paper account state must be an object")
+    cash_value = state.get("cash")
+    if isinstance(cash_value, bool):
+        raise ValueError("Paper account cash must be a finite nonnegative number")
+    try:
+        cash = float(cash_value)
+    except (TypeError, ValueError):
+        raise ValueError("Paper account cash must be a finite nonnegative number")
+    if not math.isfinite(cash) or cash < 0:
+        raise ValueError("Paper account cash must be a finite nonnegative number")
+    positions = state.get("positions", {})
+    if not isinstance(positions, dict):
+        raise ValueError("Paper open positions must be an object")
     settled = state.get("settled_positions", [])
+    if not isinstance(settled, list):
+        raise ValueError("Paper settlement history must be a list")
     realized_values = []
     for position in settled:
         if not isinstance(position, dict) or isinstance(position.get("realized_pnl"), bool):
@@ -224,8 +240,8 @@ def paper_performance_summary(state):
         "losing_trades": losses,
         "breakeven_trades": breakeven,
         "win_rate_percent": win_rate,
-        "open_positions": len(state.get("positions", {})),
-        "cash": round(float(state["cash"]), 8),
+        "open_positions": len(positions),
+        "cash": round(cash, 8),
     }
 
 def process_opportunities(opportunities, market_fetcher=None):
