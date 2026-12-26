@@ -68,6 +68,27 @@ class PumpFunPaperTests(unittest.TestCase):
             self.assertEqual(loaded["cash_sol"], 1.0)
             self.assertEqual(loaded["positions"], {})
 
+    def test_recovers_legacy_multi_position_state_and_archives_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "paper.json")
+            legacy = pump._new_state()
+            legacy["cash_sol"] = 0.0
+            legacy["positions"] = {
+                f"mint-{i}": {"mint": f"mint-{i}", "status": "paper_open"}
+                for i in range(100)
+            }
+            legacy["trades"] = [{"status": "paper_sold", "realized_pnl_sol": 0.1}]
+            legacy["creator_wallets"] = [f"creator-{i}" for i in range(100)]
+            pump.save_state(legacy, path)
+
+            recovered = pump.load_state(path)
+
+            self.assertEqual(recovered["positions"], {})
+            self.assertEqual(recovered["cash_sol"], pump.STARTING_CASH_SOL)
+            self.assertEqual(recovered["creator_wallets"], [])
+            self.assertEqual(len(recovered["trades"]), 1)
+            self.assertEqual(len(list(Path(directory).glob("paper.json.legacy-*.json"))), 1)
+
     def test_take_profit_at_50_percent_closes_on_any_token_trade(self):
         pump.process_event({
             "txType": "create", "mint": "mint-tp",
