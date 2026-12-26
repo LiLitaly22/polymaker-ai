@@ -52,6 +52,16 @@ class LiveTradingPreflightTests(unittest.TestCase):
                 with self.assertRaises(LiveTradingConfigurationError):
                     validate_live_trading_config(env)
 
+    def test_order_limit_cannot_exceed_daily_loss_limit(self):
+        env = {
+            "POLYMARKET_LIVE_TRADING_ENABLED": "true",
+            "POLYMARKET_LIVE_KILL_SWITCH": "false",
+            "POLYMARKET_MAX_ORDER_USD": "10",
+            "POLYMARKET_MAX_DAILY_LOSS_USD": "5",
+        }
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_live_trading_config(env)
+
     def test_valid_explicit_limits_are_returned(self):
         env = {
             "POLYMARKET_LIVE_TRADING_ENABLED": "true",
