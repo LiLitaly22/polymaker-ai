@@ -63,6 +63,24 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(state["seen_markets"], ["market-whitespace"])
 
 
+    def test_paper_trader_skips_whitespace_only_market_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "   ",
+                "price_1": 0.47,
+                "price_2": 0.48,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities([opportunity])
+                self.assertEqual(state["trades"], [])
+                self.assertEqual(state["positions"], {})
+                self.assertEqual(state["seen_markets"], [])
+                self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
+
     def test_rejects_pair_above_cost_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
