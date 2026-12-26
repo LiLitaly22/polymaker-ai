@@ -15,6 +15,9 @@ from Bot import scan_markets
 from paper_trader import process_opportunities
 from pumpfun_paper import start_monitor
 from wallet_preflight import validate_wallet_configuration
+from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
+
+wallet_links = WalletLinkManager()
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -22,6 +25,9 @@ class HealthHandler(BaseHTTPRequestHandler):
         # Ignore query strings and normalize trailing slashes so mobile link wrappers
         # cannot turn a valid /connect request into a false 404.
         request_path = urlsplit(self.path).path.rstrip("/") or "/"
+        if request_path == "/api/wallet/status":
+            self._send_json(200, wallet_links.status())
+            return
         if request_path == "/connect":
             try:
                 page = Path(__file__).with_name("wallet_connect.html").read_bytes()
@@ -68,6 +74,44 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_json(self, status, payload):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        request_path = urlsplit(self.path).path.rstrip("/") or "/"
+        if request_path not in ("/api/wallet/challenge", "/api/wallet/verify"):
+            self._send_json(404, {"error": "Not found."})
+            return
+        if self.headers.get("Origin") != PUBLIC_ORIGIN:
+            self._send_json(403, {"error": "Request origin not allowed."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 1 or length > 8192:
+                raise WalletLinkError("Invalid request size.")
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise WalletLinkError("Invalid request.")
+            if request_path.endswith("/challenge"):
+                result = wallet_links.challenge(payload.get("chain"), payload.get("address"))
+            else:
+                result = wallet_links.verify(
+                    payload.get("chain"), payload.get("address"),
+                    payload.get("nonce"), payload.get("signature")
+                )
+            self._send_json(200, result)
+        except (WalletLinkError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+            self._send_json(400, {"error": str(error)})
+        except Exception:
+            self._send_json(500, {"error": "Wallet verification failed safely. Please retry."})
 
     def log_message(self, format, *args):
         return
