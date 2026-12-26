@@ -94,6 +94,14 @@ class LiveTradingPreflightTests(unittest.TestCase):
         with self.assertRaises(LiveTradingConfigurationError):
             validate_daily_loss(0, {})
 
+    def test_order_amount_rejects_overflowing_numeric_values(self):
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_order_amount(10**10000, {"max_order_usd": 5})
+
+    def test_daily_loss_rejects_overflowing_numeric_values(self):
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_daily_loss(10**10000, {"max_daily_loss_usd": 20})
+
     def test_order_amount_rejects_malformed_caps(self):
         for cap in (True, 0, -1, float("nan"), float("inf"), "bad", None):
             with self.subTest(cap=cap):
