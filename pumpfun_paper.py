@@ -11,6 +11,8 @@ import math
 import os
 import threading
 from datetime import datetime, timezone
+
+from pumpfun_live import get_live_position, handle_live_event
 from urllib.parse import quote
 
 STATE_PATH = os.environ.get("PUMP_FUN_STATE_PATH", "/data/pumpfun_paper_state.json")
@@ -238,6 +240,10 @@ async def run_forever():
                     state = load_state()
                     wallets = list(state["creator_wallets"])
                     open_mints = list(state["positions"].keys())
+                live_position = get_live_position()
+                if live_position:
+                    open_mints.append(live_position["mint"])
+                    wallets.append(live_position["creator_wallet"])
                 await websocket.send(json.dumps({"method": "subscribeNewToken"}))
                 subscribed_wallets = set(wallets)
                 if wallets:
@@ -269,7 +275,8 @@ async def run_forever():
                         result = process_event(event, state)
                         if result != "ignored":
                             save_state(state)
-                        if result == "paper_bought":
+                        live_result = handle_live_event(event)
+                        if result == "paper_bought" or live_result == "live_bought":
                             creator = event.get("traderPublicKey")
                             await websocket.send(json.dumps({
                                 "method": "subscribeTokenTrade", "keys": [event["mint"]]
@@ -282,10 +289,12 @@ async def run_forever():
                         # Record create decisions and every event that affected an
                         # open position, including holds. This distinguishes a quiet
                         # market from a connected socket that never delivers events.
-                        if event.get("txType") == "create" or result != "ignored":
+                        if (event.get("txType") == "create" or result != "ignored"
+                                or live_result not in ("ignored", "disabled")):
                             print("PUMP.FUN EVENT HANDLED:",
                                   "type=", event.get("txType"),
-                                  "result=", result,
+                                  "paper_result=", result,
+                                  "live_result=", live_result,
                                   "mint=", event.get("mint"),
                                   paper_summary(state), flush=True)
         except Exception as error:
