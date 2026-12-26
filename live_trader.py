@@ -34,6 +34,26 @@ def validate_order_amount(order_usd, limits):
     return amount
 
 
+
+def validate_daily_loss(current_daily_loss_usd, limits):
+    """Block new orders once the configured daily loss budget is exhausted."""
+    if not isinstance(limits, dict) or "max_daily_loss_usd" not in limits:
+        raise LiveTradingConfigurationError("Validated live-trading limits are required")
+    if current_daily_loss_usd is None or isinstance(current_daily_loss_usd, bool):
+        raise LiveTradingConfigurationError("Current daily loss must be a finite nonnegative amount")
+    try:
+        current_loss = float(current_daily_loss_usd)
+    except (TypeError, ValueError):
+        raise LiveTradingConfigurationError("Current daily loss must be a finite nonnegative amount")
+    if not math.isfinite(current_loss) or current_loss < 0:
+        raise LiveTradingConfigurationError("Current daily loss must be a finite nonnegative amount")
+    maximum = _positive_finite_amount(
+        limits["max_daily_loss_usd"], "Maximum daily loss"
+    )
+    if current_loss >= maximum:
+        raise LiveTradingConfigurationError("Configured daily loss limit has been reached")
+    return maximum - current_loss
+
 def validate_live_trading_config(env=None):
     """Return validated limits only when explicit live-trading opt-in is present."""
     env = os.environ if env is None else env
