@@ -1427,5 +1427,59 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
 
 
+    def test_boolean_settlement_values_are_not_paid_out(self):
+        resolved = {
+            "closed": True,
+            "outcomes": '["Up", "Down"]',
+            "outcomePrices": [True, False]
+        }
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "boolean-final-price": {
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": ["boolean-final-price"]
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: resolved
+        )
+        self.assertEqual(count, 0)
+        self.assertEqual(state["cash"], 950.0)
+        self.assertIn("boolean-final-price", state["positions"])
+
+        for field in ("shares_each", "cost"):
+            bad_position = {
+                "shares_each": 50.0,
+                "cost": 47.5,
+                "outcome_1": "Up",
+                "outcome_2": "Down"
+            }
+            bad_position[field] = True
+            bad_state = {
+                "cash": 950.0,
+                "positions": {"boolean-accounting": bad_position},
+                "trades": [],
+                "seen_markets": ["boolean-accounting"]
+            }
+            valid_resolution = {
+                "closed": True,
+                "outcomes": '["Up", "Down"]',
+                "outcomePrices": '["1", "0"]'
+            }
+            with self.subTest(field=field):
+                count = paper_trader.settle_resolved_positions(
+                    bad_state, market_fetcher=lambda _: valid_resolution
+                )
+                self.assertEqual(count, 0)
+                self.assertEqual(bad_state["cash"], 950.0)
+                self.assertIn("boolean-accounting", bad_state["positions"])
+
+
 if __name__ == "__main__":
     unittest.main()
