@@ -2,6 +2,7 @@
 
 
 import json
+import math
 import urllib.request
 from datetime import datetime, timezone, timedelta
 
@@ -51,11 +52,16 @@ def best_ask(token_id):
     )
     asks = book.get("asks", [])
 
-    valid = [
-        (float(x["price"]), float(x["size"]))
-        for x in asks
-        if float(x.get("size", 0)) > 0
-    ]
+    valid = []
+    for level in asks:
+        try:
+            price = float(level["price"])
+            size = float(level["size"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (math.isfinite(price) and math.isfinite(size)
+                and 0 < price <= 1 and size > 0):
+            valid.append((price, size))
 
     return min(valid, key=lambda x: x[0]) if valid else None
 
