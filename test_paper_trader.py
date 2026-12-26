@@ -813,5 +813,24 @@ class PaperTraderTests(unittest.TestCase):
                         )
 
 
+    def test_rejects_duplicate_market_ids_within_one_opportunity_batch(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            first = {
+                "market_id": "duplicate-in-batch",
+                "price_1": 0.4, "price_2": 0.5,
+                "size_1": 100, "size_2": 100
+            }
+            second = dict(first, price_1=0.3, price_2=0.6)
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(
+                    [first, second], market_fetcher=lambda _: {"closed": False}
+                )
+            self.assertEqual(len(state["trades"]), 1)
+            self.assertEqual(len(state["positions"]), 1)
+            self.assertEqual(state["positions"]["duplicate-in-batch"]["price_1"], 0.4)
+            self.assertEqual(state["seen_markets"], ["duplicate-in-batch"])
+
+
 if __name__ == "__main__":
     unittest.main()
