@@ -67,6 +67,10 @@ async function verifyOwnership(chain,address,provider){
   const button=chain==="solana"?solVerify:evmVerify;
   button.disabled=true;
   try{
+    if(chain==="polygon"){
+      const chainId=await provider.request({method:"eth_chainId"});
+      if(chainId!=="0x89") throw new Error("Switch Phantom to Polygon (chain ID 137) before verifying this wallet.");
+    }
     const challenge=await postJSON("/api/wallet/challenge",{chain,address});
     let signature;
     if(chain==="solana"){
