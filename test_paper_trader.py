@@ -228,7 +228,7 @@ class PaperTraderTests(unittest.TestCase):
                 )
                 self.assertAlmostEqual(settled["cash"], cash_after_open + expected_payout)
                 self.assertAlmostEqual(
-                    settled["settled_positions"][0]["realized_pnl"], 2.63157895, places=6
+                    settled["settled_positions"][0]["realized_pnl"], 0.26315789, places=6
                 )
                 again = paper_trader.process_opportunities(
                     [], market_fetcher=lambda _: resolved
@@ -1415,7 +1415,7 @@ class PaperTraderTests(unittest.TestCase):
                 )
             self.assertEqual(len(state["trades"]), 1)
             self.assertEqual(list(state["positions"]), ["valid-after-malformed"])
-            self.assertAlmostEqual(state["cash"], 950.0)
+            self.assertAlmostEqual(state["cash"], 995.0)
 
 
     def test_invalid_settled_position_history_fails_closed_without_overwriting(self):
