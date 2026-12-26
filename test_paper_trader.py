@@ -1622,5 +1622,73 @@ class PaperTraderTests(unittest.TestCase):
                     paper_trader.paper_performance_summary(state)
 
 
+    def test_profitable_exit_sells_both_legs_and_records_realized_profit(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-exit": {
+                    "market_id": "market-exit",
+                    "token_id_1": "up-token",
+                    "token_id_2": "down-token",
+                    "outcome_1": "Up",
+                    "outcome_2": "Down",
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                }
+            },
+            "seen_markets": ["market-exit"],
+            "trades": [],
+            "settled_positions": [],
+        }
+        books = {
+            "up-token": {"bids": [{"price": "0.52", "size": "60"}]},
+            "down-token": {"bids": [{"price": "0.50", "size": "60"}]},
+        }
+        exited = paper_trader.exit_profitable_positions(state, books.get)
+        self.assertEqual(exited, 1)
+        self.assertEqual(state["positions"], {})
+        self.assertAlmostEqual(state["cash"], 1001.0)
+        self.assertAlmostEqual(state["settled_positions"][0]["realized_pnl"], 3.5)
+        self.assertEqual(state["settled_positions"][0]["status"], "paper_sold")
+
+    def test_profitable_exit_requires_full_liquidity_on_both_legs(self):
+        state = {
+            "cash": 950.0,
+            "positions": {"market-thin": {
+                "token_id_1": "up", "token_id_2": "down",
+                "shares_each": 50.0, "cost": 47.5,
+            }},
+            "settled_positions": [],
+        }
+        books = {
+            "up": {"bids": [{"price": 0.60, "size": 100}]},
+            "down": {"bids": [{"price": 0.50, "size": 20}]},
+        }
+        self.assertEqual(
+            paper_trader.exit_profitable_positions(state, books.get), 0
+        )
+        self.assertIn("market-thin", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+
+    def test_profitable_exit_does_not_sell_below_gross_profit_target(self):
+        state = {
+            "cash": 950.0,
+            "positions": {"market-no-profit": {
+                "token_id_1": "up", "token_id_2": "down",
+                "shares_each": 50.0, "cost": 47.5,
+            }},
+            "settled_positions": [],
+        }
+        books = {
+            "up": {"bids": [{"price": 0.48, "size": 100}]},
+            "down": {"bids": [{"price": 0.48, "size": 100}]},
+        }
+        self.assertEqual(
+            paper_trader.exit_profitable_positions(state, books.get), 0
+        )
+        self.assertIn("market-no-profit", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+
+
 if __name__ == "__main__":
     unittest.main()
