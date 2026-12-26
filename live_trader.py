@@ -57,6 +57,8 @@ def validate_daily_loss(current_daily_loss_usd, limits):
 def validate_live_trading_config(env=None):
     """Return validated limits only when explicit live-trading opt-in is present."""
     env = os.environ if env is None else env
+    if not callable(getattr(env, "get", None)):
+        raise LiveTradingConfigurationError("Live-trading configuration must be a mapping")
 
     if env.get("POLYMARKET_LIVE_TRADING_ENABLED") != "true":
         raise LiveTradingConfigurationError("Live trading is not explicitly enabled")
