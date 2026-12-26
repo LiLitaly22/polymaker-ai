@@ -177,7 +177,7 @@ def process_opportunities(opportunities, market_fetcher=None):
         if not isinstance(item, dict):
             print("PAPER TRADE SKIPPED - malformed opportunity:", repr(item))
             continue
-        market_id = str(item.get("market_id") or "")
+        market_id = str(item.get("market_id") or "").strip()
         if not market_id or market_id in seen:
             continue
 
