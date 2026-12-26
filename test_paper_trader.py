@@ -662,8 +662,8 @@ class PaperTraderTests(unittest.TestCase):
             "outcomes": '["Up", "Down"]',
             "clobTokenIds": '["up-token", "down-token"]'
         }
-        with patch.object(Bot, "get_json", return_value=[market]), \\
-             patch.object(Bot, "best_ask") as ask, \\
+        with patch.object(Bot, "get_json", return_value=[market]), \
+             patch.object(Bot, "best_ask") as ask, \
              redirect_stdout(io.StringIO()):
             opportunities = Bot.scan_markets()
         self.assertEqual(opportunities, [])
