@@ -166,7 +166,13 @@ def scan_markets():
                         "outcome_2": outcomes[1],
                         "price_2": second[0],
                         "pair_cost": pair_cost,
-                        "gross_edge": edge
+                        "gross_edge": edge,
+                        "market_id": market_id,
+                        "token_id_1": tokens[0],
+                        "token_id_2": tokens[1],
+                        "size_1": first[1],
+                        "size_2": second[1],
+                        "end_date": end_date.isoformat()
                     })
 
             except Exception as error:
