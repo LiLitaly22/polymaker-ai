@@ -24,10 +24,13 @@ Open `/connect` on the deployed service from Phantom's in-app browser. The page
 offers separate Solana and EVM/Polygon connect buttons. It requests only the
 wallet's public account address and, for EVM, reads the current chain ID.
 
-The page does not request signatures, transactions, token approvals, private
-keys, or recovery phrases. Public addresses are kept only in the browser page's
-memory; they are not posted to the server or persisted. The server only serves
-the static page. Do not approve any unexpected signature or transaction prompt.
+After connecting, tap the separate ownership-verification buttons. Phantom signs a
+short, domain-bound, one-time text challenge for each network. The server verifies
+the signature and stores only the public address and verification timestamp on
+the Railway volume at `/data/wallet_links.json`. The challenge expires after five
+minutes and cannot be reused. This signature proves address control only; it does
+not authorize transactions or grant the server signing access. Never approve a
+transaction or token approval during this process.
 
 On iPhone, open Phantom, use its in-app search/browser, and enter the service's
 HTTPS URL followed by `/connect`. Phantom mobile connections must be initiated
