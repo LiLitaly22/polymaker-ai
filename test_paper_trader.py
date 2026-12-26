@@ -1017,6 +1017,23 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state["seen_markets"], ["duplicate-in-batch"])
 
 
+    def test_whitespace_only_seen_market_id_fails_closed_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            invalid_state = {
+                "cash": 950.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": ["   "]
+            }
+            original = json.dumps(invalid_state)
+            state_path.write_text(original, encoding="utf-8")
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                with self.assertRaises(ValueError):
+                    paper_trader.process_opportunities([])
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original)
+
+
     def test_whitespace_only_open_position_id_fails_closed_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
