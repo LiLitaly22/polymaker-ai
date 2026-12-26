@@ -68,6 +68,35 @@ class PumpFunPaperTests(unittest.TestCase):
             self.assertEqual(loaded["cash_sol"], 1.0)
             self.assertEqual(loaded["positions"], {})
 
+    def test_take_profit_at_50_percent_closes_on_any_token_trade(self):
+        pump.process_event({
+            "txType": "create", "mint": "mint-tp",
+            "traderPublicKey": "dev-1", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        result = pump.process_event({
+            "txType": "buy", "mint": "mint-tp",
+            "traderPublicKey": "buyer-2", "marketCapSol": 30,
+        }, self.state)
+        self.assertEqual(result, "paper_sold")
+        self.assertNotIn("mint-tp", self.state["positions"])
+        closed = self.state["trades"][-1]
+        self.assertEqual(closed["exit_reason"], "take_profit_50_percent")
+        self.assertGreater(closed["realized_pnl_sol"], 0)
+
+    def test_non_creator_sell_below_target_does_not_close(self):
+        pump.process_event({
+            "txType": "create", "mint": "mint-hold",
+            "traderPublicKey": "dev-1", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        result = pump.process_event({
+            "txType": "sell", "mint": "mint-hold",
+            "traderPublicKey": "other", "marketCapSol": 22,
+        }, self.state)
+        self.assertEqual(result, "hold")
+        self.assertIn("mint-hold", self.state["positions"])
+
 
 if __name__ == "__main__":
     unittest.main()
