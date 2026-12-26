@@ -120,6 +120,38 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(len(state["positions"]), 1)
 
 
+    def test_accepts_pair_at_new_higher_cost_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "market-new-limit-accepted",
+                "price_1": 0.49,
+                "price_2": 0.49,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
+            self.assertEqual(len(state["trades"]), 1)
+            self.assertEqual(paper_trader.MAX_PAIR_COST, 0.98)
+
+    def test_rejects_pair_above_new_higher_cost_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "market-new-limit-rejected",
+                "price_1": 0.495,
+                "price_2": 0.49,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities([opportunity])
+            self.assertEqual(state["trades"], [])
+            self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
     def test_rejects_pair_above_cost_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
