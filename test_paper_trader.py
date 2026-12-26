@@ -683,8 +683,8 @@ class PaperTraderTests(unittest.TestCase):
         }
         markets = [dict(base, id=" market-duplicate "),
                    dict(base, id="market-duplicate")]
-        with patch.object(Bot, "get_json", return_value=markets), \\
-             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]) as ask, \\
+        with patch.object(Bot, "get_json", return_value=markets), \
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]) as ask, \
              redirect_stdout(io.StringIO()):
             opportunities = Bot.scan_markets()
         self.assertEqual([item["market_id"] for item in opportunities],
