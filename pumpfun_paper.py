@@ -207,11 +207,16 @@ async def run_forever():
                 with _STATE_LOCK:
                     state = load_state()
                     wallets = list(state["creator_wallets"])
+                    open_mints = list(state["positions"].keys())
                 await websocket.send(json.dumps({"method": "subscribeNewToken"}))
                 subscribed_wallets = set(wallets)
                 if wallets:
                     await websocket.send(json.dumps({
                         "method": "subscribeAccountTrade", "keys": wallets
+                    }))
+                if open_mints:
+                    await websocket.send(json.dumps({
+                        "method": "subscribeTokenTrade", "keys": open_mints
                     }))
                 backoff = 2
                 async for raw in websocket:
