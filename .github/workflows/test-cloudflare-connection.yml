@@ -1,0 +1,37 @@
+name: Test Cloudflare Connection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-cloudflare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify Cloudflare credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID repository secret."
+            exit 1
+          fi
+
+          response="$(curl --silent --show-error --fail-with-body \
+            --request GET \
+            --url "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts" \
+            --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+            --header "Content-Type: application/json")"
+
+          if ! printf '%s' "$response" | python -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("success") is True else 1)'; then
+            echo "::error::Cloudflare rejected the credentials or the token lacks Workers Scripts read permission."
+            printf '%s' "$response" | python -c 'import json,sys; d=json.load(sys.stdin); [print(e.get("code"), e.get("message")) for e in d.get("errors", [])]'
+            exit 1
+          fi
+
+          echo "Cloudflare connection successful. The token can access the Workers Scripts API for this account."
