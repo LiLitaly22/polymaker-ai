@@ -136,7 +136,8 @@ def settle_resolved_positions(state, market_fetcher=None):
         except (KeyError, TypeError, ValueError):
             print("SETTLEMENT SKIPPED - invalid position accounting:", market_id)
             continue
-        if not all(math.isfinite(value) and value >= 0 for value in (shares, cost, cash)):
+        if (not all(math.isfinite(value) and value >= 0 for value in (shares, cost, cash))
+                or shares <= 0 or cost <= 0):
             print("SETTLEMENT SKIPPED - invalid position accounting:", market_id)
             continue
 
