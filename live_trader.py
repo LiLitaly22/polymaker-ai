@@ -38,6 +38,10 @@ def validate_live_trading_config(env=None):
     max_daily_loss_usd = _positive_finite_amount(
         env.get("POLYMARKET_MAX_DAILY_LOSS_USD"), "Maximum daily loss"
     )
+    if max_order_usd > max_daily_loss_usd:
+        raise LiveTradingConfigurationError(
+            "Maximum order amount cannot exceed maximum daily loss"
+        )
 
     return {
         "max_order_usd": max_order_usd,
