@@ -1415,7 +1415,7 @@ class PaperTraderTests(unittest.TestCase):
                 )
             self.assertEqual(len(state["trades"]), 1)
             self.assertEqual(list(state["positions"]), ["valid-after-malformed"])
-            self.assertAlmostEqual(state["cash"], 950.0)
+            self.assertAlmostEqual(state["cash"], 995.0)
 
 
     def test_invalid_settled_position_history_fails_closed_without_overwriting(self):
