@@ -1,0 +1,45 @@
+"""Fail-closed live trading preflight.
+
+This module does NOT submit orders. It validates the explicit operator
+configuration that a future Polymarket execution adapter must require.
+"""
+import math
+import os
+
+
+class LiveTradingConfigurationError(ValueError):
+    """Raised when live trading must remain disabled."""
+
+
+def _positive_finite_amount(raw_value, name):
+    if raw_value is None or isinstance(raw_value, bool):
+        raise LiveTradingConfigurationError(f"{name} must be a positive finite amount")
+    try:
+        value = float(raw_value)
+    except (TypeError, ValueError):
+        raise LiveTradingConfigurationError(f"{name} must be a positive finite amount")
+    if not math.isfinite(value) or value <= 0:
+        raise LiveTradingConfigurationError(f"{name} must be a positive finite amount")
+    return value
+
+
+def validate_live_trading_config(env=None):
+    """Return validated limits only when explicit live-trading opt-in is present."""
+    env = os.environ if env is None else env
+
+    if env.get("POLYMARKET_LIVE_TRADING_ENABLED") != "true":
+        raise LiveTradingConfigurationError("Live trading is not explicitly enabled")
+    if env.get("POLYMARKET_LIVE_KILL_SWITCH", "true") != "false":
+        raise LiveTradingConfigurationError("Live trading kill switch is active")
+
+    max_order_usd = _positive_finite_amount(
+        env.get("POLYMARKET_MAX_ORDER_USD"), "Maximum order amount"
+    )
+    max_daily_loss_usd = _positive_finite_amount(
+        env.get("POLYMARKET_MAX_DAILY_LOSS_USD"), "Maximum daily loss"
+    )
+
+    return {
+        "max_order_usd": max_order_usd,
+        "max_daily_loss_usd": max_daily_loss_usd,
+    }
