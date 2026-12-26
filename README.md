@@ -51,12 +51,12 @@ Required Railway service variables (set values only in Railway's secret manager)
 - `PUMP_FUN_WALLET_PRIVATE_KEY` (base58 secret key; never paste into chat or GitHub)
 - `SOLANA_RPC_URL` (private HTTPS mainnet RPC endpoint)
 - `PUMP_FUN_LIVE_TRADE_SOL=0.01` (per-buy SOL amount; the code also enforces a
-  $5 USD ceiling using a live SOL/USD price check)
+  $3 USD ceiling using a live SOL/USD price check)
 - `PUMPPORTAL_API_KEY` (needed for the real-time token/account event stream)
 - `PUMP_FUN_LIVE_STATE_PATH=/data/pumpfun_live_state.json`
 - `PUMP_FUN_LIVE_STRATEGY_STATE_PATH=/data/pumpfun_live_strategy_state.json`
 
-Initial safeguards: one open token position, at most $5 per buy, 0.02 SOL fee
+Initial safeguards: one open token position, at most $3 per buy, 0.02 SOL fee
 reserve, 0.10 SOL daily buy ceiling, 10% maximum slippage, 0.00005 SOL priority
 fee, and 100% position exit when the creator wallet sells or the observed market
 cap reaches the 50% take-profit threshold. All strategy and execution state lives
