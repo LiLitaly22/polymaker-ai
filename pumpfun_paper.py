@@ -10,7 +10,6 @@ import json
 import math
 import os
 import threading
-import time
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -102,12 +101,10 @@ def process_event(event, state):
             return "rejected"
         market_cap = _number(event.get("marketCapSol"))
         virtual_sol = _number(event.get("vSolInBondingCurve"))
-        initial_buy = _number(event.get("initialBuy"))
         cash = _number(state.get("cash_sol"))
-        if (market_cap is None or virtual_sol is None or initial_buy is None
-                or cash is None or market_cap <= 0
-                or market_cap > MAX_MARKET_CAP_SOL
-                or virtual_sol < MIN_VIRTUAL_SOL or initial_buy <= 0):
+        if (market_cap is None or virtual_sol is None or cash is None
+                or market_cap <= 0 or market_cap > MAX_MARKET_CAP_SOL
+                or virtual_sol < MIN_VIRTUAL_SOL):
             return "rejected"
         if creator not in state["creator_wallets"]:
             if len(state["creator_wallets"]) >= MAX_CREATOR_WALLETS:
@@ -202,6 +199,7 @@ async def run_forever():
                     state = load_state()
                     wallets = list(state["creator_wallets"])
                 await websocket.send(json.dumps({"method": "subscribeNewToken"}))
+                subscribed_wallets = set(wallets)
                 if wallets:
                     await websocket.send(json.dumps({
                         "method": "subscribeAccountTrade", "keys": wallets
@@ -221,9 +219,11 @@ async def run_forever():
                             save_state(state)
                         if result == "paper_bought":
                             creator = event.get("traderPublicKey")
-                            await websocket.send(json.dumps({
-                                "method": "subscribeAccountTrade", "keys": [creator]
-                            }))
+                            if creator not in subscribed_wallets:
+                                await websocket.send(json.dumps({
+                                    "method": "subscribeAccountTrade", "keys": [creator]
+                                }))
+                                subscribed_wallets.add(creator)
                         if result in ("paper_bought", "paper_sold", "rejected"):
                             print("PUMP.FUN EVENT:", result, event.get("mint"),
                                   paper_summary(state), flush=True)
