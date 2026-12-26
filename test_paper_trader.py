@@ -1393,5 +1393,22 @@ class PaperTraderTests(unittest.TestCase):
                         )
 
 
+    def test_boolean_paper_account_cash_is_rejected_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            invalid_state = {
+                "cash": True,
+                "positions": {},
+                "trades": [],
+                "seen_markets": []
+            }
+            original = json.dumps(invalid_state)
+            state_path.write_text(original, encoding="utf-8")
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                with self.assertRaises(ValueError):
+                    paper_trader.process_opportunities([])
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original)
+
+
 if __name__ == "__main__":
     unittest.main()
