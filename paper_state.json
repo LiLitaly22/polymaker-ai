@@ -1,27 +1,35 @@
 {
-  "cash": 979.1308,
-  "positions": {
-    "8030671": {
+  "cash": 1000.2108,
+  "positions": {},
+  "seen_markets": [
+    "8030671"
+  ],
+  "settled_positions": [
+    {
       "cost": 20.8692,
+      "final_outcome_prices": [
+        1.0,
+        0.0
+      ],
       "market_id": "8030671",
       "max_gross_payout": 21.08,
       "max_gross_profit_if_both_legs_fill": 0.210799999999999,
       "outcome_1": "Up",
       "outcome_2": "Down",
+      "payout": 21.08,
       "price_1": 0.814,
       "price_2": 0.176,
       "question": "Bitcoin Up or Down - December 25, 10:15PM-10:30PM ET",
+      "realized_pnl": 0.2108,
+      "resolution_source": "https://data.chain.link/streams/btc-usd-twap-60s-streams",
+      "settled_at": "2026-12-26T03:38:24.313733+00:00",
       "shares_each": 21.08,
-      "status": "paper_open",
+      "status": "paper_settled",
       "timestamp": "2026-12-26T03:24:35.926911+00:00",
       "token_id_1": "668434696422957343744642403776064062929613659792074206244444855155866730496",
       "token_id_2": "668434696422957343744642403776064062929613659792074206244444855155866730497"
     }
-  },
-  "seen_markets": [
-    "8030671"
   ],
-  "settled_positions": [],
   "trades": [
     {
       "cost": 20.8692,
