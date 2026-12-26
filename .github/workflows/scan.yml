@@ -33,7 +33,7 @@ jobs:
         run: python -m unittest -v test_paper_trader.py
 
       - name: Run market scanner and paper trader
-        run: python Scan_once.py
+        run: python Scan_once.py | tee scan.log
 
       - name: Save paper account state
         run: |
@@ -49,3 +49,14 @@ jobs:
           else
             echo "No paper state file was created; no paper opportunity was opened."
           fi
+
+      - name: Upload paper-state and scanner evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: polymaker-scan-evidence
+          path: |
+            paper_state.json
+            scan.log
+          if-no-files-found: ignore
+          retention-days: 7
