@@ -94,9 +94,14 @@ def settle_resolved_positions(state, market_fetcher=None):
             str(position.get("outcome_1", "")),
             str(position.get("outcome_2", ""))
         ]
-        if not all(expected_labels) or labels != expected_labels:
+        if (not all(expected_labels) or len(set(labels)) != 2
+                or set(labels) != set(expected_labels)):
             print("SETTLEMENT SKIPPED - outcome labels do not match:", market_id)
             continue
+        # Gamma prices are aligned to its outcomes array; normalize to the
+        # outcome order stored with the paper position before recording them.
+        price_by_label = dict(zip(labels, prices))
+        prices = [price_by_label[label] for label in expected_labels]
 
         try:
             shares = float(position["shares_each"])
