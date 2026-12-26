@@ -24,6 +24,8 @@ def load_state():
         state.setdefault("seen_markets", [])
         state.setdefault("settled_positions", [])
 
+        if isinstance(state["cash"], bool):
+            raise ValueError("Paper account cash must be a finite nonnegative number")
         try:
             cash = float(state["cash"])
         except (TypeError, ValueError):
