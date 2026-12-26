@@ -754,5 +754,35 @@ class PaperTraderTests(unittest.TestCase):
             )
 
 
+    def test_invalid_paper_account_cash_fails_closed_without_trade(self):
+        invalid_cash_values = ["not-a-number", -1, float("nan"), float("inf")]
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "invalid-account-cash",
+                "price_1": 0.4,
+                "price_2": 0.5,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                for value in invalid_cash_values:
+                    state_path.write_text(
+                        json.dumps({
+                            "cash": value,
+                            "positions": {},
+                            "trades": [],
+                            "seen_markets": []
+                        }),
+                        encoding="utf-8"
+                    )
+                    with self.subTest(cash=value):
+                        with self.assertRaises(ValueError):
+                            paper_trader.process_opportunities([opportunity])
+                        saved = json.loads(state_path.read_text(encoding="utf-8"))
+                        self.assertEqual(saved["trades"], [])
+                        self.assertEqual(saved["positions"], {})
+
+
 if __name__ == "__main__":
     unittest.main()
