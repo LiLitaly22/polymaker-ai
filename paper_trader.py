@@ -1,7 +1,9 @@
 import json
 import os
+import urllib.request
 from datetime import datetime, timezone
 
+GAMMA = "https://gamma-api.polymarket.com"
 STATE_PATH = "paper_state.json"
 STARTING_CASH = 1000.0
 MAX_PAIR_COST = 0.965
@@ -26,12 +28,95 @@ def load_state():
 
 
 def save_state(state):
-    with open(STATE_PATH, "w", encoding="utf-8") as f:
+    temporary_path = STATE_PATH + ".tmp"
+    with open(temporary_path, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2, sort_keys=True)
+    os.replace(temporary_path, STATE_PATH)
 
 
-def process_opportunities(opportunities):
+def fetch_market(market_id):
+    request = urllib.request.Request(
+        f"{GAMMA}/markets/{market_id}",
+        headers={"User-Agent": "Mozilla/5.0 PolyMakerAI/1.0",
+                 "Accept": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read())
+
+
+def parse_list(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, list) else []
+        except (TypeError, ValueError):
+            return []
+    return []
+
+
+def settle_resolved_positions(state, market_fetcher=None):
+    """Settle only closed binary markets with unambiguous 1/0 final prices."""
+    market_fetcher = market_fetcher or fetch_market
+    settled = 0
+
+    for market_id, position in list(state["positions"].items()):
+        try:
+            market = market_fetcher(market_id)
+        except Exception as error:
+            print("SETTLEMENT CHECK ERROR:", market_id, repr(error))
+            continue
+
+        if not isinstance(market, dict) or market.get("closed") is not True:
+            continue
+
+        outcomes = parse_list(market.get("outcomes"))
+        final_prices = parse_list(market.get("outcomePrices"))
+        if len(outcomes) != 2 or len(final_prices) != 2:
+            print("SETTLEMENT SKIPPED - unexpected outcome data:", market_id)
+            continue
+
+        try:
+            prices = [float(value) for value in final_prices]
+        except (TypeError, ValueError):
+            continue
+
+        if sorted(round(value, 6) for value in prices) != [0.0, 1.0]:
+            print("SETTLEMENT SKIPPED - outcome not final:", market_id, prices)
+            continue
+
+        labels = [str(value) for value in outcomes]
+        expected_labels = [
+            str(position.get("outcome_1", "")),
+            str(position.get("outcome_2", ""))
+        ]
+        if not all(expected_labels) or labels != expected_labels:
+            print("SETTLEMENT SKIPPED - outcome labels do not match:", market_id)
+            continue
+
+        shares = float(position["shares_each"])
+        payout = round(sum(shares * price for price in prices), 8)
+        cost = float(position["cost"])
+        profit = round(payout - cost, 8)
+
+        position["status"] = "paper_settled"
+        position["settled_at"] = datetime.now(timezone.utc).isoformat()
+        position["final_outcome_prices"] = prices
+        position["payout"] = payout
+        position["realized_pnl"] = profit
+        position["resolution_source"] = market.get("resolutionSource")
+        state["cash"] = round(float(state["cash"]) + payout, 8)
+        state.setdefault("settled_positions", []).append(position)
+        del state["positions"][market_id]
+        settled += 1
+
+    return settled
+
+
+def process_opportunities(opportunities, market_fetcher=None):
     state = load_state()
+    settled = settle_resolved_positions(state, market_fetcher=market_fetcher)
     seen = set(state["seen_markets"])
     opened = 0
 
@@ -49,7 +134,6 @@ def process_opportunities(opportunities):
         if p1 <= 0 or p2 <= 0 or pair_cost <= 0 or pair_cost > MAX_PAIR_COST:
             continue
 
-        # Buy equal share counts so one complete pair pays $1 at resolution.
         shares = min(s1, s2, MAX_TRADE_BUDGET / pair_cost,
                      float(state["cash"]) / pair_cost)
         if shares <= 0:
@@ -65,6 +149,8 @@ def process_opportunities(opportunities):
             "question": item.get("question", ""),
             "token_id_1": item.get("token_id_1"),
             "token_id_2": item.get("token_id_2"),
+            "outcome_1": item.get("outcome_1"),
+            "outcome_2": item.get("outcome_2"),
             "shares_each": shares,
             "price_1": p1,
             "price_2": p2,
@@ -83,6 +169,8 @@ def process_opportunities(opportunities):
     save_state(state)
     print("PAPER ACCOUNT CASH:", round(float(state["cash"]), 2))
     print("OPEN PAPER POSITIONS:", len(state["positions"]))
+    print("SETTLED PAPER POSITIONS:", len(state.get("settled_positions", [])))
+    print("POSITIONS SETTLED THIS RUN:", settled)
     print("PAPER TRADES RECORDED:", len(state["trades"]))
     print("NEW PAPER PAIRS OPENED:", opened)
     print("NOTE: Simulated top-of-book fills are estimates, not confirmed executions.")
