@@ -99,6 +99,26 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
 
 
+    def test_paper_trade_never_leaves_negative_cash_from_float_rounding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "market-rounding-cash",
+                "price_1": 0.47,
+                "price_2": 0.48,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(
+                    [opportunity],
+                    market_fetcher=lambda _: {"closed": False}
+                )
+                self.assertGreaterEqual(state["cash"], 0.0)
+                self.assertTrue(math.isfinite(state["cash"]))
+                self.assertEqual(len(state["positions"]), 1)
+
+
     def test_rejects_pair_above_cost_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
