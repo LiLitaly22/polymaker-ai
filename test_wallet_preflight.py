@@ -38,12 +38,13 @@ class WalletPreflightTests(unittest.TestCase):
                 with self.assertRaises(WalletConfigurationError):
                     validate_wallet_configuration(value)
 
-    def test_secret_is_never_returned_in_status(self):
-        result = validate_wallet_configuration({
-            "PUMP_FUN_WALLET_PRIVATE_KEY": "not-a-real-secret",
-        })
-        self.assertNotIn("not-a-real-secret", repr(result))
-        self.assertFalse(result["configured"])
+    def test_private_key_error_does_not_echo_secret(self):
+        secret = "not-a-real-secret"
+        with self.assertRaises(WalletConfigurationError) as caught:
+            validate_wallet_configuration({
+                "PUMP_FUN_WALLET_PRIVATE_KEY": secret,
+            })
+        self.assertNotIn(secret, str(caught.exception))
 
 
 if __name__ == "__main__":
