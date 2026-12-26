@@ -1,5 +1,7 @@
 import json
 import tempfile
+import io
+from contextlib import redirect_stdout
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -332,6 +334,16 @@ class PaperTraderTests(unittest.TestCase):
         }
         with patch.object(Bot, "get_json", return_value=book):
             self.assertIsNone(Bot.best_ask("token"))
+
+
+    def test_scanner_handles_market_page_timeout_without_crashing(self):
+        output = io.StringIO()
+        with patch.object(Bot, "get_json", side_effect=TimeoutError("simulated page timeout")):
+            with redirect_stdout(output):
+                opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        self.assertIn("MARKET PAGE ERROR", output.getvalue())
+        self.assertIn("SCAN FINISHED", output.getvalue())
 
 
 if __name__ == "__main__":
