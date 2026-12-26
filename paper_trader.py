@@ -194,6 +194,32 @@ def settle_resolved_positions(state, market_fetcher=None):
     return settled
 
 
+
+def paper_performance_summary(state):
+    """Summarize realized paper P&L without counting open positions as profit."""
+    settled = state.get("settled_positions", [])
+    realized_values = []
+    for position in settled:
+        if not isinstance(position, dict) or isinstance(position.get("realized_pnl"), bool):
+            raise ValueError("Paper settlement history contains invalid realized P&L")
+        try:
+            value = float(position["realized_pnl"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Paper settlement history contains invalid realized P&L")
+        if not math.isfinite(value):
+            raise ValueError("Paper settlement history contains invalid realized P&L")
+        realized_values.append(value)
+
+    realized_pnl = round(sum(realized_values), 8)
+    if not math.isfinite(realized_pnl):
+        raise ValueError("Paper realized P&L total is not finite")
+    return {
+        "realized_pnl": realized_pnl,
+        "settled_trades": len(realized_values),
+        "open_positions": len(state.get("positions", {})),
+        "cash": round(float(state["cash"]), 8),
+    }
+
 def process_opportunities(opportunities, market_fetcher=None):
     state = load_state()
     settled = settle_resolved_positions(state, market_fetcher=market_fetcher)
@@ -280,6 +306,10 @@ def process_opportunities(opportunities, market_fetcher=None):
     print("POSITIONS SETTLED THIS RUN:", settled)
     print("PAPER TRADES RECORDED:", len(state["trades"]))
     print("NEW PAPER PAIRS OPENED:", opened)
+    performance = paper_performance_summary(state)
+    print("REALIZED PAPER P&L USD:", performance["realized_pnl"])
+    print("SETTLED PAPER TRADES:", performance["settled_trades"])
+    print("OPEN PAPER POSITIONS:", performance["open_positions"])
     print("NOTE: Simulated top-of-book fills are estimates, not confirmed executions.")
     return state
 
