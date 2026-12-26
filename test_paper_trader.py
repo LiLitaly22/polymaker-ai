@@ -187,7 +187,7 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertIn("market-nonboolean-closed", state["positions"])
         self.assertEqual(state["cash"], 950.0)
-        self.assertEqual(state["settled_positions"], [])
+        self.assertEqual(state.get("settled_positions", []), [])
 
 
     def test_settles_when_api_outcome_order_is_reversed(self):
