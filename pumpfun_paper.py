@@ -20,6 +20,7 @@ MAX_MARKET_CAP_SOL = float(os.environ.get("PUMP_FUN_MAX_MARKET_CAP_SOL", "100"))
 MIN_VIRTUAL_SOL = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "5"))
 MAX_CREATOR_WALLETS = int(os.environ.get("PUMP_FUN_MAX_CREATOR_WALLETS", "500"))
 EXIT_SLIPPAGE = 0.01
+TAKE_PROFIT_MULTIPLE = float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
 TOKEN_SUPPLY = 1_000_000_000
 _STATE_LOCK = threading.RLock()
 _STARTED = False
@@ -133,12 +134,15 @@ def process_event(event, state):
         state["trades"].append(dict(position))
         return "paper_bought"
 
-    if tx_type == "sell":
+    if tx_type in ("buy", "sell"):
         position = state["positions"].get(mint)
-        if not position or not isinstance(creator, str):
+        if not position:
             return "ignored"
-        if creator != position.get("creator_wallet"):
-            return "not_creator"
+        is_creator_sell = (
+            tx_type == "sell"
+            and isinstance(creator, str)
+            and creator == position.get("creator_wallet")
+        )
         market_cap = _number(event.get("marketCapSol"))
         if market_cap is None or market_cap <= 0:
             sol_amount = _number(event.get("solAmount"))
@@ -148,18 +152,23 @@ def process_event(event, state):
             exit_price = sol_amount / token_amount
         else:
             exit_price = market_cap / TOKEN_SUPPLY
+        target_price = position["entry_price_sol"] * TAKE_PROFIT_MULTIPLE
+        hit_take_profit = exit_price >= target_price
+        if not is_creator_sell and not hit_take_profit:
+            return "hold"
         proceeds = position["tokens"] * exit_price * (1 - EXIT_SLIPPAGE)
         pnl = proceeds - position["cost_sol"]
         if not all(math.isfinite(x) and x >= 0 for x in (proceeds, exit_price)):
             return "invalid_exit"
+        exit_reason = "creator_wallet_sell" if is_creator_sell else "take_profit_50_percent"
         sold = dict(position)
         sold.update({
-            "status": "paper_sold_on_creator_sell",
+            "status": "paper_sold",
             "sold_at": datetime.now(timezone.utc).isoformat(),
             "exit_price_sol": exit_price,
             "exit_proceeds_sol": proceeds,
             "realized_pnl_sol": pnl,
-            "exit_reason": "creator_wallet_sell",
+            "exit_reason": exit_reason,
         })
         state["cash_sol"] = round(state["cash_sol"] + proceeds, 12)
         state["trades"].append(sold)
@@ -169,7 +178,7 @@ def process_event(event, state):
 
 
 def paper_summary(state):
-    closed = [t for t in state["trades"] if t.get("status") == "paper_sold_on_creator_sell"]
+    closed = [t for t in state["trades"] if t.get("status") == "paper_sold"]
     pnl = sum(float(t.get("realized_pnl_sol", 0)) for t in closed)
     return {
         "cash_sol": round(float(state["cash_sol"]), 8),
@@ -219,6 +228,9 @@ async def run_forever():
                             save_state(state)
                         if result == "paper_bought":
                             creator = event.get("traderPublicKey")
+                            await websocket.send(json.dumps({
+                                "method": "subscribeTokenTrade", "keys": [event["mint"]]
+                            }))
                             if creator not in subscribed_wallets:
                                 await websocket.send(json.dumps({
                                     "method": "subscribeAccountTrade", "keys": [creator]
