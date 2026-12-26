@@ -651,5 +651,26 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("SCAN FINISHED", output.getvalue())
 
 
+    def test_scanner_skips_markets_without_active_order_book_access(self):
+        now = datetime.now(timezone.utc)
+        base = {
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        no_book = dict(base, id="no-book", enableOrderBook=False)
+        not_accepting = dict(base, id="not-accepting", enableOrderBook=True,
+                             acceptingOrders=False)
+        with patch.object(Bot, "get_json", return_value=[no_book, not_accepting]), \
+             patch.object(Bot, "best_ask") as ask, \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        ask.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
