@@ -621,5 +621,18 @@ class PaperTraderTests(unittest.TestCase):
                       fetch.call_args_list[-1].args[0])
 
 
+    def test_scanner_stops_cleanly_on_malformed_market_page_response(self):
+        for response in (None, {"markets": []}, "invalid"):
+            with self.subTest(response=response):
+                output = io.StringIO()
+                with patch.object(Bot, "get_json", return_value=response) as fetch, \
+                     redirect_stdout(output):
+                    opportunities = Bot.scan_markets()
+                self.assertEqual(opportunities, [])
+                fetch.assert_called_once()
+                self.assertIn("TOTAL MARKETS SCANNED: 0", output.getvalue())
+                self.assertIn("SCAN FINISHED", output.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
