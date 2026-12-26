@@ -5,7 +5,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 GAMMA = "https://gamma-api.polymarket.com"
-STATE_PATH = "paper_state.json"
+STATE_PATH = os.environ.get("POLYMAKER_STATE_PATH", "paper_state.json")
 STARTING_CASH = 1000.0
 MAX_PAIR_COST = 1.0
 MIN_GROSS_EDGE = 0.01
