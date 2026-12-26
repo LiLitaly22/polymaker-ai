@@ -943,5 +943,26 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(state.get("settled_positions", []), [])
 
 
+    def test_malformed_opportunities_are_skipped_without_crashing_or_spending_cash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            valid = {
+                "market_id": "valid-after-malformed",
+                "price_1": 0.4,
+                "price_2": 0.5,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)), \
+                 redirect_stdout(io.StringIO()):
+                state = paper_trader.process_opportunities(
+                    [None, "bad-entry", [], valid],
+                    market_fetcher=lambda _: {"closed": False}
+                )
+            self.assertEqual(len(state["trades"]), 1)
+            self.assertEqual(list(state["positions"]), ["valid-after-malformed"])
+            self.assertAlmostEqual(state["cash"], 950.0)
+
+
 if __name__ == "__main__":
     unittest.main()
