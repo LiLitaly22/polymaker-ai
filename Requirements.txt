@@ -1,1 +1,2 @@
 requests
+websockets>=12,<16
