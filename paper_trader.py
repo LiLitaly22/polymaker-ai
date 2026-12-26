@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -255,8 +256,15 @@ def fetch_order_book(token_id):
         headers={"User-Agent": "Mozilla/5.0 PolyMakerAI/1.0",
                  "Accept": "application/json"}
     )
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.loads(response.read())
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        # A 404 means this token currently has no CLOB book. Treat it as
+        # unavailable liquidity; never invent a bid or close the position.
+        if error.code == 404:
+            return {"bids": [], "asks": []}
+        raise
 
 
 def best_bid(book):
