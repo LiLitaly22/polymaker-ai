@@ -634,5 +634,22 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertIn("SCAN FINISHED", output.getvalue())
 
 
+    def test_scanner_stops_after_malformed_later_page(self):
+        first_page = [
+            {"id": f"other-{index}", "question": "Other event",
+             "slug": "other-event"}
+            for index in range(Bot.PAGE_SIZE)
+        ]
+        output = io.StringIO()
+        with patch.object(Bot, "get_json", side_effect=[first_page, {"bad": "payload"}]) as fetch, \
+             redirect_stdout(output):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        self.assertEqual(fetch.call_count, 2)
+        self.assertIn("PAGE 1 MARKETS: 100", output.getvalue())
+        self.assertIn("TOTAL MARKETS SCANNED: 100", output.getvalue())
+        self.assertIn("SCAN FINISHED", output.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
