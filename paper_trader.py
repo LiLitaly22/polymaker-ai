@@ -202,6 +202,14 @@ def process_opportunities(opportunities, market_fetcher=None):
         if not market_id or market_id in seen:
             continue
 
+        raw_values = (
+            item.get("price_1"), item.get("price_2"),
+            item.get("size_1", 0), item.get("size_2", 0)
+        )
+        if any(isinstance(value, bool) for value in raw_values):
+            print("PAPER TRADE SKIPPED - boolean market value:", market_id)
+            continue
+
         try:
             p1 = float(item["price_1"])
             p2 = float(item["price_2"])
