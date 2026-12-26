@@ -118,8 +118,9 @@ def scan_markets():
 
             market_id = str(
                 market.get("id") or market.get("conditionId") or ""
-            )
-
+            ).strip()
+            if not market_id:
+                continue
             if market_id in seen:
                 continue
             seen.add(market_id)
