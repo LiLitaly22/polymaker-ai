@@ -50,6 +50,8 @@ def best_ask(token_id):
     book = get_json(
         f"{CLOB}/book?token_id={token_id}"
     )
+    if not isinstance(book, dict):
+        return None
     asks = book.get("asks", [])
 
     valid = []
@@ -110,6 +112,9 @@ def scan_markets():
         print("PAGE", page + 1, "MARKETS:", len(markets))
 
         for market in markets:
+            if not isinstance(market, dict):
+                continue
+
             market_id = str(
                 market.get("id") or market.get("conditionId") or ""
             )
@@ -118,8 +123,10 @@ def scan_markets():
                 continue
             seen.add(market_id)
 
-            question = market.get("question", "")
-            slug = market.get("slug", "")
+            question = market.get("question") or ""
+            slug = market.get("slug") or ""
+            if not isinstance(question, str) or not isinstance(slug, str):
+                continue
             description = (question + " " + slug).lower()
 
             if "bitcoin" not in description and "btc" not in description:
