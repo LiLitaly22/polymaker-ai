@@ -98,6 +98,9 @@ def process_event(event, state):
         state["seen_mints"].append(mint)
         if len(state["seen_mints"]) > 20000:
             state["seen_mints"] = state["seen_mints"][-20000:]
+        # Strictly one open position: skip launches while another coin is held.
+        if state["positions"]:
+            return "slot_busy"
         if not isinstance(creator, str) or not creator.strip():
             return "rejected"
         market_cap = _number(event.get("marketCapSol"))
