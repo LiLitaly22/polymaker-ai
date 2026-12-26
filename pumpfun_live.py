@@ -252,7 +252,10 @@ def get_live_position():
     if not _enabled():
         return None
     with LOCK:
-        return _load_strategy_state().get("position")
+        try:
+            return _load_strategy_state().get("position")
+        except Exception:
+            return None
 
 
 def handle_live_event(event: dict) -> str:
@@ -263,6 +266,8 @@ def handle_live_event(event: dict) -> str:
     """
     if not _enabled():
         return "disabled"
+    if not live_readiness()["ready"]:
+        return "blocked"
     if not isinstance(event, dict):
         return "ignored"
     mint = event.get("mint")
@@ -271,7 +276,10 @@ def handle_live_event(event: dict) -> str:
         return "ignored"
 
     with LOCK:
-        state = _load_strategy_state()
+        try:
+            state = _load_strategy_state()
+        except LiveTradingError:
+            return "blocked"
         position = state.get("position")
         creator = event.get("traderPublicKey")
 
