@@ -187,6 +187,9 @@ def settle_resolved_positions(state, market_fetcher=None):
         position["payout"] = payout
         position["realized_pnl"] = profit
         position["resolution_source"] = market.get("resolutionSource")
+        for trade in state["trades"]:
+            if trade.get("market_id") == market_id:
+                trade.update(position)
         state["cash"] = round(updated_cash, 8)
         state.setdefault("settled_positions", []).append(position)
         del state["positions"][market_id]
@@ -321,6 +324,9 @@ def exit_profitable_positions(state, book_fetcher=None):
             "realized_pnl": profit,
             "exit_reason": "both_leg_gross_profit_target"
         })
+        for trade in state["trades"]:
+            if trade.get("market_id") == market_id:
+                trade.update(sold)
         state["cash"] = round(new_cash, 8)
         state.setdefault("settled_positions", []).append(sold)
         del state["positions"][market_id]
