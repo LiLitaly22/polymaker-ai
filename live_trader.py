@@ -54,6 +54,17 @@ def validate_daily_loss(current_daily_loss_usd, limits):
         raise LiveTradingConfigurationError("Configured daily loss limit has been reached")
     return maximum - current_loss
 
+def validate_order_risk(order_usd, current_daily_loss_usd, limits):
+    """Require an order to fit both its per-order cap and remaining daily loss budget."""
+    amount = validate_order_amount(order_usd, limits)
+    remaining_loss_budget = validate_daily_loss(current_daily_loss_usd, limits)
+    if amount > remaining_loss_budget:
+        raise LiveTradingConfigurationError(
+            "Order amount exceeds the remaining daily loss budget"
+        )
+    return amount
+
+
 def validate_live_trading_config(env=None):
     """Return validated limits only when explicit live-trading opt-in is present."""
     env = os.environ if env is None else env
