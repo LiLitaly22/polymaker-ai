@@ -30,7 +30,7 @@ jobs:
           python-version: "3.11"
 
       - name: Test paper trading and persistence
-        run: python -m unittest -v test_paper_trader.py test_live_trader.py
+        run: python -m unittest -v test_paper_trader.py test_live_trader.py test_bot.py
 
       - name: Run market scanner and paper trader
         run: python Scan_once.py | tee scan.log
