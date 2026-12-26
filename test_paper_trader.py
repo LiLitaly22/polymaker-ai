@@ -45,6 +45,24 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(len(repeated["positions"]), 1)
                 self.assertAlmostEqual(repeated["cash"], state["cash"])
 
+    def test_paper_trader_deduplicates_normalized_market_ids(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            first = {
+                "market_id": " market-whitespace ",
+                "price_1": 0.47,
+                "price_2": 0.48,
+                "size_1": 100,
+                "size_2": 100
+            }
+            second = dict(first, market_id="market-whitespace")
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities([first, second])
+                self.assertEqual(len(state["trades"]), 1)
+                self.assertEqual(list(state["positions"]), ["market-whitespace"])
+                self.assertEqual(state["seen_markets"], ["market-whitespace"])
+
+
     def test_rejects_pair_above_cost_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
