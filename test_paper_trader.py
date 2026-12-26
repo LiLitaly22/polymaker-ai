@@ -407,5 +407,48 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(Bot.scan_markets(), [])
 
 
+    def test_parse_date_assigns_utc_to_timezone_naive_values(self):
+        parsed = Bot.parse_date("2099-01-01T12:00:00")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed.tzinfo, timezone.utc)
+
+    def test_scanner_skips_duplicate_or_malformed_binary_identifiers(self):
+        now = datetime.now(timezone.utc)
+        base = {
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        duplicate_outcomes = dict(base, id="duplicate", outcomes='["Up", "Up"]')
+        malformed_tokens = dict(base, id="malformed", outcomes='["Up", "Down"]',
+                                clobTokenIds='{"unexpected": "object"}')
+        with patch.object(Bot, "get_json", return_value=[duplicate_outcomes, malformed_tokens]), \
+             patch.object(Bot, "best_ask") as ask:
+            self.assertEqual(Bot.scan_markets(), [])
+            ask.assert_not_called()
+
+    def test_scanner_accepts_timezone_naive_end_date_as_utc(self):
+        now = datetime.now(timezone.utc)
+        naive_end = (now + timedelta(minutes=5)).replace(tzinfo=None).isoformat()
+        market = {
+            "id": "naive-date",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": naive_end,
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        with patch.object(Bot, "get_json", return_value=[market]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(len(opportunities), 1)
+        self.assertEqual(opportunities[0]["market_id"], "naive-date")
+
+
 if __name__ == "__main__":
     unittest.main()
