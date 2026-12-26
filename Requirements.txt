@@ -2,3 +2,4 @@ requests
 websockets>=12,<16
 solders>=0.21,<1
 eth-account>=0.13,<1
+polymarket-client>=0.10,<1
