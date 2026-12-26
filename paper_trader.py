@@ -207,7 +207,12 @@ def process_opportunities(opportunities, market_fetcher=None):
             continue
 
         cost = shares * pair_cost
-        if cost > cash + 1e-9:
+        if not math.isfinite(cost) or cost <= 0 or cost > cash + 1e-9:
+            print("PAPER TRADE SKIPPED - invalid computed cost:", market_id)
+            continue
+        remaining_cash = cash - cost
+        if not math.isfinite(remaining_cash) or remaining_cash < -1e-9:
+            print("PAPER TRADE SKIPPED - invalid remaining cash:", market_id)
             continue
 
         trade = {
@@ -226,7 +231,7 @@ def process_opportunities(opportunities, market_fetcher=None):
             "max_gross_profit_if_both_legs_fill": shares - cost,
             "status": "paper_open"
         }
-        state["cash"] = round(cash - cost, 8)
+        state["cash"] = round(max(0.0, remaining_cash), 8)
         state["positions"][market_id] = trade
         state["trades"].append(trade)
         state["seen_markets"].append(market_id)
