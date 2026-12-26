@@ -148,7 +148,7 @@ def scan_markets():
             if market.get("enableOrderBook") is not True:
                 continue
 
-            if market.get("acceptingOrders") is False:
+            if market.get("acceptingOrders") is not True:
                 continue
 
             outcomes = parse_list(market.get("outcomes"))
