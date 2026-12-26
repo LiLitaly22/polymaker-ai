@@ -944,11 +944,11 @@ class PaperTraderTests(unittest.TestCase):
             "clobTokenIds": '["up-token", "down-token"]'
         }
         with patch.object(Bot, "get_json", return_value=[market]), \
-             patch.object(Bot, "best_ask", side_effect=[(0.49, 10), (0.49, 10)]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.51, 10), (0.50, 10)]), \
              redirect_stdout(io.StringIO()):
             opportunities = Bot.scan_markets()
         self.assertEqual(opportunities, [])
-        self.assertGreater(0.49 + 0.49, Bot.MAX_PAIR_COST)
+        self.assertGreater(0.51 + 0.50, Bot.MAX_PAIR_COST)
 
 
     def test_corrupt_paper_state_fails_closed_without_overwriting_file(self):
