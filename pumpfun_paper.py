@@ -68,6 +68,33 @@ def load_state(path=None):
     )):
         raise ValueError("Pump.fun paper state has invalid collection types")
     state["cash_sol"] = cash
+
+    # Recover legacy paper state created by the former multi-position simulator.
+    # The current strategy is deliberately single-position; old state files can
+    # otherwise remain permanently full with zero cash and reject every new launch.
+    if len(state["positions"]) > 1:
+        from shutil import copy2
+        from time import time
+
+        archive = f"{path}.legacy-{int(time())}.json"
+        copy2(path, archive)
+        print(
+            "PUMP.FUN LEGACY PAPER STATE ARCHIVED:",
+            archive,
+            "stale_open_positions=", len(state["positions"]),
+            flush=True,
+        )
+        state["positions"] = {}
+        state["creator_wallets"] = []
+        state["cash_sol"] = STARTING_CASH_SOL
+        save_state(state, path)
+        print(
+            "PUMP.FUN PAPER ACCOUNT RECOVERED:",
+            "cash_sol=", state["cash_sol"],
+            "open_positions=0",
+            "trade_history_preserved=", len(state["trades"]),
+            flush=True,
+        )
     return state
 
 
