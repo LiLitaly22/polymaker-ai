@@ -6,6 +6,9 @@ import pumpfun_live
 
 
 class PumpFunLiveSafetyTests(unittest.TestCase):
+    def test_live_buy_cap_is_three_dollars(self):
+        self.assertEqual(pumpfun_live.execute_trade.__defaults__[-1], 3.0)
+
     def test_live_mode_is_disabled_by_default(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(pumpfun_live._enabled())
