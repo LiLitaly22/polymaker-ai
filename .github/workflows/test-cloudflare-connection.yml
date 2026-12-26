@@ -22,16 +22,36 @@ jobs:
             exit 1
           fi
 
-          response="$(curl --silent --show-error --fail-with-body \
+          response_file="$(mktemp)"
+          http_code="$(curl --silent --show-error \
+            --output "$response_file" \
+            --write-out '%{http_code}' \
             --request GET \
             --url "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts" \
             --header "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             --header "Content-Type: application/json")"
 
-          if ! printf '%s' "$response" | python -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("success") is True else 1)'; then
-            echo "::error::Cloudflare rejected the credentials or the token lacks Workers Scripts read permission."
-            printf '%s' "$response" | python -c 'import json,sys; d=json.load(sys.stdin); [print(e.get("code"), e.get("message")) for e in d.get("errors", [])]'
+          if ! python - "$response_file" "$http_code" <<'PY'
+          import json, sys
+          path, status = sys.argv[1], sys.argv[2]
+          try:
+              with open(path, encoding="utf-8") as f:
+                  data = json.load(f)
+          except Exception:
+              print(f"::error::Cloudflare returned HTTP {status} with an unreadable response.")
+              raise SystemExit(1)
+          if status.startswith("2") and data.get("success") is True:
+              print("Cloudflare connection successful. Workers Scripts API access is verified.")
+              raise SystemExit(0)
+          print(f"::error::Cloudflare API returned HTTP {status}.")
+          for error in data.get("errors", []):
+              print(f"Cloudflare error {error.get('code')}: {error.get('message')}")
+          if status == "403":
+              print("Check that the Account ID is correct and the API token includes Account > Workers Scripts > Read permission.")
+          raise SystemExit(1)
+          PY
+          then
+            rm -f "$response_file"
             exit 1
           fi
-
-          echo "Cloudflare connection successful. The token can access the Workers Scripts API for this account."
+          rm -f "$response_file"
