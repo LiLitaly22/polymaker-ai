@@ -77,12 +77,13 @@ profitable and may lose the entire wallet balance.
 
 ## Safety and current limitations
 
-- Railway wallet private-key variables are not required and must not be added.
-- Wallet connection is not permission to trade and does not give the server
-  signing authority.
-- The current trading system remains paper-only. No live order adapters or
-  phone-approved transaction relay have been implemented.
-- Do not enable live trading or fund a bot wallet as part of this connection test.
-- Before any future execution work, implement transaction preview, explicit
-  wallet signing, strict spending/loss limits, replay protection, audit logging,
-  and a tested emergency stop.
+- The existing Polymarket worker remains paper-only; Pump.fun live execution is
+  a separate, opt-in path and is OFF unless explicitly enabled.
+- Phantom public-address connection is not transaction authorization.
+- Never commit private keys, seed phrases, or RPC credentials to this repository.
+- Live execution requires the dedicated Solana wallet, private HTTPS RPC,
+  PumpPortal event API key, mounted Railway volume, and successful readiness check.
+- An unresolved trade intentionally blocks further live orders until manually
+  reconciled. Do not delete the pending state file to bypass this protection.
+- The initial safeguards reduce exposure but cannot prevent losses, failed fills,
+  slippage, token freezes, or malicious token behavior.
