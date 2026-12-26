@@ -335,3 +335,17 @@ def handle_live_event(event: dict) -> str:
         state["pending"] = None
         _save_strategy_state(state)
         return "live_sold"
+
+
+def live_readiness() -> dict:
+    """Expose non-secret readiness only; never return a key, address, or RPC URL."""
+    enabled = _enabled()
+    if not enabled:
+        return {"enabled": False, "ready": False, "mode": "paper"}
+    try:
+        _load_keypair()
+        if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
+            raise LiveTradingError("Private HTTPS RPC is not configured")
+        return {"enabled": True, "ready": True, "mode": "live"}
+    except Exception:
+        return {"enabled": True, "ready": False, "mode": "blocked"}
