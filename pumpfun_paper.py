@@ -156,7 +156,10 @@ def process_event(event, state):
         else:
             exit_price = market_cap / TOKEN_SUPPLY
         target_price = position["entry_price_sol"] * TAKE_PROFIT_MULTIPLE
-        hit_take_profit = exit_price >= target_price
+        # Market-cap prices are floating-point ratios; allow a tiny relative
+        # tolerance so an exact 1.5x boundary is not missed by rounding.
+        tolerance = max(abs(target_price) * 1e-12, 1e-15)
+        hit_take_profit = exit_price + tolerance >= target_price
         if not is_creator_sell and not hit_take_profit:
             return "hold"
         proceeds = position["tokens"] * exit_price * (1 - EXIT_SLIPPAGE)
