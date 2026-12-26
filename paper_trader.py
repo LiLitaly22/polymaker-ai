@@ -148,6 +148,10 @@ def settle_resolved_positions(state, market_fetcher=None):
 
         payout = round(sum(shares * price for price in prices), 8)
         profit = round(payout - cost, 8)
+        updated_cash = cash + payout
+        if not all(math.isfinite(value) for value in (payout, profit, updated_cash)):
+            print("SETTLEMENT SKIPPED - accounting overflow:", market_id)
+            continue
 
         position["status"] = "paper_settled"
         position["settled_at"] = datetime.now(timezone.utc).isoformat()
@@ -155,7 +159,7 @@ def settle_resolved_positions(state, market_fetcher=None):
         position["payout"] = payout
         position["realized_pnl"] = profit
         position["resolution_source"] = market.get("resolutionSource")
-        state["cash"] = round(cash + payout, 8)
+        state["cash"] = round(updated_cash, 8)
         state.setdefault("settled_positions", []).append(position)
         del state["positions"][market_id]
         settled += 1
