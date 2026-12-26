@@ -354,6 +354,11 @@ def live_readiness() -> dict:
         _load_keypair()
         if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
             raise LiveTradingError("Private HTTPS RPC is not configured")
+        if not os.environ.get("PUMPPORTAL_API_KEY", "").strip():
+            raise LiveTradingError("PumpPortal event API key is not configured")
+        trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
+        if not (0 < trade_sol <= 0.05):
+            raise LiveTradingError("Configured live buy amount is outside the safe range")
         return {"enabled": True, "ready": True, "mode": "live"}
     except Exception:
         return {"enabled": True, "ready": False, "mode": "blocked"}
