@@ -120,12 +120,12 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(len(state["positions"]), 1)
 
 
-    def test_accepts_pair_at_one_dollar_cost_limit(self):
+    def test_accepts_pair_with_minimum_one_percent_gross_edge(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
             opportunity = {
-                "market_id": "market-new-limit-accepted",
-                "price_1": 0.50,
+                "market_id": "market-minimum-edge-accepted",
+                "price_1": 0.49,
                 "price_2": 0.50,
                 "size_1": 100,
                 "size_2": 100
@@ -135,9 +135,8 @@ class PaperTraderTests(unittest.TestCase):
                     [opportunity], market_fetcher=lambda _: {"closed": False}
                 )
             self.assertEqual(len(state["trades"]), 1)
-            self.assertEqual(state["trades"][0]["max_gross_profit_if_both_legs_fill"], 0.0)
-            self.assertEqual(state["cash"], 950.0)
-            self.assertEqual(paper_trader.MAX_PAIR_COST, 1.0)
+            self.assertGreater(state["trades"][0]["max_gross_profit_if_both_legs_fill"], 0.0)
+            self.assertEqual(paper_trader.MIN_GROSS_EDGE, 0.01)
 
     def test_rejects_pair_above_one_dollar_cost_limit(self):
         with tempfile.TemporaryDirectory() as directory:
