@@ -50,6 +50,14 @@ def load_state():
             raise ValueError("Paper account seen_markets must contain nonempty IDs")
         if len(state["seen_markets"]) != len(set(state["seen_markets"])):
             raise ValueError("Paper account seen_markets contains duplicate IDs")
+        settled_ids = [
+            position.get("market_id") for position in state["settled_positions"]
+        ]
+        if (any(not isinstance(market_id, str) or not market_id.strip()
+                for market_id in settled_ids)
+                or len(set(settled_ids)) != len(settled_ids)
+                or not set(settled_ids).issubset(set(state["seen_markets"]))):
+            raise ValueError("Paper account settled history has invalid market IDs")
         if not all(isinstance(market_id, str) and market_id for market_id in state["positions"]):
             raise ValueError("Paper account positions must use nonempty market IDs")
         if not all(isinstance(position, dict) for position in state["positions"].values()):
