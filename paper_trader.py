@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 GAMMA = "https://gamma-api.polymarket.com"
 STATE_PATH = "paper_state.json"
 STARTING_CASH = 1000.0
-MAX_PAIR_COST = 0.965
+MAX_PAIR_COST = 0.98
 MAX_TRADE_BUDGET = 50.0
 
 
