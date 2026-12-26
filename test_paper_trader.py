@@ -4,6 +4,7 @@ import io
 from datetime import datetime, timezone, timedelta
 from contextlib import redirect_stdout
 import unittest
+import urllib.error
 import math
 from pathlib import Path
 from unittest.mock import patch
@@ -1693,6 +1694,17 @@ class PaperTraderTests(unittest.TestCase):
         )
         self.assertIn("market-no-profit", state["positions"])
         self.assertEqual(state["cash"], 950.0)
+
+
+    def test_fetch_order_book_treats_404_as_unavailable_liquidity(self):
+        error = urllib.error.HTTPError(
+            "https://clob.polymarket.com/book?token_id=missing",
+            404, "Not Found", None, None
+        )
+        with patch("paper_trader.urllib.request.urlopen", side_effect=error):
+            book = paper_trader.fetch_order_book("missing")
+        self.assertEqual(book, {"bids": [], "asks": []})
+        self.assertIsNone(paper_trader.best_bid(book))
 
 
 if __name__ == "__main__":
