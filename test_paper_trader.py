@@ -450,5 +450,65 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(opportunities[0]["market_id"], "naive-date")
 
 
+    def test_paper_trade_never_exceeds_cash_or_trade_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "budget-cap",
+                "price_1": 0.4,
+                "price_2": 0.5,
+                "size_1": 10000,
+                "size_2": 10000
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
+            position = state["positions"]["budget-cap"]
+            self.assertLessEqual(position["cost"], paper_trader.MAX_TRADE_BUDGET)
+            self.assertLessEqual(position["cost"], paper_trader.STARTING_CASH)
+            self.assertGreaterEqual(state["cash"], 0)
+
+    def test_paper_trade_is_limited_by_available_order_book_size(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "small-book",
+                "price_1": 0.4,
+                "price_2": 0.5,
+                "size_1": 3,
+                "size_2": 8
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
+            position = state["positions"]["small-book"]
+            self.assertEqual(position["shares_each"], 3)
+            self.assertAlmostEqual(position["cost"], 2.7)
+
+    def test_paper_trader_does_not_open_trade_with_zero_cash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            initial = {
+                "cash": 0.0, "positions": {}, "trades": [], "seen_markets": []
+            }
+            state_path.write_text(json.dumps(initial), encoding="utf-8")
+            opportunity = {
+                "market_id": "no-cash",
+                "price_1": 0.4,
+                "price_2": 0.5,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
+            self.assertEqual(state["trades"], [])
+            self.assertEqual(state["positions"], {})
+            self.assertEqual(state["cash"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
