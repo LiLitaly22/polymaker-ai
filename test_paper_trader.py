@@ -964,5 +964,23 @@ class PaperTraderTests(unittest.TestCase):
             self.assertAlmostEqual(state["cash"], 950.0)
 
 
+    def test_invalid_settled_position_history_fails_closed_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            invalid_state = {
+                "cash": 950.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": [],
+                "settled_positions": "corrupt-history"
+            }
+            original = json.dumps(invalid_state)
+            state_path.write_text(original, encoding="utf-8")
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                with self.assertRaises(ValueError):
+                    paper_trader.process_opportunities([])
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original)
+
+
 if __name__ == "__main__":
     unittest.main()
