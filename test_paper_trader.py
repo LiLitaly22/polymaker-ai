@@ -1410,5 +1410,22 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state_path.read_text(encoding="utf-8"), original)
 
 
+    def test_boolean_market_prices_and_sizes_are_skipped(self):
+        invalid_opportunities = [
+            {"market_id": "bool-price", "price_1": True, "price_2": 0.4,
+             "size_1": 100, "size_2": 100},
+            {"market_id": "bool-size", "price_1": 0.4, "price_2": 0.5,
+             "size_1": True, "size_2": 100}
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities(invalid_opportunities)
+            self.assertEqual(state["trades"], [])
+            self.assertEqual(state["positions"], {})
+            self.assertEqual(state["seen_markets"], [])
+            self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
+
 if __name__ == "__main__":
     unittest.main()
