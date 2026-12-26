@@ -579,5 +579,32 @@ class PaperTraderTests(unittest.TestCase):
                          ["second-page-btc"])
 
 
+    def test_scanner_deduplicates_market_repeated_on_later_page(self):
+        now = datetime.now(timezone.utc)
+        eligible = {
+            "id": "repeated-btc-market",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        first_page = [eligible] + [
+            {"id": f"other-{index}", "question": "Other event",
+             "slug": "other-event"}
+            for index in range(Bot.PAGE_SIZE - 1)
+        ]
+        second_page = [eligible]
+        with patch.object(Bot, "get_json", side_effect=[first_page, second_page]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]) as ask, \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual([item["market_id"] for item in opportunities],
+                         ["repeated-btc-market"])
+        self.assertEqual(ask.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
