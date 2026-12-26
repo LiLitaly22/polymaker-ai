@@ -952,6 +952,24 @@ class PaperTraderTests(unittest.TestCase):
         self.assertGreater(0.51 + 0.50, Bot.MAX_PAIR_COST)
 
 
+    def test_scanner_rejects_pair_with_no_gross_edge(self):
+        now = datetime.now(timezone.utc)
+        market = {
+            "id": "zero-edge-btc",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        with patch.object(Bot, "get_json", return_value=[market]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.50, 10), (0.50, 10)]), \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+
     def test_corrupt_paper_state_fails_closed_without_overwriting_file(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
