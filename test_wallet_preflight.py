@@ -38,6 +38,34 @@ class WalletPreflightTests(unittest.TestCase):
                 with self.assertRaises(WalletConfigurationError):
                     validate_wallet_configuration(value)
 
+
+    def test_real_solana_and_evm_keys_match_their_public_addresses(self):
+        from solders.keypair import Keypair
+        from eth_account import Account
+
+        solana_keypair = Keypair()
+        evm_account = Account.create()
+        result = validate_wallet_configuration({
+            "PUMP_FUN_WALLET_ADDRESS": str(solana_keypair.pubkey()),
+            "PUMP_FUN_WALLET_PRIVATE_KEY": solana_keypair.to_base58_string(),
+            "POLYMARKET_WALLET_ADDRESS": evm_account.address,
+            "POLYMARKET_PRIVATE_KEY": evm_account.key.hex(),
+        })
+        self.assertTrue(result["configured"])
+        self.assertTrue(result["pumpfun"]["address_matches_key"])
+        self.assertTrue(result["polymarket"]["address_matches_key"])
+        self.assertEqual(result["missing_variables"], [])
+
+    def test_wallet_key_address_mismatch_fails_closed(self):
+        from solders.keypair import Keypair
+        first = Keypair()
+        second = Keypair()
+        with self.assertRaises(WalletConfigurationError):
+            validate_wallet_configuration({
+                "PUMP_FUN_WALLET_ADDRESS": str(first.pubkey()),
+                "PUMP_FUN_WALLET_PRIVATE_KEY": second.to_base58_string(),
+            })
+
     def test_private_key_error_does_not_echo_secret(self):
         secret = "not-a-real-secret"
         with self.assertRaises(WalletConfigurationError) as caught:
