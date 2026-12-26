@@ -245,9 +245,92 @@ def paper_performance_summary(state):
         "cash": round(cash, 8),
     }
 
+
+def fetch_order_book(token_id):
+    request = urllib.request.Request(
+        f"https://clob.polymarket.com/book?token_id={token_id}",
+        headers={"User-Agent": "Mozilla/5.0 PolyMakerAI/1.0",
+                 "Accept": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read())
+
+
+def best_bid(book):
+    """Return the highest valid bid price and displayed size."""
+    if not isinstance(book, dict) or not isinstance(book.get("bids"), list):
+        return None
+    valid = []
+    for level in book["bids"]:
+        if not isinstance(level, dict):
+            continue
+        if isinstance(level.get("price"), bool) or isinstance(level.get("size"), bool):
+            continue
+        try:
+            price = float(level["price"])
+            size = float(level["size"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if math.isfinite(price) and math.isfinite(size) and 0 < price <= 1 and size > 0:
+            valid.append((price, size))
+    return max(valid, key=lambda item: item[0]) if valid else None
+
+
+def exit_profitable_positions(state, book_fetcher=None):
+    """Paper-sell both legs only when full displayed liquidity supports a gross-profit exit."""
+    book_fetcher = book_fetcher or fetch_order_book
+    exited = 0
+    for market_id, position in list(state["positions"].items()):
+        token_1 = position.get("token_id_1")
+        token_2 = position.get("token_id_2")
+        if not isinstance(token_1, str) or not token_1 or not isinstance(token_2, str) or not token_2:
+            continue
+        try:
+            bid_1 = best_bid(book_fetcher(token_1))
+            bid_2 = best_bid(book_fetcher(token_2))
+        except Exception as error:
+            print("PAPER EXIT CHECK ERROR:", market_id, repr(error))
+            continue
+        if bid_1 is None or bid_2 is None:
+            continue
+        try:
+            shares = float(position["shares_each"])
+            cost = float(position["cost"])
+            cash = float(state["cash"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if (not all(math.isfinite(v) for v in (shares, cost, cash))
+                or shares <= 0 or cost <= 0 or cash < 0
+                or bid_1[1] < shares or bid_2[1] < shares):
+            continue
+        proceeds = round(shares * (bid_1[0] + bid_2[0]), 8)
+        profit = round(proceeds - cost, 8)
+        # Require at least the same 1% gross edge on exit; fees are not modeled.
+        if profit < round(shares * MIN_GROSS_EDGE, 8):
+            continue
+        new_cash = cash + proceeds
+        if not math.isfinite(new_cash):
+            continue
+        sold = dict(position)
+        sold.update({
+            "status": "paper_sold",
+            "sold_at": datetime.now(timezone.utc).isoformat(),
+            "exit_price_1": bid_1[0],
+            "exit_price_2": bid_2[0],
+            "exit_proceeds": proceeds,
+            "realized_pnl": profit,
+            "exit_reason": "both_leg_gross_profit_target"
+        })
+        state["cash"] = round(new_cash, 8)
+        state.setdefault("settled_positions", []).append(sold)
+        del state["positions"][market_id]
+        exited += 1
+    return exited
+
 def process_opportunities(opportunities, market_fetcher=None):
     state = load_state()
     settled = settle_resolved_positions(state, market_fetcher=market_fetcher)
+    exited = exit_profitable_positions(state)
     seen = set(state["seen_markets"])
     opened = 0
 
@@ -330,6 +413,7 @@ def process_opportunities(opportunities, market_fetcher=None):
     print("OPEN PAPER POSITIONS:", len(state["positions"]))
     print("SETTLED PAPER POSITIONS:", len(state.get("settled_positions", [])))
     print("POSITIONS SETTLED THIS RUN:", settled)
+    print("PROFITABLE PAPER EXITS THIS RUN:", exited)
     print("PAPER TRADES RECORDED:", len(state["trades"]))
     print("NEW PAPER PAIRS OPENED:", opened)
     performance = paper_performance_summary(state)
