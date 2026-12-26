@@ -198,6 +198,11 @@ class PaperTraderTests(unittest.TestCase):
                 )
                 self.assertEqual(len(settled["positions"]), 0)
                 self.assertEqual(len(settled["settled_positions"]), 1)
+                self.assertEqual(settled["trades"][0]["status"], "paper_settled")
+                self.assertAlmostEqual(
+                    settled["trades"][0]["realized_pnl"],
+                    settled["settled_positions"][0]["realized_pnl"]
+                )
                 self.assertAlmostEqual(settled["cash"], cash_after_open + expected_payout)
                 self.assertAlmostEqual(
                     settled["settled_positions"][0]["realized_pnl"], 2.63157895, places=6
