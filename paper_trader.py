@@ -72,6 +72,8 @@ def load_state():
             raise ValueError("Paper account positions must contain objects")
         if not set(state["positions"]).issubset(set(state["seen_markets"])):
             raise ValueError("Paper account open positions must be present in seen_markets")
+        if set(state["positions"]).intersection(settled_ids):
+            raise ValueError("Paper account market cannot be both open and settled")
 
         state["cash"] = cash
         return state
