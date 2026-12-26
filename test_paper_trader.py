@@ -26,15 +26,15 @@ class PaperTraderTests(unittest.TestCase):
                 "settled_positions": []
             }
             legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
-            with patch.object(paper_trader, "STATE_PATH", str(persistent_path)), \\
-                 patch.dict("os.environ", {"POLYMAKER_LEGACY_STATE_PATH": str(legacy_path)}):
-                migrated = paper_trader.load_state()
-                self.assertEqual(migrated["cash"], 987.65)
-                self.assertEqual(migrated["seen_markets"], ["previous-market"])
-                self.assertTrue(persistent_path.exists())
-                legacy_path.write_text(json.dumps({"cash": 1}), encoding="utf-8")
-                again = paper_trader.load_state()
-                self.assertEqual(again["cash"], 987.65)
+            with patch.object(paper_trader, "STATE_PATH", str(persistent_path)):
+                with patch.dict("os.environ", {"POLYMAKER_LEGACY_STATE_PATH": str(legacy_path)}):
+                    migrated = paper_trader.load_state()
+                    self.assertEqual(migrated["cash"], 987.65)
+                    self.assertEqual(migrated["seen_markets"], ["previous-market"])
+                    self.assertTrue(persistent_path.exists())
+                    legacy_path.write_text(json.dumps({"cash": 1}), encoding="utf-8")
+                    again = paper_trader.load_state()
+                    self.assertEqual(again["cash"], 987.65)
 
     def test_opportunity_opens_pair_and_persists_state(self):
         with tempfile.TemporaryDirectory() as directory:
