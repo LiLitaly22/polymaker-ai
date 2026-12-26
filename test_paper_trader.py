@@ -1,6 +1,7 @@
 import json
 import tempfile
 import io
+from datetime import datetime, timezone, timedelta
 from contextlib import redirect_stdout
 import unittest
 from pathlib import Path
@@ -367,6 +368,43 @@ class PaperTraderTests(unittest.TestCase):
             with self.subTest(response=response):
                 with patch.object(Bot, "get_json", return_value=response):
                     self.assertIsNone(Bot.best_ask("token"))
+
+
+    def test_best_ask_handles_non_dictionary_book_response(self):
+        for response in (None, [], "invalid", 12):
+            with self.subTest(response=response):
+                with patch.object(Bot, "get_json", return_value=response):
+                    self.assertIsNone(Bot.best_ask("token"))
+
+    def test_scanner_skips_non_dictionary_market_entries(self):
+        now = datetime.now(timezone.utc)
+        market = {
+            "id": "btc-market",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        output = io.StringIO()
+        with patch.object(Bot, "get_json", return_value=[None, "bad", 7, market]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]), \
+             redirect_stdout(output):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(len(opportunities), 1)
+        self.assertEqual(opportunities[0]["market_id"], "btc-market")
+
+    def test_scanner_skips_market_with_non_string_description_fields(self):
+        market = {
+            "id": "bad-description",
+            "question": {"unexpected": "object"},
+            "slug": ["unexpected"],
+            "endDate": "2099-01-01T00:00:00Z"
+        }
+        with patch.object(Bot, "get_json", return_value=[market]):
+            self.assertEqual(Bot.scan_markets(), [])
 
 
 if __name__ == "__main__":
