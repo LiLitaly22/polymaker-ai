@@ -694,5 +694,25 @@ class PaperTraderTests(unittest.TestCase):
         ask.assert_not_called()
 
 
+    def test_scanner_accepts_market_ending_at_twenty_minute_boundary(self):
+        now = datetime.now(timezone.utc)
+        market = {
+            "id": "boundary-btc",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=19)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        with patch.object(Bot, "get_json", return_value=[market]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]), \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual([item["market_id"] for item in opportunities],
+                         ["boundary-btc"])
+
+
 if __name__ == "__main__":
     unittest.main()
