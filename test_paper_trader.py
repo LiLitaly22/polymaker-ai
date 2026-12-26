@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import paper_trader
+import Bot
 
 
 class PaperTraderTests(unittest.TestCase):
@@ -305,6 +306,32 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertIn("market-open", state["positions"])
         self.assertEqual(state["cash"], 950.0)
+
+
+    def test_best_ask_ignores_invalid_order_book_levels(self):
+        book = {
+            "asks": [
+                {"price": "NaN", "size": "10"},
+                {"price": "1.2", "size": "10"},
+                {"price": "0.4", "size": "0"},
+                {"price": "bad", "size": "10"},
+                {"price": "0.52", "size": "8"},
+                {"price": "0.48", "size": "5"}
+            ]
+        }
+        with patch.object(Bot, "get_json", return_value=book):
+            self.assertEqual(Bot.best_ask("token"), (0.48, 5.0))
+
+    def test_best_ask_returns_none_when_no_valid_levels(self):
+        book = {
+            "asks": [
+                {"price": "0", "size": "10"},
+                {"price": "0.5", "size": "-1"},
+                {"price": "Infinity", "size": "10"}
+            ]
+        }
+        with patch.object(Bot, "get_json", return_value=book):
+            self.assertIsNone(Bot.best_ask("token"))
 
 
 if __name__ == "__main__":
