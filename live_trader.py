@@ -16,7 +16,7 @@ def _positive_finite_amount(raw_value, name):
         raise LiveTradingConfigurationError(f"{name} must be a positive finite amount")
     try:
         value = float(raw_value)
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         raise LiveTradingConfigurationError(f"{name} must be a positive finite amount")
     if not math.isfinite(value) or value <= 0:
         raise LiveTradingConfigurationError(f"{name} must be a positive finite amount")
@@ -43,7 +43,7 @@ def validate_daily_loss(current_daily_loss_usd, limits):
         raise LiveTradingConfigurationError("Current daily loss must be a finite nonnegative amount")
     try:
         current_loss = float(current_daily_loss_usd)
-    except (TypeError, ValueError):
+    except (OverflowError, TypeError, ValueError):
         raise LiveTradingConfigurationError("Current daily loss must be a finite nonnegative amount")
     if not math.isfinite(current_loss) or current_loss < 0:
         raise LiveTradingConfigurationError("Current daily loss must be a finite nonnegative amount")
