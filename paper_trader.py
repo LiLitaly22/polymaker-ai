@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import urllib.request
 from datetime import datetime, timezone
@@ -30,7 +31,7 @@ def load_state():
 def save_state(state):
     temporary_path = STATE_PATH + ".tmp"
     with open(temporary_path, "w", encoding="utf-8") as f:
-        json.dump(state, f, indent=2, sort_keys=True)
+        json.dump(state, f, indent=2, sort_keys=True, allow_nan=False)
     os.replace(temporary_path, STATE_PATH)
 
 
@@ -82,7 +83,9 @@ def settle_resolved_positions(state, market_fetcher=None):
         except (TypeError, ValueError):
             continue
 
-        if sorted(round(value, 6) for value in prices) != [0.0, 1.0]:
+        if (not all(math.isfinite(value) for value in prices)
+                or any(value < 0 or value > 1 for value in prices)
+                or sorted(round(value, 6) for value in prices) != [0.0, 1.0]):
             print("SETTLEMENT SKIPPED - outcome not final:", market_id, prices)
             continue
 
@@ -95,9 +98,18 @@ def settle_resolved_positions(state, market_fetcher=None):
             print("SETTLEMENT SKIPPED - outcome labels do not match:", market_id)
             continue
 
-        shares = float(position["shares_each"])
+        try:
+            shares = float(position["shares_each"])
+            cost = float(position["cost"])
+            cash = float(state["cash"])
+        except (KeyError, TypeError, ValueError):
+            print("SETTLEMENT SKIPPED - invalid position accounting:", market_id)
+            continue
+        if not all(math.isfinite(value) and value >= 0 for value in (shares, cost, cash)):
+            print("SETTLEMENT SKIPPED - invalid position accounting:", market_id)
+            continue
+
         payout = round(sum(shares * price for price in prices), 8)
-        cost = float(position["cost"])
         profit = round(payout - cost, 8)
 
         position["status"] = "paper_settled"
@@ -106,7 +118,7 @@ def settle_resolved_positions(state, market_fetcher=None):
         position["payout"] = payout
         position["realized_pnl"] = profit
         position["resolution_source"] = market.get("resolutionSource")
-        state["cash"] = round(float(state["cash"]) + payout, 8)
+        state["cash"] = round(cash + payout, 8)
         state.setdefault("settled_positions", []).append(position)
         del state["positions"][market_id]
         settled += 1
@@ -125,22 +137,33 @@ def process_opportunities(opportunities, market_fetcher=None):
         if not market_id or market_id in seen:
             continue
 
-        p1 = float(item["price_1"])
-        p2 = float(item["price_2"])
-        s1 = float(item.get("size_1", 0))
-        s2 = float(item.get("size_2", 0))
-        pair_cost = p1 + p2
-
-        if p1 <= 0 or p2 <= 0 or pair_cost <= 0 or pair_cost > MAX_PAIR_COST:
+        try:
+            p1 = float(item["price_1"])
+            p2 = float(item["price_2"])
+            s1 = float(item.get("size_1", 0))
+            s2 = float(item.get("size_2", 0))
+            cash = float(state["cash"])
+        except (KeyError, TypeError, ValueError):
+            print("PAPER TRADE SKIPPED - invalid market values:", market_id)
             continue
 
-        shares = min(s1, s2, MAX_TRADE_BUDGET / pair_cost,
-                     float(state["cash"]) / pair_cost)
-        if shares <= 0:
+        values = (p1, p2, s1, s2, cash)
+        if (not all(math.isfinite(value) for value in values)
+                or not (0 < p1 <= 1 and 0 < p2 <= 1)
+                or s1 <= 0 or s2 <= 0 or cash < 0):
+            print("PAPER TRADE SKIPPED - invalid market values:", market_id)
+            continue
+
+        pair_cost = p1 + p2
+        if pair_cost <= 0 or pair_cost > MAX_PAIR_COST:
+            continue
+
+        shares = min(s1, s2, MAX_TRADE_BUDGET / pair_cost, cash / pair_cost)
+        if not math.isfinite(shares) or shares <= 0:
             continue
 
         cost = shares * pair_cost
-        if cost > float(state["cash"]) + 1e-9:
+        if cost > cash + 1e-9:
             continue
 
         trade = {
@@ -159,7 +182,7 @@ def process_opportunities(opportunities, market_fetcher=None):
             "max_gross_profit_if_both_legs_fill": shares - cost,
             "status": "paper_open"
         }
-        state["cash"] = round(float(state["cash"]) - cost, 8)
+        state["cash"] = round(cash - cost, 8)
         state["positions"][market_id] = trade
         state["trades"].append(trade)
         state["seen_markets"].append(market_id)
