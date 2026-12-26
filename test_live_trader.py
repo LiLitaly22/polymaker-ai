@@ -94,6 +94,18 @@ class LiveTradingPreflightTests(unittest.TestCase):
         with self.assertRaises(LiveTradingConfigurationError):
             validate_daily_loss(0, {})
 
+    def test_order_amount_rejects_malformed_caps(self):
+        for cap in (True, 0, -1, float("nan"), float("inf"), "bad", None):
+            with self.subTest(cap=cap):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_order_amount(1, {"max_order_usd": cap})
+
+    def test_daily_loss_rejects_malformed_daily_loss_caps(self):
+        for cap in (True, 0, -1, float("nan"), float("inf"), "bad", None):
+            with self.subTest(cap=cap):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_daily_loss(0, {"max_daily_loss_usd": cap})
+
     def test_valid_explicit_limits_are_returned(self):
         env = {
             "POLYMARKET_LIVE_TRADING_ENABLED": "true",
