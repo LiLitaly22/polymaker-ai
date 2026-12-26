@@ -1,6 +1,5 @@
 # polymaker-ai
-Automated poly market market scanner and paper trading engine
-
+Automated Polymarket and Pump.fun market scanner and paper trading engine.
 
 ## Always-on Railway paper worker
 
@@ -10,38 +9,38 @@ is not an execution adapter.
 
 1. Create a Railway project from this GitHub repository and deploy the `main` branch.
 2. Add a Railway Volume mounted at `/data`.
-3. Set these service variables:
-   - `POLYMAKER_STATE_PATH=/data/paper_state.json`
-   - `POLYMAKER_SCAN_INTERVAL_SECONDS=15`
+3. Set `POLYMAKER_STATE_PATH=/data/paper_state.json` and
+   `POLYMAKER_SCAN_INTERVAL_SECONDS=15`.
 4. Deploy the service. Railway checks `/health`; logs should show repeated
    `WORKER CYCLE COMPLETE` messages.
 
 The volume is required so the paper account survives container restarts and
 redeployments. Do not put API secrets, wallet private keys, or seed phrases in
-the repository. Live order submission is not implemented or enabled.
+the repository.
 
-## Dedicated live-wallet preparation (paper-only)
+## Phantom wallet connection (public-address test only)
 
-Wallet configuration is prepared separately from production and remains fail-closed.
-The worker does not sign or submit live orders. Do not set live trading flags or fund
-these accounts as part of setup.
+Open `/connect` on the deployed service from Phantom's in-app browser. The page
+offers separate Solana and EVM/Polygon connect buttons. It requests only the
+wallet's public account address and, for EVM, reads the current chain ID.
 
-Create Railway service variables only after the matching wallet accounts are ready:
+The page does not request signatures, transactions, token approvals, private
+keys, or recovery phrases. Public addresses are kept only in the browser page's
+memory; they are not posted to the server or persisted. The server only serves
+the static page. Do not approve any unexpected signature or transaction prompt.
 
-- `PUMP_FUN_WALLET_ADDRESS`: public Solana address for the dedicated Pump.fun account.
-- `PUMP_FUN_WALLET_PRIVATE_KEY`: that account's exported private key, stored only as a Railway secret.
-- `POLYMARKET_WALLET_ADDRESS`: public Polygon/EVM address for the dedicated Polymarket account.
-- `POLYMARKET_PRIVATE_KEY`: that account's private key, stored only as a Railway secret.
+On iPhone, open Phantom, use its in-app search/browser, and enter the service's
+HTTPS URL followed by `/connect`. Phantom mobile connections must be initiated
+inside Phantom's in-app browser, not Safari or Chrome.
 
-Never put private keys, seed phrases, API secrets, or wallet exports in GitHub, chat,
-logs, screenshots, or issue reports. The preflight derives each public address from
-its corresponding private key and fails closed on a mismatch. Its status output contains
-only readiness booleans and missing variable names, never secret values.
+## Safety and current limitations
 
-The two accounts must be genuinely separate: a Solana key for Pump.fun and an EVM
-key for Polymarket. Phantom's network selector changes the displayed network, not
-the underlying key type. A Solana-only account cannot be used as an EVM signer.
-
-This is configuration validation only. Actual order adapters, spending limits,
-loss accounting, and emergency-stop behavior must be implemented and tested before
-any live execution can be considered.
+- Railway wallet private-key variables are not required and must not be added.
+- Wallet connection is not permission to trade and does not give the server
+  signing authority.
+- The current trading system remains paper-only. No live order adapters or
+  phone-approved transaction relay have been implemented.
+- Do not enable live trading or fund a bot wallet as part of this connection test.
+- Before any future execution work, implement transaction preview, explicit
+  wallet signing, strict spending/loss limits, replay protection, audit logging,
+  and a tested emergency stop.
