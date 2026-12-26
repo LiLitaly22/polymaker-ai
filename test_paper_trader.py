@@ -122,6 +122,31 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("market-4", state["positions"])
         self.assertEqual(state["cash"], 950.0)
 
+    def test_rejects_non_finite_and_out_of_range_market_values(self):
+        invalid_values = [
+            {"price_1": float("nan"), "price_2": 0.4},
+            {"price_1": float("inf"), "price_2": 0.4},
+            {"price_1": 1.2, "price_2": 0.4},
+            {"price_1": 0.4, "price_2": 0.4, "size_1": float("nan")},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                for index, values in enumerate(invalid_values):
+                    opportunity = {
+                        "market_id": f"invalid-{index}",
+                        "price_1": values.get("price_1", 0.4),
+                        "price_2": values.get("price_2", 0.4),
+                        "size_1": values.get("size_1", 100),
+                        "size_2": 100
+                    }
+                    state = paper_trader.process_opportunities(
+                        [opportunity], market_fetcher=lambda _: {"closed": False}
+                    )
+                    self.assertNotIn(opportunity["market_id"], state["positions"])
+                self.assertEqual(state["trades"], [])
+                self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
 
 if __name__ == "__main__":
     unittest.main()
