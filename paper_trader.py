@@ -10,7 +10,7 @@ STATE_PATH = os.environ.get("POLYMAKER_STATE_PATH", "paper_state.json")
 STARTING_CASH = 1000.0
 MAX_PAIR_COST = 1.0
 MIN_GROSS_EDGE = 0.01
-MAX_TRADE_BUDGET = 50.0
+MAX_TRADE_BUDGET = float(os.environ.get("POLYMAKER_PAPER_TRADE_USD", "5.0"))
 
 
 def load_state():
