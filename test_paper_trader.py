@@ -670,6 +670,28 @@ class PaperTraderTests(unittest.TestCase):
         ask.assert_not_called()
 
 
+    def test_scanner_deduplicates_market_ids_after_whitespace_normalization(self):
+        now = datetime.now(timezone.utc)
+        base = {
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        markets = [dict(base, id=" market-duplicate "),
+                   dict(base, id="market-duplicate")]
+        with patch.object(Bot, "get_json", return_value=markets), \\
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]) as ask, \\
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual([item["market_id"] for item in opportunities],
+                         ["market-duplicate"])
+        self.assertEqual(ask.call_count, 2)
+
+
     def test_scanner_skips_blank_or_whitespace_market_identifiers(self):
         now = datetime.now(timezone.utc)
         base = {
