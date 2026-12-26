@@ -1,7 +1,7 @@
-"""Paper-only Pump.fun launch monitor.
+"""Pump.fun launch monitor with isolated paper and opt-in live strategies.
 
-Uses PumpPortal's single websocket to watch new-token events and creator-wallet
-trades. It NEVER signs, submits, or broadcasts blockchain transactions.
+The default path remains paper-only. When the explicit live flag and wallet
+preflight are valid, live events are passed to the fail-closed local executor.
 """
 from __future__ import annotations
 
