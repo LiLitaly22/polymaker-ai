@@ -548,7 +548,7 @@ class PaperTraderTests(unittest.TestCase):
         }
         output = io.StringIO()
         with patch.object(Bot, "get_json", return_value=[None, "bad", 7, market]), \
-             patch.object(Bot, "best_ask", side_effect=[(0.5, 10), (0.5, 10)]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.49, 10), (0.50, 10)]), \
              redirect_stdout(output):
             opportunities = Bot.scan_markets()
         self.assertEqual(len(opportunities), 1)
