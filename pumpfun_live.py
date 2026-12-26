@@ -343,7 +343,7 @@ def handle_live_event(event: dict) -> str:
         creator_sold = tx_type == "sell" and creator == position.get("creator_wallet")
         take_profit = (
             market_cap > 0
-            and market_cap >= float(position["entry_market_cap_sol"]) * 1.5
+            and market_cap >= float(position["entry_market_cap_sol"]) * float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.35"))
         )
         if not creator_sold and not take_profit:
             return "hold"
