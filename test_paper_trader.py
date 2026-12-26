@@ -1089,6 +1089,31 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state_path.read_text(encoding="utf-8"), original)
 
 
+    def test_market_cannot_be_both_open_and_settled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            invalid_state = {
+                "cash": 900.0,
+                "positions": {
+                    "market-overlap": {
+                        "shares_each": 50.0,
+                        "cost": 47.5,
+                        "outcome_1": "Up",
+                        "outcome_2": "Down"
+                    }
+                },
+                "trades": [],
+                "seen_markets": ["market-overlap"],
+                "settled_positions": [{"market_id": "market-overlap"}]
+            }
+            original = json.dumps(invalid_state)
+            state_path.write_text(original, encoding="utf-8")
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                with self.assertRaises(ValueError):
+                    paper_trader.process_opportunities([])
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original)
+
+
     def test_settled_history_requires_unique_seen_market_ids(self):
         invalid_states = [
             {
