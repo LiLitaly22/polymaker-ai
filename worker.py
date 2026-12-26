@@ -1,7 +1,7 @@
 """Always-on Railway runner for PolyMaker paper traders and wallet connection page.
 
-Wallet connection is browser-only: public addresses are never sent to this server.
-No blockchain or Polymarket live orders are sent.
+Wallet ownership is verified by one-time message signatures. Only public addresses
+and verification timestamps are stored; no private keys or transactions are handled.
 """
 import json
 import os
