@@ -22,6 +22,7 @@ def load_state():
         state.setdefault("positions", {})
         state.setdefault("trades", [])
         state.setdefault("seen_markets", [])
+        state.setdefault("settled_positions", [])
 
         try:
             cash = float(state["cash"])
@@ -33,6 +34,10 @@ def load_state():
             raise ValueError("Paper account positions must be an object")
         if not isinstance(state["trades"], list):
             raise ValueError("Paper account trades must be a list")
+        if not isinstance(state["settled_positions"], list):
+            raise ValueError("Paper account settled_positions must be a list")
+        if not all(isinstance(position, dict) for position in state["settled_positions"]):
+            raise ValueError("Paper account settled_positions must contain objects")
         if not isinstance(state["seen_markets"], list):
             raise ValueError("Paper account seen_markets must be a list")
         if not all(isinstance(market_id, str) and market_id for market_id in state["seen_markets"]):
