@@ -832,5 +832,31 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state["seen_markets"], ["duplicate-in-batch"])
 
 
+    def test_invalid_paper_account_market_ids_and_positions_fail_closed(self):
+        invalid_states = [
+            {"cash": 1000, "positions": {}, "trades": [], "seen_markets": ["", "market-a"]},
+            {"cash": 1000, "positions": {}, "trades": [], "seen_markets": ["market-a", "market-a"]},
+            {"cash": 1000, "positions": {"": {}}, "trades": [], "seen_markets": []},
+            {"cash": 1000, "positions": {"market-a": "not-an-object"}, "trades": [], "seen_markets": []}
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "should-not-open",
+                "price_1": 0.4, "price_2": 0.5,
+                "size_1": 100, "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                for invalid_state in invalid_states:
+                    state_path.write_text(json.dumps(invalid_state), encoding="utf-8")
+                    with self.subTest(state=invalid_state):
+                        with self.assertRaises(ValueError):
+                            paper_trader.process_opportunities([opportunity])
+                        self.assertEqual(
+                            json.loads(state_path.read_text(encoding="utf-8")),
+                            invalid_state
+                        )
+
+
 if __name__ == "__main__":
     unittest.main()
