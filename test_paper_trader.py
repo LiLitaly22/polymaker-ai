@@ -162,6 +162,34 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("market-4", state["positions"])
         self.assertEqual(state["cash"], 950.0)
 
+    def test_does_not_settle_when_closed_flag_is_not_boolean_true(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-nonboolean-closed": {
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": []
+        }
+        market = {
+            "closed": 1,
+            "outcomes": '["Up", "Down"]',
+            "outcomePrices": '["1", "0"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: market
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-nonboolean-closed", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+        self.assertEqual(state["settled_positions"], [])
+
+
     def test_settles_when_api_outcome_order_is_reversed(self):
         state = {
             "cash": 950.0,
