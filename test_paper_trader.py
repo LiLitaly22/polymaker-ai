@@ -734,5 +734,25 @@ class PaperTraderTests(unittest.TestCase):
         self.assertGreater(0.49 + 0.49, Bot.MAX_PAIR_COST)
 
 
+    def test_corrupt_paper_state_fails_closed_without_overwriting_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            corrupt_contents = '{"cash": 1000, "positions": '
+            state_path.write_text(corrupt_contents, encoding="utf-8")
+            opportunity = {
+                "market_id": "must-not-open",
+                "price_1": 0.4,
+                "price_2": 0.5,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                with self.assertRaises(json.JSONDecodeError):
+                    paper_trader.process_opportunities([opportunity])
+            self.assertEqual(
+                state_path.read_text(encoding="utf-8"), corrupt_contents
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
