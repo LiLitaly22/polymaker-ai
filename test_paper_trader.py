@@ -157,7 +157,7 @@ class PaperTraderTests(unittest.TestCase):
             state_path = Path(directory) / "paper_state.json"
             opportunity = {
                 "market_id": "market-2",
-                "price_1": 0.50,
+                "price_1": 0.52,
                 "price_2": 0.49,
                 "size_1": 100,
                 "size_2": 100
