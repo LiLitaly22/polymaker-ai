@@ -25,11 +25,14 @@ button:disabled{opacity:.55}
 <h2>Solana · Pump.fun</h2>
 <button id="solConnect">Connect Solana wallet</button>
 <div id="solResult" class="result">Not connected</div>
+<button id="solVerify" disabled>Verify Solana ownership</button>
 <h2>Polygon · Polymarket</h2>
 <button id="evmConnect">Connect Polygon wallet</button>
 <div id="evmResult" class="result">Not connected</div>
+<button id="evmVerify" disabled>Verify Polygon ownership</button>
 <p id="status" role="status" aria-live="polite">No wallet connection has been made.</p>
-<p class="small">Addresses are held only in this page's memory and are not sent to PolyMaker's server or saved.</p>
+<p class="small">Ownership verification sends your public address and a one-time message signature to PolyMaker. It never sends private keys, recovery phrases, or transactions.</p>
+<div id="linkStatus" class="result">Wallet ownership not yet verified.</div>
 </main>
 <script>
 const solButton=document.getElementById("solConnect");
@@ -37,6 +40,54 @@ const evmButton=document.getElementById("evmConnect");
 const solResult=document.getElementById("solResult");
 const evmResult=document.getElementById("evmResult");
 const status=document.getElementById("status");
+const solVerify=document.getElementById("solVerify");
+const evmVerify=document.getElementById("evmVerify");
+const linkStatus=document.getElementById("linkStatus");
+let solAddress=null;
+let evmAddress=null;
+async function postJSON(path,payload){
+  const response=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const data=await response.json();
+  if(!response.ok) throw new Error(data.error||"Verification request failed.");
+  return data;
+}
+async function refreshLinkedStatus(){
+  try{
+    const response=await fetch("/api/wallet/status",{cache:"no-store"});
+    const data=await response.json();
+    const lines=[];
+    for(const [chain,label] of [["solana","Solana"],["polygon","Polygon"]]){
+      const entry=data[chain];
+      lines.push(label+": "+(entry?.address ? "VERIFIED · "+entry.address : "Not verified"));
+    }
+    linkStatus.textContent=lines.join(" | ")+" · Paper-only mode";
+  }catch(error){linkStatus.textContent="Could not load verified wallet status.";}
+}
+async function verifyOwnership(chain,address,provider){
+  const button=chain==="solana"?solVerify:evmVerify;
+  button.disabled=true;
+  try{
+    const challenge=await postJSON("/api/wallet/challenge",{chain,address});
+    let signature;
+    if(chain==="solana"){
+      if(typeof provider.signMessage!=="function") throw new Error("This Phantom version does not support message signing.");
+      const signed=await provider.signMessage(new TextEncoder().encode(challenge.message),"utf8");
+      const bytes=signed?.signature||signed;
+      if(!bytes || bytes.length!==64) throw new Error("Phantom did not return a valid message signature.");
+      let binary="";
+      for(const byte of bytes) binary+=String.fromCharCode(byte);
+      signature=btoa(binary);
+    }else{
+      signature=await provider.request({method:"personal_sign",params:[challenge.message,address]});
+    }
+    await postJSON("/api/wallet/verify",{chain,address,nonce:challenge.nonce,signature});
+    status.textContent=chain==="solana"?"Solana ownership verified. No transaction was authorized.":"Polygon ownership verified. No transaction was authorized.";
+    await refreshLinkedStatus();
+  }catch(error){
+    status.textContent="Ownership verification not completed: "+(error?.message||"Request cancelled.");
+  }finally{button.disabled=false;}
+}
+
 solButton.addEventListener("click",async()=>{
   solButton.disabled=true;
   try{
@@ -45,6 +96,8 @@ solButton.addEventListener("click",async()=>{
     const response=await provider.connect();
     const address=response?.publicKey?.toString?.() || provider.publicKey?.toString?.();
     if(!address) throw new Error("Phantom did not return a public address.");
+    solAddress=address;
+    solVerify.disabled=false;
     solResult.textContent="Connected public address: "+address;
     status.textContent="Solana connected. No signature or transaction requested.";
   }catch(error){solResult.textContent="Not connected: "+(error?.message||"Connection cancelled.");}
@@ -58,11 +111,22 @@ evmButton.addEventListener("click",async()=>{
     const accounts=await provider.request({method:"eth_requestAccounts"});
     if(!accounts?.length) throw new Error("Phantom did not return an account.");
     const chainId=await provider.request({method:"eth_chainId"});
+    evmAddress=accounts[0];
+    evmVerify.disabled=false;
     evmResult.textContent="Connected public address: "+accounts[0]+" · Network chain ID: "+chainId;
     status.textContent=chainId==="0x89" ? "Polygon wallet connected. No signature or transaction requested." : "Wallet connected, but it is not currently on Polygon (chain ID 137). No network switch was requested.";
   }catch(error){evmResult.textContent="Not connected: "+(error?.message||"Connection cancelled.");}
   finally{evmButton.disabled=false;}
 });
+solVerify.addEventListener("click",()=>{
+  const provider=window.phantom?.solana || (window.solana?.isPhantom ? window.solana : null);
+  if(solAddress&&provider) verifyOwnership("solana",solAddress,provider);
+});
+evmVerify.addEventListener("click",()=>{
+  const provider=window.phantom?.ethereum || (window.ethereum?.isPhantom ? window.ethereum : null);
+  if(evmAddress&&provider) verifyOwnership("polygon",evmAddress,provider);
+});
+refreshLinkedStatus();
 </script>
 </body>
 </html>
