@@ -1494,6 +1494,10 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(summary, {
             "realized_pnl": 2.25,
             "settled_trades": 2,
+            "winning_trades": 1,
+            "losing_trades": 1,
+            "breakeven_trades": 0,
+            "win_rate_percent": 50.0,
             "open_positions": 1,
             "cash": 975.0,
         })
