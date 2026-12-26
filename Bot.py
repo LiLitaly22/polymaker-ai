@@ -53,7 +53,12 @@ def best_ask(token_id):
     asks = book.get("asks", [])
 
     valid = []
+    if not isinstance(asks, list):
+        return None
+
     for level in asks:
+        if not isinstance(level, dict):
+            continue
         try:
             price = float(level["price"])
             size = float(level["size"])
