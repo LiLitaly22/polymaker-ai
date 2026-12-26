@@ -62,6 +62,8 @@ def best_ask(token_id):
     for level in asks:
         if not isinstance(level, dict):
             continue
+        if isinstance(level.get("price"), bool) or isinstance(level.get("size"), bool):
+            continue
         try:
             price = float(level["price"])
             size = float(level["size"])
