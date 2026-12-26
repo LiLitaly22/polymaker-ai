@@ -3,6 +3,7 @@ import unittest
 from live_trader import (
     LiveTradingConfigurationError,
     validate_live_trading_config,
+    validate_order_amount,
 )
 
 
@@ -62,6 +63,18 @@ class LiveTradingPreflightTests(unittest.TestCase):
         with self.assertRaises(LiveTradingConfigurationError):
             validate_live_trading_config(env)
 
+    def test_order_amount_must_be_within_validated_cap(self):
+        limits = {"max_order_usd": 2.5, "max_daily_loss_usd": 10.0}
+        self.assertEqual(validate_order_amount(2.5, limits), 2.5)
+        for amount in (2.51, 0, -1, True, float("nan"), float("inf")):
+            with self.subTest(amount=amount):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_order_amount(amount, limits)
+
+    def test_order_amount_requires_validated_limits(self):
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_order_amount(1, {})
+        
     def test_valid_explicit_limits_are_returned(self):
         env = {
             "POLYMARKET_LIVE_TRADING_ENABLED": "true",
