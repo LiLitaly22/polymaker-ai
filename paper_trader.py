@@ -35,6 +35,14 @@ def load_state():
             raise ValueError("Paper account trades must be a list")
         if not isinstance(state["seen_markets"], list):
             raise ValueError("Paper account seen_markets must be a list")
+        if not all(isinstance(market_id, str) and market_id for market_id in state["seen_markets"]):
+            raise ValueError("Paper account seen_markets must contain nonempty IDs")
+        if len(state["seen_markets"]) != len(set(state["seen_markets"])):
+            raise ValueError("Paper account seen_markets contains duplicate IDs")
+        if not all(isinstance(market_id, str) and market_id for market_id in state["positions"]):
+            raise ValueError("Paper account positions must use nonempty market IDs")
+        if not all(isinstance(position, dict) for position in state["positions"].values()):
+            raise ValueError("Paper account positions must contain objects")
 
         state["cash"] = cash
         return state
