@@ -360,6 +360,19 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("SCAN FINISHED", output.getvalue())
 
 
+    def test_scanner_fetches_next_page_when_first_page_is_full(self):
+        first_page = [{"id": f"other-{index}", "question": "Other event",
+                       "slug": "other-event"} for index in range(Bot.PAGE_SIZE)]
+        second_page = [{"id": "last-market", "question": "Other event",
+                        "slug": "other-event"}]
+        with patch.object(Bot, "get_json", side_effect=[first_page, second_page]) as fetch, \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        self.assertEqual(fetch.call_count, 2)
+        self.assertIn("offset=100", fetch.call_args_list[1].args[0])
+
+
     def test_best_ask_ignores_non_dictionary_order_book_levels(self):
         book = {
             "asks": [
