@@ -10,6 +10,7 @@ GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 
 MAX_PAIR_COST = 1.0
+MIN_GROSS_EDGE = 0.01
 PAGE_SIZE = 100
 MAX_PAGES = 20
 
@@ -184,7 +185,7 @@ def scan_markets():
                     "| COST:", round(pair_cost, 4)
                 )
 
-                if pair_cost <= MAX_PAIR_COST:
+                if pair_cost <= MAX_PAIR_COST and edge >= MIN_GROSS_EDGE:
                     opportunities.append({
                         "question": question,
                         "outcome_1": outcomes[0],
