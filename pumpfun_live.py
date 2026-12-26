@@ -221,6 +221,18 @@ STRATEGY_STATE_PATH = os.environ.get(
 )
 
 
+
+def _execution_has_pending_marker() -> bool:
+    try:
+        raw = json.loads(Path(STATE_PATH).read_text(encoding="utf-8"))
+        return bool(raw.get("pending"))
+    except FileNotFoundError:
+        return False
+    except Exception:
+        # Corrupt or unreadable execution state is never treated as safe to retry.
+        return True
+
+
 def _load_strategy_state() -> dict:
     path = Path(STRATEGY_STATE_PATH)
     if not path.exists():
@@ -301,10 +313,17 @@ def handle_live_event(event: dict) -> str:
             trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
             state["pending"] = {"action": "buy", "mint": mint}
             _save_strategy_state(state)
-            result = execute_trade(
-                action="buy", mint=mint, amount=trade_sol, denominated_in_sol=True,
-                idempotency_key="buy:" + mint,
-            )
+            try:
+                result = execute_trade(
+                    action="buy", mint=mint, amount=trade_sol, denominated_in_sol=True,
+                    idempotency_key="buy:" + mint,
+                )
+            except Exception:
+                if not _execution_has_pending_marker():
+                    state["pending"] = None
+                    _save_strategy_state(state)
+                    return "blocked"
+                raise
             state["seen_mints"].append(mint)
             state["seen_mints"] = state["seen_mints"][-20000:]
             state["position"] = {
@@ -331,10 +350,17 @@ def handle_live_event(event: dict) -> str:
         reason = "creator_wallet_sell" if creator_sold else "take_profit_50_percent"
         state["pending"] = {"action": "sell", "mint": mint, "reason": reason}
         _save_strategy_state(state)
-        result = execute_trade(
-            action="sell", mint=mint, amount="100%", denominated_in_sol=False,
-            idempotency_key="sell:" + mint,
-        )
+        try:
+            result = execute_trade(
+                action="sell", mint=mint, amount="100%", denominated_in_sol=False,
+                idempotency_key="sell:" + mint,
+            )
+        except Exception:
+            if not _execution_has_pending_marker():
+                state["pending"] = None
+                _save_strategy_state(state)
+                return "blocked"
+            raise
         state["last_exit"] = {
             "mint": mint, "reason": reason, "signature": result["signature"],
             "exit_time": datetime.now(timezone.utc).isoformat(),
