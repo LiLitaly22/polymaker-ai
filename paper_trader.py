@@ -8,6 +8,7 @@ GAMMA = "https://gamma-api.polymarket.com"
 STATE_PATH = "paper_state.json"
 STARTING_CASH = 1000.0
 MAX_PAIR_COST = 1.0
+MIN_GROSS_EDGE = 0.01
 MAX_TRADE_BUDGET = 50.0
 
 
@@ -284,7 +285,8 @@ def process_opportunities(opportunities, market_fetcher=None):
             continue
 
         pair_cost = p1 + p2
-        if pair_cost <= 0 or pair_cost > MAX_PAIR_COST:
+        if (pair_cost <= 0 or pair_cost > MAX_PAIR_COST
+                or (1.0 - pair_cost) < MIN_GROSS_EDGE):
             continue
 
         shares = min(s1, s2, MAX_TRADE_BUDGET / pair_cost, cash / pair_cost)
