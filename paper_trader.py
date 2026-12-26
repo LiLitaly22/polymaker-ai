@@ -48,6 +48,8 @@ def load_state():
             raise ValueError("Paper account positions must use nonempty market IDs")
         if not all(isinstance(position, dict) for position in state["positions"].values()):
             raise ValueError("Paper account positions must contain objects")
+        if not set(state["positions"]).issubset(set(state["seen_markets"])):
+            raise ValueError("Paper account open positions must be present in seen_markets")
 
         state["cash"] = cash
         return state
