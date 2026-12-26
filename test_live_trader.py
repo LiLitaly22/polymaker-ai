@@ -9,6 +9,12 @@ from live_trader import (
 
 
 class LiveTradingPreflightTests(unittest.TestCase):
+    def test_malformed_environment_container_fails_closed(self):
+        for env in ([], "bad", 123):
+            with self.subTest(env=env):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_live_trading_config(env)
+
     def test_live_trading_is_disabled_by_default(self):
         with self.assertRaises(LiveTradingConfigurationError):
             validate_live_trading_config({})
