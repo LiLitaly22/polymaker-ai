@@ -9,7 +9,7 @@ from datetime import datetime, timezone, timedelta
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 
-MAX_PAIR_COST = 0.98
+MAX_PAIR_COST = 1.0
 PAGE_SIZE = 100
 MAX_PAGES = 20
 
