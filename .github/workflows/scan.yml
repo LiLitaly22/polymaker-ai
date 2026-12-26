@@ -33,7 +33,7 @@ jobs:
         run: python -m pip install -r Requirements.txt
 
       - name: Test paper trading and persistence
-        run: python -m unittest -v test_paper_trader.py test_live_trader.py test_bot.py test_worker.py test_pumpfun_paper.py test_wallet_link.py test_live_trader.py test_polymarket_execution.py
+        run: python -m unittest -v test_paper_trader.py test_live_trader.py test_bot.py test_worker.py test_pumpfun_paper.py test_wallet_link.py test_polymarket_execution.py test_live_risk_ledger.py
 
       - name: Run market scanner and paper trader
         run: python Scan_once.py | tee scan.log
