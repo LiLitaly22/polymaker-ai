@@ -186,7 +186,7 @@ class RiskLedger:
         with self._locked():
             data = self._read(self._today())
             order = data["orders"].get(signal_id)
-            if not order or order["status"] not in ("reserved", "submitted",
+            if not order or order["status"] not in ("submitted",
                                                      "partially_filled", "filled"):
                 raise RiskLedgerError("Order is not eligible for reconciliation")
             order.update(status=status, reserved_usd=reserved,
