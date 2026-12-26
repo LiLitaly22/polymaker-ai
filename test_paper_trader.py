@@ -554,5 +554,30 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual([item["market_id"] for item in opportunities], ["healthy"])
 
 
+    def test_scanner_includes_eligible_market_found_on_second_page(self):
+        now = datetime.now(timezone.utc)
+        first_page = [
+            {"id": f"other-{index}", "question": "Other event",
+             "slug": "other-event"}
+            for index in range(Bot.PAGE_SIZE)
+        ]
+        second_page = [{
+            "id": "second-page-btc",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }]
+        with patch.object(Bot, "get_json", side_effect=[first_page, second_page]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.4, 10), (0.5, 10)]), \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual([item["market_id"] for item in opportunities],
+                         ["second-page-btc"])
+
+
 if __name__ == "__main__":
     unittest.main()
