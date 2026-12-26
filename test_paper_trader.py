@@ -858,5 +858,32 @@ class PaperTraderTests(unittest.TestCase):
                         )
 
 
+    def test_malformed_open_position_is_not_settled_or_paid_out(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-bad-position": {
+                    "outcome_1": "Up",
+                    "outcome_2": "Down",
+                    "cost": 47.5
+                }
+            },
+            "trades": [],
+            "seen_markets": ["market-bad-position"]
+        }
+        resolved = {
+            "closed": True,
+            "outcomes": '["Up", "Down"]',
+            "outcomePrices": '["1", "0"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: resolved
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-bad-position", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+        self.assertEqual(state.get("settled_positions", []), [])
+
+
 if __name__ == "__main__":
     unittest.main()
