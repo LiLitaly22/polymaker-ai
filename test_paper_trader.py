@@ -1680,7 +1680,7 @@ class PaperTraderTests(unittest.TestCase):
             "settled_positions": [],
         }
         books = {
-            "up": {"bids": [{"price": 0.48, "size": 100}]},
+            "up": {"bids": [{"price": 0.47, "size": 100}]},
             "down": {"bids": [{"price": 0.48, "size": 100}]},
         }
         self.assertEqual(
