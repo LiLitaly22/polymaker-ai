@@ -23,6 +23,17 @@ def _positive_finite_amount(raw_value, name):
     return value
 
 
+def validate_order_amount(order_usd, limits):
+    """Validate a proposed order against the preflight's per-order cap."""
+    if not isinstance(limits, dict) or "max_order_usd" not in limits:
+        raise LiveTradingConfigurationError("Validated live-trading limits are required")
+    amount = _positive_finite_amount(order_usd, "Order amount")
+    maximum = _positive_finite_amount(limits["max_order_usd"], "Maximum order amount")
+    if amount > maximum:
+        raise LiveTradingConfigurationError("Order amount exceeds the configured per-order limit")
+    return amount
+
+
 def validate_live_trading_config(env=None):
     """Return validated limits only when explicit live-trading opt-in is present."""
     env = os.environ if env is None else env
