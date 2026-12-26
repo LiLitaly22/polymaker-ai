@@ -1537,6 +1537,28 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(summary["settled_trades"], 0)
         self.assertEqual(summary["win_rate_percent"], 0.0)
 
+    def test_performance_summary_rejects_invalid_account_cash(self):
+        for cash in (True, -1, float("nan"), float("inf"), "bad", None):
+            with self.subTest(cash=cash):
+                with self.assertRaises(ValueError):
+                    paper_trader.paper_performance_summary({
+                        "cash": cash, "positions": {}, "settled_positions": [],
+                    })
+
+    def test_performance_summary_rejects_malformed_position_collections(self):
+        for field, value in (("positions", []), ("settled_positions", {})):
+            with self.subTest(field=field):
+                state = {"cash": 1000.0, "positions": {}, "settled_positions": []}
+                state[field] = value
+                with self.assertRaises(ValueError):
+                    paper_trader.paper_performance_summary(state)
+
+    def test_performance_summary_rejects_non_object_state(self):
+        for state in (None, [], "bad"):
+            with self.subTest(state=state):
+                with self.assertRaises(ValueError):
+                    paper_trader.paper_performance_summary(state)
+
     def test_performance_summary_rejects_invalid_settlement_profit(self):
         for value in (True, float("nan"), float("inf"), "bad", None):
             with self.subTest(value=value):
