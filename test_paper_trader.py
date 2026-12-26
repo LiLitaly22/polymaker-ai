@@ -915,5 +915,33 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(state.get("settled_positions", []), [])
 
 
+    def test_near_final_prices_are_not_treated_as_resolved(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-near-final": {
+                    "shares_each": 50.0,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": ["market-near-final"]
+        }
+        near_final = {
+            "closed": True,
+            "outcomes": '["Up", "Down"]',
+            "outcomePrices": '["0.9999996", "0.0000004"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: near_final
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-near-final", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+        self.assertEqual(state.get("settled_positions", []), [])
+
+
 if __name__ == "__main__":
     unittest.main()
