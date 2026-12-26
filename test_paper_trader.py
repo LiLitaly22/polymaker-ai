@@ -16,13 +16,17 @@ class PaperTraderTests(unittest.TestCase):
                 "question": "Will BTC go up?",
                 "token_id_1": "yes-token",
                 "token_id_2": "no-token",
+                "outcome_1": "Up",
+                "outcome_2": "Down",
                 "price_1": 0.47,
                 "price_2": 0.48,
                 "size_1": 100,
                 "size_2": 100
             }
             with patch.object(paper_trader, "STATE_PATH", str(state_path)):
-                state = paper_trader.process_opportunities([opportunity])
+                state = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
                 self.assertEqual(len(state["trades"]), 1)
                 self.assertEqual(len(state["positions"]), 1)
                 self.assertLess(state["cash"], paper_trader.STARTING_CASH)
@@ -30,7 +34,9 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(len(persisted["trades"]), 1)
                 self.assertAlmostEqual(persisted["cash"], state["cash"])
 
-                repeated = paper_trader.process_opportunities([opportunity])
+                repeated = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
                 self.assertEqual(len(repeated["trades"]), 1)
                 self.assertEqual(len(repeated["positions"]), 1)
                 self.assertAlmostEqual(repeated["cash"], state["cash"])
@@ -49,6 +55,71 @@ class PaperTraderTests(unittest.TestCase):
                 state = paper_trader.process_opportunities([opportunity])
                 self.assertEqual(state["trades"], [])
                 self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
+    def test_settles_only_closed_market_with_final_prices(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "market-3",
+                "question": "Will BTC go up?",
+                "outcome_1": "Up",
+                "outcome_2": "Down",
+                "price_1": 0.45,
+                "price_2": 0.50,
+                "size_1": 100,
+                "size_2": 100
+            }
+            resolved = {
+                "closed": True,
+                "outcomes": '["Up", "Down"]',
+                "outcomePrices": '["1", "0"]',
+                "resolutionSource": "official"
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                opened = paper_trader.process_opportunities(
+                    [opportunity], market_fetcher=lambda _: {"closed": False}
+                )
+                cash_after_open = opened["cash"]
+                settled = paper_trader.process_opportunities(
+                    [], market_fetcher=lambda _: resolved
+                )
+                self.assertEqual(len(settled["positions"]), 0)
+                self.assertEqual(len(settled["settled_positions"]), 1)
+                self.assertAlmostEqual(settled["cash"], cash_after_open + 50.0)
+                self.assertAlmostEqual(
+                    settled["settled_positions"][0]["realized_pnl"], 2.63157895, places=6
+                )
+                again = paper_trader.process_opportunities(
+                    [], market_fetcher=lambda _: resolved
+                )
+                self.assertEqual(len(again["settled_positions"]), 1)
+                self.assertAlmostEqual(again["cash"], settled["cash"])
+
+    def test_does_not_settle_market_without_final_binary_prices(self):
+        state = {
+            "cash": 950.0,
+            "positions": {
+                "market-4": {
+                    "shares_each": 50,
+                    "cost": 47.5,
+                    "outcome_1": "Up",
+                    "outcome_2": "Down"
+                }
+            },
+            "trades": [],
+            "seen_markets": []
+        }
+        unsettled = {
+            "closed": True,
+            "outcomes": '["Up", "Down"]',
+            "outcomePrices": '["0.5", "0.5"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: unsettled
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-4", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
 
 
 if __name__ == "__main__":
