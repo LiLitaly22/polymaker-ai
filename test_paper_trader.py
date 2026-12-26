@@ -135,6 +135,8 @@ class PaperTraderTests(unittest.TestCase):
                     [opportunity], market_fetcher=lambda _: {"closed": False}
                 )
             self.assertEqual(len(state["trades"]), 1)
+            self.assertEqual(state["trades"][0]["max_gross_profit_if_both_legs_fill"], 0.0)
+            self.assertEqual(state["cash"], 950.0)
             self.assertEqual(paper_trader.MAX_PAIR_COST, 1.0)
 
     def test_rejects_pair_above_one_dollar_cost_limit(self):
