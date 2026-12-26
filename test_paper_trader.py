@@ -606,5 +606,20 @@ class PaperTraderTests(unittest.TestCase):
         self.assertEqual(ask.call_count, 2)
 
 
+    def test_scanner_stops_at_configured_maximum_page_count(self):
+        full_page = [
+            {"id": f"other-{index}", "question": "Other event",
+             "slug": "other-event"}
+            for index in range(Bot.PAGE_SIZE)
+        ]
+        with patch.object(Bot, "get_json", return_value=full_page) as fetch, \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        self.assertEqual(fetch.call_count, Bot.MAX_PAGES)
+        self.assertIn(f"offset={(Bot.MAX_PAGES - 1) * Bot.PAGE_SIZE}",
+                      fetch.call_args_list[-1].args[0])
+
+
 if __name__ == "__main__":
     unittest.main()
