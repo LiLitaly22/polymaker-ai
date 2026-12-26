@@ -714,5 +714,25 @@ class PaperTraderTests(unittest.TestCase):
                          ["boundary-btc"])
 
 
+    def test_scanner_rejects_pair_cost_above_configured_threshold(self):
+        now = datetime.now(timezone.utc)
+        market = {
+            "id": "overpriced-btc",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        with patch.object(Bot, "get_json", return_value=[market]), \
+             patch.object(Bot, "best_ask", side_effect=[(0.49, 10), (0.49, 10)]), \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        self.assertGreater(0.49 + 0.49, Bot.MAX_PAIR_COST)
+
+
 if __name__ == "__main__":
     unittest.main()
