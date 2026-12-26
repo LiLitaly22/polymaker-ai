@@ -1,5 +1,18 @@
 import unittest
 
+_B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _base58_encode(raw):
+    value = int.from_bytes(raw, "big")
+    encoded = ""
+    while value:
+        value, remainder = divmod(value, 58)
+        encoded = _B58[remainder] + encoded
+    leading_zeroes = len(raw) - len(raw.lstrip(b"\\x00"))
+    return ("1" * leading_zeroes) + (encoded or ("" if leading_zeroes else "1"))
+
+
 from wallet_preflight import (
     WalletConfigurationError,
     validate_wallet_configuration,
@@ -47,7 +60,7 @@ class WalletPreflightTests(unittest.TestCase):
         evm_account = Account.create()
         result = validate_wallet_configuration({
             "PUMP_FUN_WALLET_ADDRESS": str(solana_keypair.pubkey()),
-            "PUMP_FUN_WALLET_PRIVATE_KEY": solana_keypair.to_base58_string(),
+            "PUMP_FUN_WALLET_PRIVATE_KEY": _base58_encode(bytes(solana_keypair)),
             "POLYMARKET_WALLET_ADDRESS": evm_account.address,
             "POLYMARKET_PRIVATE_KEY": evm_account.key.hex(),
         })
@@ -63,7 +76,7 @@ class WalletPreflightTests(unittest.TestCase):
         with self.assertRaises(WalletConfigurationError):
             validate_wallet_configuration({
                 "PUMP_FUN_WALLET_ADDRESS": str(first.pubkey()),
-                "PUMP_FUN_WALLET_PRIVATE_KEY": second.to_base58_string(),
+                "PUMP_FUN_WALLET_PRIVATE_KEY": _base58_encode(bytes(second)),
             })
 
     def test_private_key_error_does_not_echo_secret(self):
