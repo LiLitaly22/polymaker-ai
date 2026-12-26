@@ -346,5 +346,28 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("SCAN FINISHED", output.getvalue())
 
 
+    def test_best_ask_ignores_non_dictionary_order_book_levels(self):
+        book = {
+            "asks": [
+                None, "bad-level", 42, ["0.3", "10"],
+                {"price": "0.51", "size": "4"}
+            ]
+        }
+        with patch.object(Bot, "get_json", return_value=book):
+            self.assertEqual(Bot.best_ask("token"), (0.51, 4.0))
+
+    def test_best_ask_handles_non_list_asks(self):
+        for asks in (None, "invalid", {"price": "0.4", "size": "5"}):
+            with self.subTest(asks=asks):
+                with patch.object(Bot, "get_json", return_value={"asks": asks}):
+                    self.assertIsNone(Bot.best_ask("token"))
+
+    def test_best_ask_handles_non_dictionary_book_response(self):
+        for response in (None, [], "invalid", 12):
+            with self.subTest(response=response):
+                with patch.object(Bot, "get_json", return_value=response):
+                    self.assertIsNone(Bot.best_ask("token"))
+
+
 if __name__ == "__main__":
     unittest.main()
