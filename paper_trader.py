@@ -15,10 +15,28 @@ def load_state():
     if os.path.exists(STATE_PATH):
         with open(STATE_PATH, "r", encoding="utf-8") as f:
             state = json.load(f)
+        if not isinstance(state, dict):
+            raise ValueError("Paper account state must be a JSON object")
+
         state.setdefault("cash", STARTING_CASH)
         state.setdefault("positions", {})
         state.setdefault("trades", [])
         state.setdefault("seen_markets", [])
+
+        try:
+            cash = float(state["cash"])
+        except (TypeError, ValueError):
+            raise ValueError("Paper account cash must be a finite nonnegative number")
+        if not math.isfinite(cash) or cash < 0:
+            raise ValueError("Paper account cash must be a finite nonnegative number")
+        if not isinstance(state["positions"], dict):
+            raise ValueError("Paper account positions must be an object")
+        if not isinstance(state["trades"], list):
+            raise ValueError("Paper account trades must be a list")
+        if not isinstance(state["seen_markets"], list):
+            raise ValueError("Paper account seen_markets must be a list")
+
+        state["cash"] = cash
         return state
     return {
         "cash": STARTING_CASH,
