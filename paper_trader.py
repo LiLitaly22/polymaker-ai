@@ -111,7 +111,7 @@ def settle_resolved_positions(state, market_fetcher=None):
 
         if (not all(math.isfinite(value) for value in prices)
                 or any(value < 0 or value > 1 for value in prices)
-                or sorted(round(value, 6) for value in prices) != [0.0, 1.0]):
+                or sorted(prices) != [0.0, 1.0]):
             print("SETTLEMENT SKIPPED - outcome not final:", market_id, prices)
             continue
 
