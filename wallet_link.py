@@ -14,10 +14,6 @@ import threading
 import time
 from pathlib import Path
 
-from eth_account import Account
-from eth_account.messages import encode_defunct
-from solders.pubkey import Pubkey
-from solders.signature import Signature
 
 PUBLIC_ORIGIN = "https://polymaker-ai-worker-production.up.railway.app"
 SOLANA_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
@@ -44,6 +40,7 @@ class WalletLinkManager:
             if not SOLANA_RE.fullmatch(address):
                 raise WalletLinkError("Invalid Solana public address.")
             try:
+                from solders.pubkey import Pubkey
                 Pubkey.from_string(address)
             except Exception as exc:
                 raise WalletLinkError("Invalid Solana public address.") from exc
@@ -126,6 +123,8 @@ class WalletLinkManager:
             message = challenge["message"]
             try:
                 if chain == "solana":
+                    from solders.pubkey import Pubkey
+                    from solders.signature import Signature
                     raw_signature = base64.b64decode(signature, validate=True)
                     if len(raw_signature) != 64:
                         raise ValueError("invalid signature length")
@@ -133,6 +132,8 @@ class WalletLinkManager:
                         Pubkey.from_string(address), message.encode("utf-8")
                     )
                 else:
+                    from eth_account import Account
+                    from eth_account.messages import encode_defunct
                     recovered = Account.recover_message(
                         encode_defunct(text=message), signature=signature
                     )
