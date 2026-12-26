@@ -32,6 +32,9 @@ def load_state():
             raise ValueError("Paper account cash must be a finite nonnegative number")
         if not isinstance(state["positions"], dict):
             raise ValueError("Paper account positions must be an object")
+        if not all(isinstance(market_id, str) and market_id.strip()
+                   for market_id in state["positions"]):
+            raise ValueError("Paper account positions must use nonempty market IDs")
         if not isinstance(state["trades"], list):
             raise ValueError("Paper account trades must be a list")
         if not all(isinstance(trade, dict) for trade in state["trades"]):
