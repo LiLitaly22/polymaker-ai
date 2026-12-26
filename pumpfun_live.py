@@ -214,3 +214,124 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
         _save_state(state)
         return {"status": "confirmed", "signature": result,
                 "explorer_url": "https://solscan.io/tx/" + result}
+
+
+STRATEGY_STATE_PATH = os.environ.get(
+    "PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json"
+)
+
+
+def _load_strategy_state() -> dict:
+    path = Path(STRATEGY_STATE_PATH)
+    if not path.exists():
+        return {"seen_mints": [], "position": None, "pending": None}
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(state, dict):
+        raise LiveTradingError("Live strategy state is invalid; execution halted")
+    state.setdefault("seen_mints", [])
+    state.setdefault("position", None)
+    state.setdefault("pending", None)
+    if not isinstance(state["seen_mints"], list):
+        raise LiveTradingError("Live strategy mint history is invalid")
+    if state["pending"] is not None:
+        raise LiveTradingError(
+            "A strategy action is unresolved; reconcile it before resuming live trades"
+        )
+    return state
+
+
+def _save_strategy_state(state: dict) -> None:
+    path = Path(STRATEGY_STATE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def get_live_position():
+    if not _enabled():
+        return None
+    with LOCK:
+        return _load_strategy_state().get("position")
+
+
+def handle_live_event(event: dict) -> str:
+    """Apply the existing one-position launch/creator-exit/50%-target strategy live.
+
+    Live mode remains opt-in. Pending actions halt on restart instead of being
+    replayed automatically, because an interrupted RPC response can be ambiguous.
+    """
+    if not _enabled():
+        return "disabled"
+    if not isinstance(event, dict):
+        return "ignored"
+    mint = event.get("mint")
+    tx_type = event.get("txType")
+    if not isinstance(mint, str) or not (32 <= len(mint) <= 44):
+        return "ignored"
+
+    with LOCK:
+        state = _load_strategy_state()
+        position = state.get("position")
+        creator = event.get("traderPublicKey")
+
+        if tx_type == "create":
+            if mint in state["seen_mints"]:
+                return "duplicate"
+            if position is not None:
+                return "slot_busy"
+            market_cap = float(event.get("marketCapSol") or 0)
+            virtual_sol = float(event.get("vSolInBondingCurve") or 0)
+            max_market_cap = float(os.environ.get("PUMP_FUN_MAX_MARKET_CAP_SOL", "100"))
+            min_virtual_sol = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "5"))
+            if (not creator or market_cap <= 0 or market_cap > max_market_cap
+                    or virtual_sol < min_virtual_sol):
+                state["seen_mints"].append(mint)
+                state["seen_mints"] = state["seen_mints"][-20000:]
+                _save_strategy_state(state)
+                return "rejected"
+            trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
+            state["pending"] = {"action": "buy", "mint": mint}
+            _save_strategy_state(state)
+            result = execute_trade(
+                action="buy", mint=mint, amount=trade_sol, denominated_in_sol=True,
+                idempotency_key="buy:" + mint,
+            )
+            state["seen_mints"].append(mint)
+            state["seen_mints"] = state["seen_mints"][-20000:]
+            state["position"] = {
+                "mint": mint,
+                "creator_wallet": creator,
+                "entry_market_cap_sol": market_cap,
+                "entry_time": datetime.now(timezone.utc).isoformat(),
+                "buy_signature": result["signature"],
+            }
+            state["pending"] = None
+            _save_strategy_state(state)
+            return "live_bought"
+
+        if not position or position.get("mint") != mint:
+            return "ignored"
+        market_cap = float(event.get("marketCapSol") or 0)
+        creator_sold = tx_type == "sell" and creator == position.get("creator_wallet")
+        take_profit = (
+            market_cap > 0
+            and market_cap >= float(position["entry_market_cap_sol"]) * 1.5
+        )
+        if not creator_sold and not take_profit:
+            return "hold"
+        reason = "creator_wallet_sell" if creator_sold else "take_profit_50_percent"
+        state["pending"] = {"action": "sell", "mint": mint, "reason": reason}
+        _save_strategy_state(state)
+        result = execute_trade(
+            action="sell", mint=mint, amount="100%", denominated_in_sol=False,
+            idempotency_key="sell:" + mint,
+        )
+        state["last_exit"] = {
+            "mint": mint, "reason": reason, "signature": result["signature"],
+            "exit_time": datetime.now(timezone.utc).isoformat(),
+        }
+        state["position"] = None
+        state["pending"] = None
+        _save_strategy_state(state)
+        return "live_sold"
