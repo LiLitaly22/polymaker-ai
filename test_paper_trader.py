@@ -651,6 +651,25 @@ class PaperTraderTests(unittest.TestCase):
         self.assertIn("SCAN FINISHED", output.getvalue())
 
 
+    def test_scanner_skips_market_when_order_acceptance_is_not_explicit(self):
+        now = datetime.now(timezone.utc)
+        market = {
+            "id": "unknown-order-acceptance",
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "endDate": (now + timedelta(minutes=5)).isoformat(),
+            "enableOrderBook": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        with patch.object(Bot, "get_json", return_value=[market]), \
+             patch.object(Bot, "best_ask") as ask, \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        ask.assert_not_called()
+
+
     def test_scanner_skips_markets_without_active_order_book_access(self):
         now = datetime.now(timezone.utc)
         base = {
