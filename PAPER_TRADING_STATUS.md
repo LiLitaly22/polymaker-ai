@@ -1,18 +1,25 @@
 # PolyMaker AI — Paper Trading Build
 
-## Current verified state
-- The market scanner runs from GitHub Actions.
+## Verified components
+- GitHub Actions runs the scanner every 15 minutes and after pushes to main.
 - The scanner reads Polymarket Gamma market data and CLOB order books.
-- The current workflow has completed successfully, but a successful run does not mean a trade was placed.
-- The current scanner reports opportunities but does not yet maintain a paper account or simulate fills.
+- Scanner opportunities now include market and token identifiers plus top-ask sizes.
+- A persistent paper account records estimated paired positions, cash, and trade history.
+- Automated unit tests cover pair creation, duplicate prevention, cost-limit rejection, and state persistence.
+- The scanner workflow runs the paper-trading tests before each scan.
 
-## Next implementation steps
-1. Add a persistent paper account with configurable starting cash and exposure limits.
-2. Include market IDs, token IDs, top-of-book prices, and available sizes in scanner results.
-3. Simulate paired outcome fills using available ask size and conservative execution assumptions.
-4. Track open positions, cash, realized/unrealized P&L, and trade history.
-5. Verify market resolution before recording settlement; never assume an outcome or payout.
-6. Test repeated scheduled runs and state persistence before considering live execution.
+## Current observed behavior
+- The latest verified scanner run completed successfully.
+- In that run, five Bitcoin up/down markets were inspected and none met the configured paired-cost threshold, so no paper position was opened.
+- No live orders are submitted. Top-of-book paper fills are estimates and are not guaranteed executions.
+- Cloudflare deployment is not verified; the credential test previously returned HTTP 403.
 
-## Safety
+## Remaining work
+1. Verify the newest test-enabled workflow run passes on the current main commit.
+2. Improve scan observability with structured run summaries and clear API failure reporting.
+3. Add market-resolution handling before recording any settlement or realized P&L.
+4. Validate state persistence over multiple scheduled runs.
+5. Only after paper-mode validation, separately plan any live-trading integration.
+
+## Risk controls
 Paper mode only. No live orders, wallet credentials, or private keys are used by this build.
