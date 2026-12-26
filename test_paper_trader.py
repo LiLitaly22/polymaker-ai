@@ -1357,5 +1357,41 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state_path.read_text(encoding="utf-8"), original)
 
 
+    def test_padded_market_ids_in_account_state_fail_closed(self):
+        invalid_states = [
+            {
+                "cash": 1000.0,
+                "positions": {" market-a ": {}},
+                "trades": [],
+                "seen_markets": [" market-a "]
+            },
+            {
+                "cash": 1000.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": [" market-a "]
+            },
+            {
+                "cash": 1000.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": ["market-a"],
+                "settled_positions": [{"market_id": " market-a "}]
+            }
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                for invalid_state in invalid_states:
+                    original = json.dumps(invalid_state)
+                    state_path.write_text(original, encoding="utf-8")
+                    with self.subTest(state=invalid_state):
+                        with self.assertRaises(ValueError):
+                            paper_trader.process_opportunities([])
+                        self.assertEqual(
+                            state_path.read_text(encoding="utf-8"), original
+                        )
+
+
 if __name__ == "__main__":
     unittest.main()
