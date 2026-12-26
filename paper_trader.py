@@ -130,6 +130,9 @@ def settle_resolved_positions(state, market_fetcher=None):
             print("SETTLEMENT SKIPPED - unexpected outcome data:", market_id)
             continue
 
+        if any(isinstance(value, bool) for value in final_prices):
+            print("SETTLEMENT SKIPPED - boolean outcome price:", market_id)
+            continue
         try:
             prices = [float(value) for value in final_prices]
         except (TypeError, ValueError):
@@ -155,6 +158,9 @@ def settle_resolved_positions(state, market_fetcher=None):
         price_by_label = dict(zip(labels, prices))
         prices = [price_by_label[label] for label in expected_labels]
 
+        if any(isinstance(position.get(key), bool) for key in ("shares_each", "cost")):
+            print("SETTLEMENT SKIPPED - boolean position accounting:", market_id)
+            continue
         try:
             shares = float(position["shares_each"])
             cost = float(position["cost"])
