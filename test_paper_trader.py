@@ -81,6 +81,24 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
 
 
+    def test_paper_trader_rejects_nonfinite_pair_cost_without_spending_cash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunity = {
+                "market_id": "market-overflow-pair",
+                "price_1": 1.0e308,
+                "price_2": 1.0e308,
+                "size_1": 100,
+                "size_2": 100
+            }
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                state = paper_trader.process_opportunities([opportunity])
+                self.assertEqual(state["trades"], [])
+                self.assertEqual(state["positions"], {})
+                self.assertEqual(state["seen_markets"], [])
+                self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
+
+
     def test_rejects_pair_above_cost_limit(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
