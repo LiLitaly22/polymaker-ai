@@ -14,6 +14,22 @@ MAX_TRADE_BUDGET = 50.0
 
 
 def load_state():
+    # On first boot with a newly mounted Railway volume, seed it from the
+    # repository's last committed paper state. Never overwrite an existing
+    # volume state; it is the durable source of truth after migration.
+    if not os.path.exists(STATE_PATH):
+        legacy_path = os.environ.get("POLYMAKER_LEGACY_STATE_PATH", "")
+        if legacy_path and os.path.isfile(legacy_path):
+            os.makedirs(os.path.dirname(os.path.abspath(STATE_PATH)), exist_ok=True)
+            with open(legacy_path, "r", encoding="utf-8") as source:
+                legacy_state = json.load(source)
+            if not isinstance(legacy_state, dict):
+                raise ValueError("Legacy paper account state must be a JSON object")
+            temporary_path = STATE_PATH + ".migration.tmp"
+            with open(temporary_path, "w", encoding="utf-8") as destination:
+                json.dump(legacy_state, destination, indent=2, sort_keys=True, allow_nan=False)
+            os.replace(temporary_path, STATE_PATH)
+            print("PAPER STATE MIGRATED TO PERSISTENT VOLUME:", STATE_PATH)
     if os.path.exists(STATE_PATH):
         with open(STATE_PATH, "r", encoding="utf-8") as f:
             state = json.load(f)
