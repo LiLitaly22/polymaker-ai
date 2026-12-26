@@ -1481,5 +1481,45 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertIn("boolean-accounting", bad_state["positions"])
 
 
+    def test_performance_summary_counts_only_realized_settlements(self):
+        state = {
+            "cash": 975.0,
+            "positions": {"open-market": {"cost": 25.0}},
+            "settled_positions": [
+                {"realized_pnl": 3.25},
+                {"realized_pnl": -1.00},
+            ],
+        }
+        summary = paper_trader.paper_performance_summary(state)
+        self.assertEqual(summary, {
+            "realized_pnl": 2.25,
+            "settled_trades": 2,
+            "open_positions": 1,
+            "cash": 975.0,
+        })
+
+    def test_performance_summary_does_not_count_open_trade_as_profit(self):
+        state = {
+            "cash": 950.0,
+            "positions": {"open-market": {"cost": 50.0}},
+            "settled_positions": [],
+        }
+        summary = paper_trader.paper_performance_summary(state)
+        self.assertEqual(summary["realized_pnl"], 0.0)
+        self.assertEqual(summary["settled_trades"], 0)
+        self.assertEqual(summary["open_positions"], 1)
+
+    def test_performance_summary_rejects_invalid_settlement_profit(self):
+        for value in (True, float("nan"), float("inf"), "bad", None):
+            with self.subTest(value=value):
+                state = {
+                    "cash": 1000.0,
+                    "positions": {},
+                    "settled_positions": [{"realized_pnl": value}],
+                }
+                with self.assertRaises(ValueError):
+                    paper_trader.paper_performance_summary(state)
+
+
 if __name__ == "__main__":
     unittest.main()
