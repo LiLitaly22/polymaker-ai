@@ -5,6 +5,7 @@ from live_trader import (
     validate_daily_loss,
     validate_live_trading_config,
     validate_order_amount,
+    validate_order_risk,
 )
 
 
@@ -90,6 +91,24 @@ class LiveTradingPreflightTests(unittest.TestCase):
             with self.subTest(loss=loss):
                 with self.assertRaises(LiveTradingConfigurationError):
                     validate_daily_loss(loss, limits)
+
+    def test_order_must_fit_remaining_daily_loss_budget(self):
+        limits = {"max_order_usd": 5.0, "max_daily_loss_usd": 10.0}
+        self.assertEqual(validate_order_risk(4.0, 5.0, limits), 4.0)
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_order_risk(5.0, 6.0, limits)
+
+    def test_order_risk_rejects_exhausted_daily_budget(self):
+        limits = {"max_order_usd": 5.0, "max_daily_loss_usd": 10.0}
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_order_risk(1.0, 10.0, limits)
+
+    def test_order_risk_rejects_invalid_order_and_loss_inputs(self):
+        limits = {"max_order_usd": 5.0, "max_daily_loss_usd": 10.0}
+        for amount, loss in ((0, 0), (6, 0), (1, -1), (1, float("nan"))):
+            with self.subTest(amount=amount, loss=loss):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_order_risk(amount, loss, limits)
 
     def test_daily_loss_rejects_invalid_values_and_missing_limits(self):
         limits = {"max_daily_loss_usd": 10.0}
