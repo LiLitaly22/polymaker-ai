@@ -114,11 +114,17 @@ evmButton.addEventListener("click",async()=>{
     if(!provider) throw new Error("Open this page inside Phantom's in-app browser.");
     const accounts=await provider.request({method:"eth_requestAccounts"});
     if(!accounts?.length) throw new Error("Phantom did not return an account.");
-    const chainId=await provider.request({method:"eth_chainId"});
+    let chainId=await provider.request({method:"eth_chainId"});
+    if(chainId!=="0x89"){
+      status.textContent="Requesting Phantom to switch to Polygon…";
+      await provider.request({method:"wallet_switchEthereumChain",params:[{chainId:"0x89"}]});
+      chainId=await provider.request({method:"eth_chainId"});
+    }
+    if(chainId!=="0x89") throw new Error("Phantom did not switch to Polygon. Current chain ID: "+chainId);
     evmAddress=accounts[0];
     evmVerify.disabled=false;
-    evmResult.textContent="Connected public address: "+accounts[0]+" · Network chain ID: "+chainId;
-    status.textContent=chainId==="0x89" ? "Polygon wallet connected. No signature or transaction requested." : "Wallet connected, but it is not currently on Polygon (chain ID 137). No network switch was requested.";
+    evmResult.textContent="Connected public address: "+accounts[0]+" · Polygon chain ID: "+chainId;
+    status.textContent="Polygon wallet connected. No signature or transaction requested.";
   }catch(error){evmResult.textContent="Not connected: "+(error?.message||"Connection cancelled.");}
   finally{evmButton.disabled=false;}
 });
