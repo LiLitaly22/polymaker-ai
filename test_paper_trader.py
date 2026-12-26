@@ -1089,6 +1089,47 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state_path.read_text(encoding="utf-8"), original)
 
 
+    def test_settled_history_requires_unique_seen_market_ids(self):
+        invalid_states = [
+            {
+                "cash": 1000.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": [],
+                "settled_positions": [{"market_id": "not-seen"}]
+            },
+            {
+                "cash": 1000.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": ["market-duplicate"],
+                "settled_positions": [
+                    {"market_id": "market-duplicate"},
+                    {"market_id": "market-duplicate"}
+                ]
+            },
+            {
+                "cash": 1000.0,
+                "positions": {},
+                "trades": [],
+                "seen_markets": ["   "],
+                "settled_positions": [{"market_id": "   "}]
+            }
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)):
+                for invalid_state in invalid_states:
+                    original = json.dumps(invalid_state)
+                    state_path.write_text(original, encoding="utf-8")
+                    with self.subTest(state=invalid_state):
+                        with self.assertRaises(ValueError):
+                            paper_trader.process_opportunities([])
+                        self.assertEqual(
+                            state_path.read_text(encoding="utf-8"), original
+                        )
+
+
     def test_invalid_trade_history_entries_fail_closed_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
