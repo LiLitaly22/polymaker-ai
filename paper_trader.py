@@ -34,6 +34,8 @@ def load_state():
             raise ValueError("Paper account positions must be an object")
         if not isinstance(state["trades"], list):
             raise ValueError("Paper account trades must be a list")
+        if not all(isinstance(trade, dict) for trade in state["trades"]):
+            raise ValueError("Paper account trades must contain objects")
         if not isinstance(state["settled_positions"], list):
             raise ValueError("Paper account settled_positions must be a list")
         if not all(isinstance(position, dict) for position in state["settled_positions"]):
