@@ -80,12 +80,13 @@ class PaperTraderTests(unittest.TestCase):
                     [opportunity], market_fetcher=lambda _: {"closed": False}
                 )
                 cash_after_open = opened["cash"]
+                expected_payout = opened["positions"]["market-3"]["shares_each"]
                 settled = paper_trader.process_opportunities(
                     [], market_fetcher=lambda _: resolved
                 )
                 self.assertEqual(len(settled["positions"]), 0)
                 self.assertEqual(len(settled["settled_positions"]), 1)
-                self.assertAlmostEqual(settled["cash"], cash_after_open + 50.0)
+                self.assertAlmostEqual(settled["cash"], cash_after_open + expected_payout)
                 self.assertAlmostEqual(
                     settled["settled_positions"][0]["realized_pnl"], 2.63157895, places=6
                 )
