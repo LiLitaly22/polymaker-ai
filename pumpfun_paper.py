@@ -1,0 +1,253 @@
+"""Paper-only Pump.fun launch monitor.
+
+Uses PumpPortal's single websocket to watch new-token events and creator-wallet
+trades. It NEVER signs, submits, or broadcasts blockchain transactions.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import os
+import threading
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+STATE_PATH = os.environ.get("PUMP_FUN_STATE_PATH", "/data/pumpfun_paper_state.json")
+STARTING_CASH_SOL = float(os.environ.get("PUMP_FUN_PAPER_STARTING_SOL", "1.0"))
+TRADE_BUDGET_SOL = float(os.environ.get("PUMP_FUN_PAPER_TRADE_SOL", "0.01"))
+MAX_MARKET_CAP_SOL = float(os.environ.get("PUMP_FUN_MAX_MARKET_CAP_SOL", "100"))
+MIN_VIRTUAL_SOL = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "5"))
+MAX_CREATOR_WALLETS = int(os.environ.get("PUMP_FUN_MAX_CREATOR_WALLETS", "500"))
+EXIT_SLIPPAGE = 0.01
+TOKEN_SUPPLY = 1_000_000_000
+_STATE_LOCK = threading.RLock()
+_STARTED = False
+
+
+def _number(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _new_state():
+    return {
+        "cash_sol": STARTING_CASH_SOL,
+        "positions": {},
+        "trades": [],
+        "seen_mints": [],
+        "creator_wallets": [],
+    }
+
+
+def load_state(path=None):
+    path = path or STATE_PATH
+    if not os.path.exists(path):
+        return _new_state()
+    with open(path, "r", encoding="utf-8") as handle:
+        state = json.load(handle)
+    if not isinstance(state, dict):
+        raise ValueError("Pump.fun paper state must be an object")
+    state.setdefault("cash_sol", STARTING_CASH_SOL)
+    state.setdefault("positions", {})
+    state.setdefault("trades", [])
+    state.setdefault("seen_mints", [])
+    state.setdefault("creator_wallets", [])
+    cash = _number(state["cash_sol"])
+    if cash is None or cash < 0:
+        raise ValueError("Pump.fun paper cash must be finite and nonnegative")
+    if not all(isinstance(state[k], expected) for k, expected in (
+        ("positions", dict), ("trades", list), ("seen_mints", list),
+        ("creator_wallets", list),
+    )):
+        raise ValueError("Pump.fun paper state has invalid collection types")
+    state["cash_sol"] = cash
+    return state
+
+
+def save_state(state, path=None):
+    path = path or STATE_PATH
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    temporary = path + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(state, handle, indent=2, sort_keys=True, allow_nan=False)
+    os.replace(temporary, path)
+
+
+def process_event(event, state):
+    """Apply one PumpPortal create/trade event to the isolated SOL paper account."""
+    if not isinstance(event, dict):
+        return "ignored"
+    tx_type = event.get("txType")
+    mint = event.get("mint")
+    creator = event.get("traderPublicKey")
+    if not isinstance(mint, str) or not mint.strip():
+        return "ignored"
+    mint = mint.strip()
+
+    if tx_type == "create":
+        if mint in state["seen_mints"]:
+            return "duplicate"
+        state["seen_mints"].append(mint)
+        if len(state["seen_mints"]) > 20000:
+            state["seen_mints"] = state["seen_mints"][-20000:]
+        if not isinstance(creator, str) or not creator.strip():
+            return "rejected"
+        market_cap = _number(event.get("marketCapSol"))
+        virtual_sol = _number(event.get("vSolInBondingCurve"))
+        cash = _number(state.get("cash_sol"))
+        if (market_cap is None or virtual_sol is None or cash is None
+                or market_cap <= 0 or market_cap > MAX_MARKET_CAP_SOL
+                or virtual_sol < MIN_VIRTUAL_SOL):
+            return "rejected"
+        if creator not in state["creator_wallets"]:
+            if len(state["creator_wallets"]) >= MAX_CREATOR_WALLETS:
+                return "wallet_limit"
+            state["creator_wallets"].append(creator)
+        budget = min(TRADE_BUDGET_SOL, cash)
+        if budget <= 0:
+            return "no_cash"
+        entry_price = market_cap / TOKEN_SUPPLY
+        tokens = budget / entry_price
+        if not math.isfinite(tokens) or tokens <= 0:
+            return "rejected"
+        position = {
+            "mint": mint,
+            "name": str(event.get("name") or "")[:100],
+            "symbol": str(event.get("symbol") or "")[:30],
+            "creator_wallet": creator,
+            "entry_price_sol": entry_price,
+            "tokens": tokens,
+            "cost_sol": budget,
+            "opened_at": datetime.now(timezone.utc).isoformat(),
+            "status": "paper_open",
+        }
+        state["cash_sol"] = round(cash - budget, 12)
+        state["positions"][mint] = position
+        state["trades"].append(dict(position))
+        return "paper_bought"
+
+    if tx_type == "sell":
+        position = state["positions"].get(mint)
+        if not position or not isinstance(creator, str):
+            return "ignored"
+        if creator != position.get("creator_wallet"):
+            return "not_creator"
+        market_cap = _number(event.get("marketCapSol"))
+        if market_cap is None or market_cap <= 0:
+            sol_amount = _number(event.get("solAmount"))
+            token_amount = _number(event.get("tokenAmount"))
+            if sol_amount is None or token_amount is None or sol_amount <= 0 or token_amount <= 0:
+                return "no_exit_price"
+            exit_price = sol_amount / token_amount
+        else:
+            exit_price = market_cap / TOKEN_SUPPLY
+        proceeds = position["tokens"] * exit_price * (1 - EXIT_SLIPPAGE)
+        pnl = proceeds - position["cost_sol"]
+        if not all(math.isfinite(x) and x >= 0 for x in (proceeds, exit_price)):
+            return "invalid_exit"
+        sold = dict(position)
+        sold.update({
+            "status": "paper_sold_on_creator_sell",
+            "sold_at": datetime.now(timezone.utc).isoformat(),
+            "exit_price_sol": exit_price,
+            "exit_proceeds_sol": proceeds,
+            "realized_pnl_sol": pnl,
+            "exit_reason": "creator_wallet_sell",
+        })
+        state["cash_sol"] = round(state["cash_sol"] + proceeds, 12)
+        state["trades"].append(sold)
+        del state["positions"][mint]
+        return "paper_sold"
+    return "ignored"
+
+
+def paper_summary(state):
+    closed = [t for t in state["trades"] if t.get("status") == "paper_sold_on_creator_sell"]
+    pnl = sum(float(t.get("realized_pnl_sol", 0)) for t in closed)
+    return {
+        "cash_sol": round(float(state["cash_sol"]), 8),
+        "open_positions": len(state["positions"]),
+        "closed_positions": len(closed),
+        "realized_pnl_sol": round(pnl, 8),
+    }
+
+
+async def run_forever():
+    api_key = os.environ.get("PUMPPORTAL_API_KEY", "").strip()
+    if not api_key:
+        print("PUMP.FUN PAPER MONITOR DISABLED: PUMPPORTAL_API_KEY is not configured", flush=True)
+        return
+    import websockets
+
+    uri = "wss://pumpportal.fun/api/data?api-key=" + quote(api_key, safe="")
+    backoff = 2
+    while True:
+        try:
+            async with websockets.connect(
+                uri, ping_interval=20, ping_timeout=20, close_timeout=5,
+                max_size=2**20,
+            ) as websocket:
+                print("PUMP.FUN PAPER MONITOR CONNECTED", flush=True)
+                with _STATE_LOCK:
+                    state = load_state()
+                    wallets = list(state["creator_wallets"])
+                await websocket.send(json.dumps({"method": "subscribeNewToken"}))
+                subscribed_wallets = set(wallets)
+                if wallets:
+                    await websocket.send(json.dumps({
+                        "method": "subscribeAccountTrade", "keys": wallets
+                    }))
+                backoff = 2
+                async for raw in websocket:
+                    try:
+                        event = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if not isinstance(event, dict) or "txType" not in event:
+                        continue
+                    with _STATE_LOCK:
+                        state = load_state()
+                        result = process_event(event, state)
+                        if result != "ignored":
+                            save_state(state)
+                        if result == "paper_bought":
+                            creator = event.get("traderPublicKey")
+                            if creator not in subscribed_wallets:
+                                await websocket.send(json.dumps({
+                                    "method": "subscribeAccountTrade", "keys": [creator]
+                                }))
+                                subscribed_wallets.add(creator)
+                        if result in ("paper_bought", "paper_sold", "rejected"):
+                            print("PUMP.FUN EVENT:", result, event.get("mint"),
+                                  paper_summary(state), flush=True)
+        except Exception as error:
+            print("PUMP.FUN WEBSOCKET ERROR:", repr(error), flush=True)
+        await asyncio.sleep(backoff)
+        backoff = min(60, backoff * 2)
+
+
+def start_monitor():
+    global _STARTED
+    if not os.environ.get("PUMPPORTAL_API_KEY", "").strip():
+        print("PUMP.FUN PAPER MONITOR NOT STARTED: missing PUMPPORTAL_API_KEY", flush=True)
+        return None
+    if _STARTED:
+        return None
+    _STARTED = True
+
+    def runner():
+        try:
+            asyncio.run(run_forever())
+        except Exception as error:
+            print("PUMP.FUN MONITOR STOPPED:", repr(error), flush=True)
+
+    thread = threading.Thread(target=runner, name="pumpfun-paper-monitor", daemon=True)
+    thread.start()
+    return thread

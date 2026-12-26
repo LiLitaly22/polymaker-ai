@@ -1,7 +1,6 @@
-"""Always-on Railway runner for the existing read-only scanner and paper trader.
+"""Always-on Railway runner for Polymarket and Pump.fun paper traders.
 
-This process never submits real orders. Persist paper state on a mounted volume by
-setting POLYMAKER_STATE_PATH (Railway: /data/paper_state.json).
+Both modules are paper-only. No blockchain or Polymarket live orders are sent.
 """
 import json
 import os
@@ -11,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
+from pumpfun_paper import start_monitor
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -22,6 +22,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             "status": "ok",
             "mode": "paper",
             "live_orders_enabled": False,
+            "pumpfun_paper_enabled": bool(os.environ.get("PUMPPORTAL_API_KEY", "").strip()),
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -66,6 +67,7 @@ def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
+    start_monitor()
     while True:
         started = time.monotonic()
         try:

@@ -1,0 +1,73 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+import pumpfun_paper as pump
+
+
+class PumpFunPaperTests(unittest.TestCase):
+    def setUp(self):
+        self.state = pump._new_state()
+
+    def test_create_event_opens_separate_sol_paper_position(self):
+        result = pump.process_event({
+            "txType": "create", "mint": "mint-1",
+            "traderPublicKey": "dev-1", "marketCapSol": 20,
+            "vSolInBondingCurve": 30, "initialBuy": 1000,
+            "name": "Test", "symbol": "TST",
+        }, self.state)
+        self.assertEqual(result, "paper_bought")
+        self.assertIn("mint-1", self.state["positions"])
+        self.assertEqual(self.state["cash_sol"], 0.99)
+        self.assertEqual(self.state["positions"]["mint-1"]["creator_wallet"], "dev-1")
+
+    def test_only_creator_sell_closes_position(self):
+        pump.process_event({
+            "txType": "create", "mint": "mint-1",
+            "traderPublicKey": "dev-1", "marketCapSol": 20,
+            "vSolInBondingCurve": 30, "initialBuy": 1000,
+        }, self.state)
+        wrong = pump.process_event({
+            "txType": "sell", "mint": "mint-1",
+            "traderPublicKey": "other", "marketCapSol": 25,
+        }, self.state)
+        self.assertEqual(wrong, "not_creator")
+        self.assertIn("mint-1", self.state["positions"])
+        sold = pump.process_event({
+            "txType": "sell", "mint": "mint-1",
+            "traderPublicKey": "dev-1", "marketCapSol": 25,
+        }, self.state)
+        self.assertEqual(sold, "paper_sold")
+        self.assertNotIn("mint-1", self.state["positions"])
+        self.assertEqual(len(self.state["trades"]), 2)
+
+    def test_duplicate_create_is_not_bought_twice(self):
+        event = {
+            "txType": "create", "mint": "mint-1",
+            "traderPublicKey": "dev-1", "marketCapSol": 20,
+            "vSolInBondingCurve": 30, "initialBuy": 1000,
+        }
+        self.assertEqual(pump.process_event(event, self.state), "paper_bought")
+        self.assertEqual(pump.process_event(event, self.state), "duplicate")
+        self.assertEqual(len(self.state["positions"]), 1)
+
+    def test_rejects_low_liquidity_and_bad_values(self):
+        event = {
+            "txType": "create", "mint": "mint-1",
+            "traderPublicKey": "dev-1", "marketCapSol": 20,
+            "vSolInBondingCurve": 1, "initialBuy": 1000,
+        }
+        self.assertEqual(pump.process_event(event, self.state), "rejected")
+        self.assertEqual(self.state["cash_sol"], 1.0)
+
+    def test_state_persists_atomically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = str(Path(directory) / "paper.json")
+            pump.save_state(self.state, path)
+            loaded = pump.load_state(path)
+            self.assertEqual(loaded["cash_sol"], 1.0)
+            self.assertEqual(loaded["positions"], {})
+
+
+if __name__ == "__main__":
+    unittest.main()
