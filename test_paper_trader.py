@@ -510,5 +510,29 @@ class PaperTraderTests(unittest.TestCase):
             self.assertEqual(state["cash"], 0.0)
 
 
+    def test_scanner_continues_after_one_market_order_book_error(self):
+        now = datetime.now(timezone.utc)
+        def market(market_id):
+            return {
+                "id": market_id,
+                "question": "Bitcoin Up or Down?",
+                "slug": "bitcoin-up-or-down",
+                "endDate": (now + timedelta(minutes=5)).isoformat(),
+                "enableOrderBook": True,
+                "acceptingOrders": True,
+                "outcomes": '["Up", "Down"]',
+                "clobTokenIds": [market_id + "-up", market_id + "-down"]
+            }
+        def asks(token_id):
+            if token_id.startswith("broken"):
+                raise TimeoutError("simulated CLOB timeout")
+            return (0.4, 10) if token_id.endswith("-up") else (0.5, 10)
+        with patch.object(Bot, "get_json", return_value=[market("broken"), market("healthy")]), \
+             patch.object(Bot, "best_ask", side_effect=asks), \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual([item["market_id"] for item in opportunities], ["healthy"])
+
+
 if __name__ == "__main__":
     unittest.main()
