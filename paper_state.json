@@ -2,5 +2,6 @@
   "cash": 1000.0,
   "positions": {},
   "seen_markets": [],
+  "settled_positions": [],
   "trades": []
 }
