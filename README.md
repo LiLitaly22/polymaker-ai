@@ -36,14 +36,54 @@ On iPhone, open Phantom, use its in-app search/browser, and enter the service's
 HTTPS URL followed by `/connect`. Phantom mobile connections must be initiated
 inside Phantom's in-app browser, not Safari or Chrome.
 
+## Pump.fun live execution (opt-in; default OFF)
+
+The live path uses PumpPortal's Local Trading API. The serialized transaction is
+signed inside the Railway worker with the dedicated Solana keypair and broadcast
+through the operator's HTTPS Solana RPC. The private key is never sent to
+PumpPortal and must never be committed to GitHub.
+
+Required Railway service variables (set values only in Railway's secret manager):
+
+- `PUMP_FUN_LIVE_TRADING_ENABLED=false` (keep false until the operator completes
+  the live-readiness checklist and explicitly enables it)
+- `PUMP_FUN_WALLET_ADDRESS`
+- `PUMP_FUN_WALLET_PRIVATE_KEY` (base58 secret key; never paste into chat or GitHub)
+- `SOLANA_RPC_URL` (private HTTPS mainnet RPC endpoint)
+- `PUMP_FUN_LIVE_TRADE_SOL=0.01` (per-buy SOL amount; the code also enforces a
+  $3 USD ceiling using a live SOL/USD price check)
+- `PUMPPORTAL_API_KEY` (needed for the real-time token/account event stream)
+- `PUMP_FUN_LIVE_STATE_PATH=/data/pumpfun_live_state.json`
+- `PUMP_FUN_LIVE_STRATEGY_STATE_PATH=/data/pumpfun_live_strategy_state.json`
+
+Initial safeguards: one open token position, at most $3 per buy, 0.02 SOL fee
+reserve, 0.10 SOL daily buy ceiling, 10% maximum slippage, 0.00005 SOL priority
+fee, and 100% position exit when the creator wallet sells or the observed market
+cap reaches the 50% take-profit threshold. All strategy and execution state lives
+on the Railway volume.
+
+The live executor fails closed when disabled, when wallet/RPC preflight fails,
+when a transaction is unresolved, or when it detects a duplicate request. An
+unresolved transaction deliberately blocks further live trading until its
+signature and token balance are reconciled manually. Health endpoint `/health`
+reports non-secret live readiness.
+
+Before enabling live mode, verify the dedicated wallet contains only the amount
+you intend to risk, the RPC endpoint is a private mainnet endpoint, the Railway
+volume is mounted at `/data`, and the health endpoint reports
+`pumpfun_live.ready=true`. Start with the smallest configured buy and inspect
+the confirmed transaction on Solscan. Live trading is not guaranteed to be
+profitable and may lose the entire wallet balance.
+
 ## Safety and current limitations
 
-- Railway wallet private-key variables are not required and must not be added.
-- Wallet connection is not permission to trade and does not give the server
-  signing authority.
-- The current trading system remains paper-only. No live order adapters or
-  phone-approved transaction relay have been implemented.
-- Do not enable live trading or fund a bot wallet as part of this connection test.
-- Before any future execution work, implement transaction preview, explicit
-  wallet signing, strict spending/loss limits, replay protection, audit logging,
-  and a tested emergency stop.
+- The existing Polymarket worker remains paper-only; Pump.fun live execution is
+  a separate, opt-in path and is OFF unless explicitly enabled.
+- Phantom public-address connection is not transaction authorization.
+- Never commit private keys, seed phrases, or RPC credentials to this repository.
+- Live execution requires the dedicated Solana wallet, private HTTPS RPC,
+  PumpPortal event API key, mounted Railway volume, and successful readiness check.
+- An unresolved trade intentionally blocks further live orders until manually
+  reconciled. Do not delete the pending state file to bypass this protection.
+- The initial safeguards reduce exposure but cannot prevent losses, failed fills,
+  slippage, token freezes, or malicious token behavior.

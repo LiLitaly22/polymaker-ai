@@ -1,0 +1,390 @@
+"""Fail-closed PumpPortal Local Trading API execution adapter.
+
+The adapter signs transactions locally with Solders and submits them through the
+operator's Solana RPC. It is inert unless explicitly enabled in Railway.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+from solders.keypair import Keypair
+from solders.transaction import VersionedTransaction
+
+PORTAL_URL = "https://pumpportal.fun/api/trade-local"
+PRICE_URL = "https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd"
+STATE_PATH = os.environ.get("PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json")
+LOCK = threading.RLock()
+
+
+class LiveTradingError(RuntimeError):
+    pass
+
+
+def _enabled() -> bool:
+    return os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
+
+
+def _rpc(method: str, params: list):
+    endpoint = os.environ.get("SOLANA_RPC_URL", "").strip()
+    if not endpoint.startswith("https://"):
+        raise LiveTradingError("A private HTTPS SOLANA_RPC_URL is required")
+    response = requests.post(
+        endpoint,
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+        timeout=15,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("error"):
+        raise LiveTradingError("Solana RPC rejected the request")
+    return payload.get("result")
+
+
+def _load_keypair() -> Keypair:
+    secret = os.environ.get("PUMP_FUN_WALLET_PRIVATE_KEY", "").strip()
+    address = os.environ.get("PUMP_FUN_WALLET_ADDRESS", "").strip()
+    if not secret or not address:
+        raise LiveTradingError("Dedicated Pump.fun wallet credentials are not configured")
+    try:
+        keypair = Keypair.from_base58_string(secret)
+    except Exception as exc:
+        raise LiveTradingError("Pump.fun wallet private key is malformed") from exc
+    if str(keypair.pubkey()) != address:
+        raise LiveTradingError("Pump.fun wallet address does not match its private key")
+    return keypair
+
+
+def _load_state() -> dict:
+    path = Path(STATE_PATH)
+    if not path.exists():
+        return {"day": datetime.now(timezone.utc).date().isoformat(),
+                "spent_sol": 0.0, "pending": {}, "completed": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise LiveTradingError("Live-trade state is invalid; execution halted")
+    data.setdefault("day", datetime.now(timezone.utc).date().isoformat())
+    data.setdefault("spent_sol", 0.0)
+    data.setdefault("pending", {})
+    data.setdefault("completed", [])
+    if not isinstance(data["pending"], dict) or not isinstance(data["completed"], list):
+        raise LiveTradingError("Live-trade state collections are invalid; execution halted")
+    if data["pending"]:
+        raise LiveTradingError("An earlier transaction is unresolved; reconcile it before trading")
+    return data
+
+
+def _save_state(state: dict) -> None:
+    path = Path(STATE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _sol_usd() -> float:
+    response = requests.get(PRICE_URL, timeout=8)
+    response.raise_for_status()
+    price = float(response.json()["solana"]["usd"])
+    if not (price > 0 and price < 100000):
+        raise LiveTradingError("SOL/USD price feed returned an invalid value")
+    return price
+
+
+def _wallet_balance_sol(address: str) -> float:
+    result = _rpc("getBalance", [address, {"commitment": "confirmed"}])
+    lamports = int(result["value"])
+    return lamports / 1_000_000_000
+
+
+def _confirm(signature: str) -> dict:
+    for _ in range(20):
+        result = _rpc("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
+        value = (result or {}).get("value", [None])[0]
+        if value and value.get("err") is not None:
+            raise LiveTradingError("Submitted transaction failed on-chain")
+        if value and value.get("confirmationStatus") in ("confirmed", "finalized"):
+            return value
+        time.sleep(1)
+    raise LiveTradingError("Transaction was submitted but confirmation is unresolved; manual reconciliation required")
+
+
+def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
+                  idempotency_key: str, max_trade_usd: float = 3.0) -> dict:
+    """Submit exactly one locally signed trade after strict preflight checks.
+
+    Caller must persist its own strategy decision and must not retry an unresolved
+    result. Sells should use amount="100%" and denominated_in_sol=False.
+    """
+    if not _enabled():
+        raise LiveTradingError("Live trading is disabled; no transaction was submitted")
+    if action not in ("buy", "sell"):
+        raise LiveTradingError("Only buy and sell actions are supported")
+    if not isinstance(mint, str) or len(mint) < 32 or len(mint) > 44:
+        raise LiveTradingError("Token mint is malformed")
+    if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+        raise LiveTradingError("A unique idempotency key is required")
+    if max_trade_usd != 3.0:
+        raise LiveTradingError("Initial live trade cap is fixed at $3 USD")
+    if action == "buy":
+        try:
+            sol_amount = float(amount)
+        except (TypeError, ValueError) as exc:
+            raise LiveTradingError("Buy amount must be a SOL number") from exc
+        if not denominated_in_sol or not (0 < sol_amount <= 0.05):
+            raise LiveTradingError("Buy must be SOL-denominated and no greater than 0.05 SOL")
+    else:
+        if amount != "100%" or denominated_in_sol:
+            raise LiveTradingError("Initial sell mode only permits selling 100% of token holdings")
+
+    with LOCK:
+        keypair = _load_keypair()
+        address = str(keypair.pubkey())
+        state = _load_state()
+        today = datetime.now(timezone.utc).date().isoformat()
+        if state["day"] != today:
+            state["day"] = today
+            state["spent_sol"] = 0.0
+        if idempotency_key in state["completed"]:
+            raise LiveTradingError("Duplicate trade request blocked")
+        if action == "buy":
+            sol_usd = _sol_usd()
+            if float(amount) * sol_usd > 3.0:
+                raise LiveTradingError("Buy exceeds the $3 USD per-trade cap at the current SOL price")
+            balance = _wallet_balance_sol(address)
+            reserve = 0.02
+            if balance < float(amount) + reserve:
+                raise LiveTradingError("Wallet balance is too low after preserving the 0.02 SOL fee reserve")
+            if state["spent_sol"] + float(amount) > 0.10:
+                raise LiveTradingError("Daily live-buy limit reached (0.10 SOL)")
+        else:
+            sol_usd = None
+
+        # Persist a pending marker before requesting/signing. If the process dies
+        # mid-flight, the adapter halts instead of blindly duplicating a trade.
+        state["pending"] = {idempotency_key: {
+            "action": action, "mint": mint,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }}
+        _save_state(state)
+
+        body = {
+            "publicKey": address,
+            "action": action,
+            "mint": mint,
+            "amount": amount,
+            "denominatedInSol": "true" if denominated_in_sol else "false",
+            "slippage": 10,
+            "priorityFee": 0.00005,
+            "pool": "auto",
+        }
+        try:
+            response = requests.post(PORTAL_URL, json=body, timeout=15)
+            response.raise_for_status()
+            unsigned = VersionedTransaction.from_bytes(response.content)
+            unsigned.sign([keypair])
+            encoded = base64.b64encode(bytes(unsigned)).decode("ascii")
+            result = _rpc("sendTransaction", [
+                encoded,
+                {"encoding": "base64", "skipPreflight": False,
+                 "preflightCommitment": "confirmed", "maxRetries": 3},
+            ])
+            if not isinstance(result, str) or len(result) < 40:
+                raise LiveTradingError("RPC did not return a transaction signature")
+            _confirm(result)
+        except Exception as exc:
+            # Keep pending marker: outcome may be ambiguous after submission.
+            if isinstance(exc, LiveTradingError):
+                raise
+            raise LiveTradingError(
+                "Trade outcome is not confirmed. Execution is locked for manual reconciliation."
+            ) from exc
+
+        state["pending"] = {}
+        state["completed"].append(idempotency_key)
+        state["completed"] = state["completed"][-5000:]
+        if action == "buy":
+            state["spent_sol"] = round(float(state["spent_sol"]) + float(amount), 9)
+        _save_state(state)
+        return {"status": "confirmed", "signature": result,
+                "explorer_url": "https://solscan.io/tx/" + result}
+
+
+STRATEGY_STATE_PATH = os.environ.get(
+    "PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json"
+)
+
+
+
+def _execution_has_pending_marker() -> bool:
+    try:
+        raw = json.loads(Path(STATE_PATH).read_text(encoding="utf-8"))
+        return bool(raw.get("pending"))
+    except FileNotFoundError:
+        return False
+    except Exception:
+        # Corrupt or unreadable execution state is never treated as safe to retry.
+        return True
+
+
+def _load_strategy_state() -> dict:
+    path = Path(STRATEGY_STATE_PATH)
+    if not path.exists():
+        return {"seen_mints": [], "position": None, "pending": None}
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(state, dict):
+        raise LiveTradingError("Live strategy state is invalid; execution halted")
+    state.setdefault("seen_mints", [])
+    state.setdefault("position", None)
+    state.setdefault("pending", None)
+    if not isinstance(state["seen_mints"], list):
+        raise LiveTradingError("Live strategy mint history is invalid")
+    if state["pending"] is not None:
+        raise LiveTradingError(
+            "A strategy action is unresolved; reconcile it before resuming live trades"
+        )
+    return state
+
+
+def _save_strategy_state(state: dict) -> None:
+    path = Path(STRATEGY_STATE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(state, indent=2, sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def get_live_position():
+    if not _enabled():
+        return None
+    with LOCK:
+        try:
+            return _load_strategy_state().get("position")
+        except Exception:
+            return None
+
+
+def handle_live_event(event: dict) -> str:
+    """Apply the existing one-position launch/creator-exit/50%-target strategy live.
+
+    Live mode remains opt-in. Pending actions halt on restart instead of being
+    replayed automatically, because an interrupted RPC response can be ambiguous.
+    """
+    if not _enabled():
+        return "disabled"
+    if not live_readiness()["ready"]:
+        return "blocked"
+    if not isinstance(event, dict):
+        return "ignored"
+    mint = event.get("mint")
+    tx_type = event.get("txType")
+    if not isinstance(mint, str) or not (32 <= len(mint) <= 44):
+        return "ignored"
+
+    with LOCK:
+        try:
+            state = _load_strategy_state()
+        except LiveTradingError:
+            return "blocked"
+        position = state.get("position")
+        creator = event.get("traderPublicKey")
+
+        if tx_type == "create":
+            if mint in state["seen_mints"]:
+                return "duplicate"
+            if position is not None:
+                return "slot_busy"
+            market_cap = float(event.get("marketCapSol") or 0)
+            virtual_sol = float(event.get("vSolInBondingCurve") or 0)
+            max_market_cap = float(os.environ.get("PUMP_FUN_MAX_MARKET_CAP_SOL", "100"))
+            min_virtual_sol = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "5"))
+            if (not creator or market_cap <= 0 or market_cap > max_market_cap
+                    or virtual_sol < min_virtual_sol):
+                state["seen_mints"].append(mint)
+                state["seen_mints"] = state["seen_mints"][-20000:]
+                _save_strategy_state(state)
+                return "rejected"
+            trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
+            state["pending"] = {"action": "buy", "mint": mint}
+            _save_strategy_state(state)
+            try:
+                result = execute_trade(
+                    action="buy", mint=mint, amount=trade_sol, denominated_in_sol=True,
+                    idempotency_key="buy:" + mint,
+                )
+            except Exception:
+                if not _execution_has_pending_marker():
+                    state["pending"] = None
+                    _save_strategy_state(state)
+                    return "blocked"
+                raise
+            state["seen_mints"].append(mint)
+            state["seen_mints"] = state["seen_mints"][-20000:]
+            state["position"] = {
+                "mint": mint,
+                "creator_wallet": creator,
+                "entry_market_cap_sol": market_cap,
+                "entry_time": datetime.now(timezone.utc).isoformat(),
+                "buy_signature": result["signature"],
+            }
+            state["pending"] = None
+            _save_strategy_state(state)
+            return "live_bought"
+
+        if not position or position.get("mint") != mint:
+            return "ignored"
+        market_cap = float(event.get("marketCapSol") or 0)
+        creator_sold = tx_type == "sell" and creator == position.get("creator_wallet")
+        take_profit = (
+            market_cap > 0
+            and market_cap >= float(position["entry_market_cap_sol"]) * 1.5
+        )
+        if not creator_sold and not take_profit:
+            return "hold"
+        reason = "creator_wallet_sell" if creator_sold else "take_profit_50_percent"
+        state["pending"] = {"action": "sell", "mint": mint, "reason": reason}
+        _save_strategy_state(state)
+        try:
+            result = execute_trade(
+                action="sell", mint=mint, amount="100%", denominated_in_sol=False,
+                idempotency_key="sell:" + mint,
+            )
+        except Exception:
+            if not _execution_has_pending_marker():
+                state["pending"] = None
+                _save_strategy_state(state)
+                return "blocked"
+            raise
+        state["last_exit"] = {
+            "mint": mint, "reason": reason, "signature": result["signature"],
+            "exit_time": datetime.now(timezone.utc).isoformat(),
+        }
+        state["position"] = None
+        state["pending"] = None
+        _save_strategy_state(state)
+        return "live_sold"
+
+
+def live_readiness() -> dict:
+    """Expose non-secret readiness only; never return a key, address, or RPC URL."""
+    enabled = _enabled()
+    if not enabled:
+        return {"enabled": False, "ready": False, "mode": "paper"}
+    try:
+        _load_keypair()
+        if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
+            raise LiveTradingError("Private HTTPS RPC is not configured")
+        if not os.environ.get("PUMPPORTAL_API_KEY", "").strip():
+            raise LiveTradingError("PumpPortal event API key is not configured")
+        trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
+        if not (0 < trade_sol <= 0.05):
+            raise LiveTradingError("Configured live buy amount is outside the safe range")
+        return {"enabled": True, "ready": True, "mode": "live"}
+    except Exception:
+        return {"enabled": True, "ready": False, "mode": "blocked"}

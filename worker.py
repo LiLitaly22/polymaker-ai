@@ -16,6 +16,7 @@ from paper_trader import process_opportunities
 from pumpfun_paper import start_monitor
 from wallet_preflight import validate_wallet_configuration
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
+from pumpfun_live import live_readiness
 
 wallet_links = WalletLinkManager()
 
@@ -62,10 +63,12 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "live_execution_enabled": False,
                 "configuration_error": str(error),
             }
+        pumpfun_live = live_readiness()
         body = json.dumps({
             "status": "ok",
-            "mode": "paper",
-            "live_orders_enabled": False,
+            "mode": pumpfun_live["mode"],
+            "live_orders_enabled": pumpfun_live["ready"],
+            "pumpfun_live": pumpfun_live,
             "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": bool(os.environ.get("PUMPPORTAL_API_KEY", "").strip()),
         }).encode("utf-8")
