@@ -2,6 +2,7 @@ import unittest
 
 from live_trader import (
     LiveTradingConfigurationError,
+    validate_daily_loss,
     validate_live_trading_config,
     validate_order_amount,
 )
@@ -75,6 +76,24 @@ class LiveTradingPreflightTests(unittest.TestCase):
         with self.assertRaises(LiveTradingConfigurationError):
             validate_order_amount(1, {})
         
+    def test_daily_loss_budget_blocks_at_or_above_limit(self):
+        limits = {"max_order_usd": 2.0, "max_daily_loss_usd": 10.0}
+        self.assertEqual(validate_daily_loss(0, limits), 10.0)
+        self.assertEqual(validate_daily_loss(4.25, limits), 5.75)
+        for loss in (10, 10.01):
+            with self.subTest(loss=loss):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_daily_loss(loss, limits)
+
+    def test_daily_loss_rejects_invalid_values_and_missing_limits(self):
+        limits = {"max_daily_loss_usd": 10.0}
+        for loss in (True, -0.01, float("nan"), float("inf"), "bad", None):
+            with self.subTest(loss=loss):
+                with self.assertRaises(LiveTradingConfigurationError):
+                    validate_daily_loss(loss, limits)
+        with self.assertRaises(LiveTradingConfigurationError):
+            validate_daily_loss(0, {})
+
     def test_valid_explicit_limits_are_returned(self):
         env = {
             "POLYMARKET_LIVE_TRADING_ENABLED": "true",
