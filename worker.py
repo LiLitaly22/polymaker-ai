@@ -9,6 +9,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
@@ -18,7 +19,10 @@ from wallet_preflight import validate_wallet_configuration
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/connect":
+        # Ignore query strings and normalize trailing slashes so mobile link wrappers
+        # cannot turn a valid /connect request into a false 404.
+        request_path = urlsplit(self.path).path.rstrip("/") or "/"
+        if request_path == "/connect":
             try:
                 page = Path(__file__).with_name("wallet_connect.html").read_bytes()
             except OSError:
@@ -34,7 +38,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(page)
             return
-        if self.path != "/health":
+        if request_path != "/health":
             self.send_error(404)
             return
         try:
