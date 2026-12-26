@@ -672,5 +672,27 @@ class PaperTraderTests(unittest.TestCase):
         ask.assert_not_called()
 
 
+    def test_scanner_skips_market_ending_outside_requested_window(self):
+        now = datetime.now(timezone.utc)
+        base = {
+            "question": "Bitcoin Up or Down?",
+            "slug": "bitcoin-up-or-down",
+            "enableOrderBook": True,
+            "acceptingOrders": True,
+            "outcomes": '["Up", "Down"]',
+            "clobTokenIds": '["up-token", "down-token"]'
+        }
+        too_soon = dict(base, id="too-soon",
+                        endDate=(now - timedelta(seconds=1)).isoformat())
+        too_late = dict(base, id="too-late",
+                        endDate=(now + timedelta(minutes=21)).isoformat())
+        with patch.object(Bot, "get_json", return_value=[too_soon, too_late]), \
+             patch.object(Bot, "best_ask") as ask, \
+             redirect_stdout(io.StringIO()):
+            opportunities = Bot.scan_markets()
+        self.assertEqual(opportunities, [])
+        ask.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
