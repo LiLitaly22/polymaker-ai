@@ -227,7 +227,15 @@ async def run_forever():
                         event = json.loads(raw)
                     except (TypeError, ValueError):
                         continue
-                    if not isinstance(event, dict) or "txType" not in event:
+                    if not isinstance(event, dict):
+                        continue
+                    if "txType" not in event:
+                        # PumpPortal sends subscription acknowledgements and may send
+                        # account/key errors as message-only payloads. Log a short,
+                        # non-secret diagnostic instead of silently discarding them.
+                        message = event.get("message")
+                        if isinstance(message, str):
+                            print("PUMP.FUN SERVER MESSAGE:", message[:200], flush=True)
                         continue
                     with _STATE_LOCK:
                         state = load_state()
@@ -244,8 +252,14 @@ async def run_forever():
                                     "method": "subscribeAccountTrade", "keys": [creator]
                                 }))
                                 subscribed_wallets.add(creator)
-                        if result in ("paper_bought", "paper_sold", "rejected"):
-                            print("PUMP.FUN EVENT:", result, event.get("mint"),
+                        # Record create decisions and every event that affected an
+                        # open position, including holds. This distinguishes a quiet
+                        # market from a connected socket that never delivers events.
+                        if event.get("txType") == "create" or result != "ignored":
+                            print("PUMP.FUN EVENT HANDLED:",
+                                  "type=", event.get("txType"),
+                                  "result=", result,
+                                  "mint=", event.get("mint"),
                                   paper_summary(state), flush=True)
         except Exception as error:
             print("PUMP.FUN WEBSOCKET ERROR:", repr(error), flush=True)
