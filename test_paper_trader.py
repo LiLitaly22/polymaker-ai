@@ -241,5 +241,71 @@ class PaperTraderTests(unittest.TestCase):
                 self.assertEqual(state["cash"], paper_trader.STARTING_CASH)
 
 
+    def test_does_not_settle_with_malformed_final_price_data(self):
+        invalid_markets = [
+            {"closed": True, "outcomes": '["Up", "Down"]', "outcomePrices": 'not-json'},
+            {"closed": True, "outcomes": '["Up", "Down"]', "outcomePrices": '["1"]'},
+            {"closed": True, "outcomes": '["Up", "Down"]', "outcomePrices": '["1", "NaN"]'},
+            {"closed": True, "outcomes": '["Up", "Down"]', "outcomePrices": '["1", "2"]'}
+        ]
+        for market in invalid_markets:
+            state = {
+                "cash": 950.0,
+                "positions": {"market-invalid": {
+                    "shares_each": 50.0, "cost": 47.5,
+                    "outcome_1": "Up", "outcome_2": "Down"
+                }},
+                "trades": [], "seen_markets": []
+            }
+            count = paper_trader.settle_resolved_positions(
+                state, market_fetcher=lambda _, value=market: value
+            )
+            self.assertEqual(count, 0)
+            self.assertIn("market-invalid", state["positions"])
+            self.assertEqual(state["cash"], 950.0)
+
+    def test_does_not_settle_duplicate_outcome_labels(self):
+        state = {
+            "cash": 950.0,
+            "positions": {"market-duplicate": {
+                "shares_each": 50.0, "cost": 47.5,
+                "outcome_1": "Up", "outcome_2": "Down"
+            }},
+            "trades": [], "seen_markets": []
+        }
+        resolved = {
+            "closed": True,
+            "outcomes": '["Up", "Up"]',
+            "outcomePrices": '["1", "0"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: resolved
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-duplicate", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+
+    def test_does_not_settle_market_that_is_not_closed(self):
+        state = {
+            "cash": 950.0,
+            "positions": {"market-open": {
+                "shares_each": 50.0, "cost": 47.5,
+                "outcome_1": "Up", "outcome_2": "Down"
+            }},
+            "trades": [], "seen_markets": []
+        }
+        resolved = {
+            "closed": False,
+            "outcomes": '["Up", "Down"]',
+            "outcomePrices": '["1", "0"]'
+        }
+        count = paper_trader.settle_resolved_positions(
+            state, market_fetcher=lambda _: resolved
+        )
+        self.assertEqual(count, 0)
+        self.assertIn("market-open", state["positions"])
+        self.assertEqual(state["cash"], 950.0)
+
+
 if __name__ == "__main__":
     unittest.main()
