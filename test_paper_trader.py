@@ -14,6 +14,28 @@ import Bot
 
 
 class PaperTraderTests(unittest.TestCase):
+    def test_migrates_committed_state_to_empty_persistent_volume_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            legacy_path = Path(directory) / "legacy.json"
+            persistent_path = Path(directory) / "volume" / "paper_state.json"
+            legacy = {
+                "cash": 987.65,
+                "positions": {},
+                "trades": [],
+                "seen_markets": ["previous-market"],
+                "settled_positions": []
+            }
+            legacy_path.write_text(json.dumps(legacy), encoding="utf-8")
+            with patch.object(paper_trader, "STATE_PATH", str(persistent_path)), \\
+                 patch.dict("os.environ", {"POLYMAKER_LEGACY_STATE_PATH": str(legacy_path)}):
+                migrated = paper_trader.load_state()
+                self.assertEqual(migrated["cash"], 987.65)
+                self.assertEqual(migrated["seen_markets"], ["previous-market"])
+                self.assertTrue(persistent_path.exists())
+                legacy_path.write_text(json.dumps({"cash": 1}), encoding="utf-8")
+                again = paper_trader.load_state()
+                self.assertEqual(again["cash"], 987.65)
+
     def test_opportunity_opens_pair_and_persists_state(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
