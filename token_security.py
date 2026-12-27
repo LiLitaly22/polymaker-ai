@@ -40,6 +40,8 @@ def inspect_token_security(rpc, mint: str, creator: str) -> dict:
             return {"ok": False, "reason": "mint_authorities_unavailable"}
         mint_authority = info.get("mintAuthority")
         freeze_authority = info.get("freezeAuthority")
+        if owner == TOKEN_2022_PROGRAM and "extensions" not in info:
+            return {"ok": False, "reason": "token2022_extensions_unavailable"}
         extensions = info.get("extensions", [])
         if owner == TOKEN_2022_PROGRAM and not isinstance(extensions, list):
             return {"ok": False, "reason": "token2022_extensions_unavailable"}
