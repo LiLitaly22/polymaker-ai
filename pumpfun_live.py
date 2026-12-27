@@ -270,6 +270,81 @@ def _save_strategy_state(state: dict) -> None:
     os.replace(temporary, path)
 
 
+def reconcile_legacy_pending() -> str:
+    """Clear only the legacy pending-buy marker proven absent from chain and holdings."""
+    if not _enabled():
+        return "disabled"
+    with LOCK:
+        try:
+            strategy = json.loads(Path(STRATEGY_STATE_PATH).read_text(encoding="utf-8"))
+            execution = json.loads(Path(STATE_PATH).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return "no_pending_state"
+        except Exception:
+            return "blocked_unreadable_state"
+        pending = strategy.get("pending")
+        execution_pending = execution.get("pending")
+        if not isinstance(pending, dict) or pending.get("action") != "buy":
+            return "no_legacy_buy"
+        mint = pending.get("mint")
+        created_at = pending.get("created_at") or execution_pending.get("buy:" + str(mint), {}).get("created_at")
+        if not isinstance(mint, str) or not isinstance(created_at, str):
+            return "blocked_missing_metadata"
+        key = "buy:" + mint
+        if not isinstance(execution_pending, dict) or key not in execution_pending:
+            return "blocked_state_mismatch"
+        try:
+            created_epoch = datetime.fromisoformat(created_at.replace("Z", "+00:00")).timestamp()
+            address = str(_load_keypair().pubkey())
+            signatures = _rpc("getSignaturesForAddress", [address, {"limit": 100, "commitment": "confirmed"}]) or []
+            if len(signatures) >= 100:
+                return "blocked_history_window_incomplete"
+            matching = []
+            for item in signatures:
+                block_time = item.get("blockTime")
+                if block_time is None or block_time < created_epoch - 60:
+                    continue
+                tx = _rpc("getTransaction", [item["signature"], {
+                    "encoding": "jsonParsed", "maxSupportedTransactionVersion": 0
+                }])
+                if tx is None:
+                    return "blocked_transaction_unavailable"
+                meta = tx.get("meta") or {}
+                token_rows = (meta.get("preTokenBalances") or []) + (meta.get("postTokenBalances") or [])
+                account_keys = tx.get("transaction", {}).get("message", {}).get("accountKeys", [])
+                key_text = json.dumps(account_keys, separators=(",", ":"))
+                if any(row.get("mint") == mint for row in token_rows) or mint in key_text:
+                    if meta.get("err") is None:
+                        matching.append(item["signature"])
+            holdings = _rpc("getTokenAccountsByOwner", [
+                address, {"mint": mint},
+                {"encoding": "jsonParsed", "commitment": "confirmed"}
+            ]) or {}
+            accounts = holdings.get("value") or []
+            nonzero = any(
+                int((((account.get("account") or {}).get("data") or {}).get("parsed") or {})
+                    .get("info", {}).get("tokenAmount", {}).get("amount", "0")) > 0
+                for account in accounts
+            )
+            if matching or nonzero:
+                print("PUMP.FUN LEGACY RECONCILIATION BLOCKED: chain activity or token holdings found",
+                      flush=True)
+                return "blocked_chain_activity_found"
+            execution["pending"].pop(key, None)
+            if execution["pending"]:
+                return "blocked_other_execution_pending"
+            strategy["pending"] = None
+            _save_state(execution)
+            _save_strategy_state(strategy)
+            print("PUMP.FUN LEGACY RECONCILIATION: pending buy proven absent; cleared stale markers",
+                  flush=True)
+            return "cleared_stale_pending"
+        except Exception as error:
+            print("PUMP.FUN LEGACY RECONCILIATION BLOCKED:", type(error).__name__,
+                  _safe_error_text(error), flush=True)
+            return "blocked_reconciliation_error"
+
+
 def get_live_position():
     if not _enabled():
         return None
@@ -355,7 +430,7 @@ def handle_live_event(event: dict) -> str:
         creator_sold = tx_type == "sell" and creator == position.get("creator_wallet")
         take_profit = (
             market_cap > 0
-            and market_cap >= float(position["entry_market_cap_sol"]) * float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.35"))
+            and market_cap >= float(position["entry_market_cap_sol"]) * float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
         )
         if not creator_sold and not take_profit:
             return "hold"
