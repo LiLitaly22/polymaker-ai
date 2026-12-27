@@ -195,7 +195,12 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             "pool": "auto",
         }
         try:
-            response = requests.post(PORTAL_URL, json=body, timeout=15)
+            response = requests.post(
+                PORTAL_URL,
+                params={"api-key": os.environ.get("PUMPPORTAL_API_KEY", "").strip()},
+                json=body,
+                timeout=15,
+            )
             response.raise_for_status()
             unsigned = VersionedTransaction.from_bytes(response.content)
             unsigned.sign([keypair])
@@ -214,6 +219,14 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             _confirm(result)
         except Exception as exc:
             # Keep pending marker: outcome may be ambiguous after submission.
+            # Emit the sanitized root cause so API/auth/RPC failures can be fixed
+            # without ever logging the private key, API key, or RPC URL.
+            print(
+                "PUMP.FUN TRADE SUBMISSION ERROR:",
+                type(exc).__name__,
+                _safe_error_text(exc),
+                flush=True,
+            )
             if isinstance(exc, LiveTradingError):
                 raise
             raise LiveTradingError(
