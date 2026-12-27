@@ -207,6 +207,10 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             ])
             if not isinstance(result, str) or len(result) < 40:
                 raise LiveTradingError("RPC did not return a transaction signature")
+            # Persist the signature immediately so a restart/timeout can reconcile
+            # this exact transaction instead of guessing whether it was submitted.
+            state["pending"][idempotency_key]["signature"] = result
+            _save_state(state)
             _confirm(result)
         except Exception as exc:
             # Keep pending marker: outcome may be ambiguous after submission.
