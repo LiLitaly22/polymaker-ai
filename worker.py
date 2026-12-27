@@ -29,35 +29,6 @@ class HealthHandler(BaseHTTPRequestHandler):
         if request_path == "/api/wallet/status":
             self._send_json(200, wallet_links.status())
             return
-        if request_path == "/api/internal/state":
-            import hmac
-            supplied = urlsplit(self.path).query
-            token = supplied.removeprefix("token=") if supplied.startswith("token=") else ""
-            expected = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
-            if not expected or not hmac.compare_digest(token, expected):
-                self._send_json(404, {"error": "Not found"})
-                return
-            def safe_state(path):
-                try:
-                    data = json.loads(Path(path).read_text(encoding="utf-8"))
-                    if not isinstance(data, dict):
-                        return {"error": "State file is not a JSON object"}
-                    def redact(value):
-                        if isinstance(value, dict):
-                            return {str(k): ("[REDACTED]" if any(word in str(k).lower() for word in ("private_key", "secret", "api_key", "token", "rpc_url")) else redact(v)) for k, v in value.items()}
-                        if isinstance(value, list):
-                            return [redact(v) for v in value]
-                        return value
-                    return redact(data)
-                except FileNotFoundError:
-                    return {"error": "File not found"}
-                except Exception as error:
-                    return {"error": type(error).__name__ + ": unable to read valid JSON"}
-            self._send_json(200, {
-                "execution_state": safe_state(os.environ.get("PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json")),
-                "strategy_state": safe_state(os.environ.get("PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json")),
-            })
-            return
         if request_path == "/connect":
             try:
                 page = Path(__file__).with_name("wallet_connect.html").read_bytes()
@@ -158,6 +129,37 @@ def start_health_server():
     return server
 
 
+def log_live_state_diagnostics():
+    """Log only the unresolved live-trading state needed for safe reconciliation."""
+    paths = {
+        "execution": os.environ.get("PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json"),
+        "strategy": os.environ.get("PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json"),
+    }
+    for label, path in paths.items():
+        try:
+            state = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(state, dict):
+                detail = {"error": "state is not a JSON object"}
+            elif label == "execution":
+                detail = {
+                    "pending": state.get("pending"),
+                    "day": state.get("day"),
+                    "spent_sol": state.get("spent_sol"),
+                    "completed_count": len(state.get("completed", [])) if isinstance(state.get("completed", []), list) else "invalid",
+                }
+            else:
+                detail = {
+                    "pending": state.get("pending"),
+                    "position": state.get("position"),
+                    "seen_mints_count": len(state.get("seen_mints", [])) if isinstance(state.get("seen_mints", []), list) else "invalid",
+                }
+            print("PUMP.FUN STATE DIAGNOSTIC " + label + ": " + json.dumps(detail, sort_keys=True), flush=True)
+        except FileNotFoundError:
+            print("PUMP.FUN STATE DIAGNOSTIC " + label + ": file not found", flush=True)
+        except Exception as error:
+            print("PUMP.FUN STATE DIAGNOSTIC " + label + ": unreadable (" + type(error).__name__ + ")", flush=True)
+
+
 def scan_once():
     print("POLYMAKER CONTINUOUS PAPER WORKER - READ ONLY", flush=True)
     opportunities = scan_markets()
@@ -182,6 +184,7 @@ def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
+    log_live_state_diagnostics()
     start_monitor()
     while True:
         started = time.monotonic()
