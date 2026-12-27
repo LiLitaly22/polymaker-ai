@@ -449,11 +449,11 @@ def handle_live_event(event: dict) -> str:
         creator_sold = tx_type == "sell" and creator == position.get("creator_wallet")
         take_profit = (
             market_cap > 0
-            and market_cap >= float(position["entry_market_cap_sol"]) * float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
+            and market_cap >= float(position["entry_market_cap_sol"]) * float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.25"))
         )
         if not creator_sold and not take_profit:
             return "hold"
-        reason = "creator_wallet_sell" if creator_sold else "take_profit_50_percent"
+        reason = "creator_wallet_sell" if creator_sold else "take_profit_25_percent"
         state["pending"] = {"action": "sell", "mint": mint, "reason": reason}
         _save_strategy_state(state)
         try:
