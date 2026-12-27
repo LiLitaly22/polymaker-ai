@@ -27,6 +27,16 @@ class LiveTradingError(RuntimeError):
     pass
 
 
+def _safe_error_text(error: Exception) -> str:
+    """Log useful execution errors without exposing wallet/API/RPC credentials."""
+    message = str(error)[:500]
+    for name in ("PUMP_FUN_WALLET_PRIVATE_KEY", "PUMPPORTAL_API_KEY", "SOLANA_RPC_URL"):
+        secret = os.environ.get(name, "").strip()
+        if secret:
+            message = message.replace(secret, "[REDACTED]")
+    return message.replace("\\n", " ")[:300]
+
+
 def _enabled() -> bool:
     return os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
@@ -290,7 +300,8 @@ def handle_live_event(event: dict) -> str:
     with LOCK:
         try:
             state = _load_strategy_state()
-        except LiveTradingError:
+        except LiveTradingError as error:
+            print("PUMP.FUN LIVE STRATEGY BLOCKED:", _safe_error_text(error), flush=True)
             return "blocked"
         position = state.get("position")
         creator = event.get("traderPublicKey")
@@ -318,7 +329,8 @@ def handle_live_event(event: dict) -> str:
                     action="buy", mint=mint, amount=trade_sol, denominated_in_sol=True,
                     idempotency_key="buy:" + mint,
                 )
-            except Exception:
+            except Exception as error:
+                print("PUMP.FUN LIVE BUY FAILED:", type(error).__name__, _safe_error_text(error), flush=True)
                 if not _execution_has_pending_marker():
                     state["pending"] = None
                     _save_strategy_state(state)
@@ -355,7 +367,8 @@ def handle_live_event(event: dict) -> str:
                 action="sell", mint=mint, amount="100%", denominated_in_sol=False,
                 idempotency_key="sell:" + mint,
             )
-        except Exception:
+        except Exception as error:
+            print("PUMP.FUN LIVE SELL FAILED:", type(error).__name__, _safe_error_text(error), flush=True)
             if not _execution_has_pending_marker():
                 state["pending"] = None
                 _save_strategy_state(state)
