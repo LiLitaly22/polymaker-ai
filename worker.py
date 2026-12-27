@@ -16,7 +16,7 @@ from paper_trader import process_opportunities
 from pumpfun_paper import start_monitor
 from wallet_preflight import validate_wallet_configuration
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
-from pumpfun_live import live_readiness
+from pumpfun_live import live_readiness, reconcile_legacy_pending
 
 wallet_links = WalletLinkManager()
 
@@ -189,6 +189,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     log_live_state_diagnostics()
+    print("PUMP.FUN LEGACY RECONCILIATION RESULT:", reconcile_legacy_pending(), flush=True)
     start_monitor()
     while True:
         started = time.monotonic()
