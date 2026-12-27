@@ -37,6 +37,21 @@ class PumpFunLiveSafetyTests(unittest.TestCase):
                     amount="50%", denominated_in_sol=False, idempotency_key="test-sell"
                 )
 
+    def test_local_transaction_request_does_not_send_api_key(self):
+        with patch.object(pumpfun_live.requests, "post") as post:
+            pumpfun_live._request_local_transaction({"action": "buy"})
+        post.assert_called_once_with(
+            pumpfun_live.PORTAL_URL, json={"action": "buy"}, timeout=15
+        )
+
+    def test_live_readiness_does_not_require_pumpportal_api_key(self):
+        with patch.dict(os.environ, {
+            "PUMP_FUN_LIVE_TRADING_ENABLED": "true",
+            "SOLANA_RPC_URL": "https://rpc.example.invalid",
+            "PUMP_FUN_LIVE_TRADE_SOL": "0.01",
+        }, clear=True), patch.object(pumpfun_live, "_load_keypair"):
+            self.assertTrue(pumpfun_live.live_readiness()["ready"])
+
 
 if __name__ == "__main__":
     unittest.main()
