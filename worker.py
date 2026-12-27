@@ -135,6 +135,10 @@ def log_live_state_diagnostics():
         "execution": os.environ.get("PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json"),
         "strategy": os.environ.get("PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json"),
     }
+    wallet_address = os.environ.get("PUMP_FUN_WALLET_ADDRESS", "").strip()
+    if wallet_address:
+        print("PUMP.FUN WALLET PUBLIC ADDRESS: " + wallet_address, flush=True)
+    print("PUMP.FUN LIVE READINESS: " + json.dumps(live_readiness(), sort_keys=True), flush=True)
     for label, path in paths.items():
         try:
             state = json.loads(Path(path).read_text(encoding="utf-8"))
