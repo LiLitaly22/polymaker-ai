@@ -28,9 +28,9 @@ class LiveTradingError(RuntimeError):
 
 
 def _safe_error_text(error: Exception) -> str:
-    """Log useful execution errors without exposing wallet/API/RPC credentials."""
+    """Log useful execution errors without exposing wallet/RPC credentials."""
     message = str(error)[:500]
-    for name in ("PUMP_FUN_WALLET_PRIVATE_KEY", "PUMPPORTAL_API_KEY", "SOLANA_RPC_URL"):
+    for name in ("PUMP_FUN_WALLET_PRIVATE_KEY", "SOLANA_RPC_URL"):
         secret = os.environ.get(name, "").strip()
         if secret:
             message = message.replace(secret, "[REDACTED]")
@@ -111,6 +111,11 @@ def _wallet_balance_sol(address: str) -> float:
     result = _rpc("getBalance", [address, {"commitment": "confirmed"}])
     lamports = int(result["value"])
     return lamports / 1_000_000_000
+
+
+def _request_local_transaction(body: dict):
+    """Request an unsigned transaction; Local Transaction API uses the JSON body only."""
+    return requests.post(PORTAL_URL, json=body, timeout=15)
 
 
 def _confirm(signature: str) -> dict:
@@ -195,12 +200,7 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             "pool": "auto",
         }
         try:
-            response = requests.post(
-                PORTAL_URL,
-                params={"api-key": os.environ.get("PUMPPORTAL_API_KEY", "").strip()},
-                json=body,
-                timeout=15,
-            )
+            response = _request_local_transaction(body)
             response.raise_for_status()
             unsigned = VersionedTransaction.from_bytes(response.content)
             # solders VersionedTransaction is immutable; construct the signed
@@ -487,8 +487,6 @@ def live_readiness() -> dict:
         _load_keypair()
         if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
             raise LiveTradingError("Private HTTPS RPC is not configured")
-        if not os.environ.get("PUMPPORTAL_API_KEY", "").strip():
-            raise LiveTradingError("PumpPortal event API key is not configured")
         trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
         if not (0 < trade_sol <= 0.05):
             raise LiveTradingError("Configured live buy amount is outside the safe range")
