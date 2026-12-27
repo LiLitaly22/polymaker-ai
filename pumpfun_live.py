@@ -203,8 +203,10 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             )
             response.raise_for_status()
             unsigned = VersionedTransaction.from_bytes(response.content)
-            unsigned.sign([keypair])
-            encoded = base64.b64encode(bytes(unsigned)).decode("ascii")
+            # solders VersionedTransaction is immutable; construct the signed
+            # transaction from the parsed message and signer keypair.
+            signed = VersionedTransaction(unsigned.message, [keypair])
+            encoded = base64.b64encode(bytes(signed)).decode("ascii")
             result = _rpc("sendTransaction", [
                 encoded,
                 {"encoding": "base64", "skipPreflight": False,
