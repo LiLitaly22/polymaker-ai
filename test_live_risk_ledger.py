@@ -38,9 +38,9 @@ class RiskLedgerTests(unittest.TestCase):
     def test_order_must_be_submitted_before_exchange_reconciliation(self):
         self.ledger.reserve("signal-a", 2, 3, self.now)
         with self.assertRaises(RiskLedgerError):
-            self.ledger.record_reconciliation("signal-a", "closed", 0, -1)
-        self.ledger.mark_submitted("signal-a", "exchange-123")
-        self.ledger.record_reconciliation("signal-a", "closed", 0, -1.25)
+            self.ledger.record_reconciliation("signal-a", "closed", 0, -1, now=self.now)
+        self.ledger.mark_submitted("signal-a", "exchange-123", now=self.now)
+        self.ledger.record_reconciliation("signal-a", "closed", 0, -1.25, now=self.now)
         self.assertEqual(self.ledger.snapshot(self.now)["realized_loss_usd"], 1.25)
 
     def test_daily_loss_resets_at_utc_day_boundary_but_order_ids_remain(self):
