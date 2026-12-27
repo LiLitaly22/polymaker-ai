@@ -16,6 +16,7 @@ from pathlib import Path
 import requests
 from solders.keypair import Keypair
 from solders.transaction import VersionedTransaction
+from token_security import inspect_token_security
 
 PORTAL_URL = "https://pumpportal.fun/api/trade-local"
 PRICE_URL = "https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd"
@@ -415,6 +416,14 @@ def handle_live_event(event: dict) -> str:
                 state["seen_mints"] = state["seen_mints"][-20000:]
                 _save_strategy_state(state)
                 return "rejected"
+            # Mandatory on-chain mint authority and Token-2022 extension gate.
+            security = inspect_token_security(_rpc, mint, creator)
+            print("PUMP.FUN PRE-BUY SECURITY:", json.dumps(security, sort_keys=True), flush=True)
+            if not security.get("ok"):
+                state["seen_mints"].append(mint)
+                state["seen_mints"] = state["seen_mints"][-20000:]
+                _save_strategy_state(state)
+                return "security_rejected"
             trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
             state["pending"] = {"action": "buy", "mint": mint}
             _save_strategy_state(state)
