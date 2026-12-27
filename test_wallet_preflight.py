@@ -9,7 +9,7 @@ def _base58_encode(raw):
     while value:
         value, remainder = divmod(value, 58)
         encoded = _B58[remainder] + encoded
-    leading_zeroes = len(raw) - len(raw.lstrip(b"\\x00"))
+    leading_zeroes = len(raw) - len(raw.lstrip(b"\x00"))
     return ("1" * leading_zeroes) + (encoded or ("" if leading_zeroes else "1"))
 
 

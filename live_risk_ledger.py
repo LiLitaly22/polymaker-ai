@@ -164,11 +164,11 @@ class RiskLedger:
             self._write(data)
             return dict(data["orders"][signal_id])
 
-    def mark_submitted(self, signal_id, order_id):
+    def mark_submitted(self, signal_id, order_id, now=None):
         if not isinstance(order_id, str) or not order_id.strip():
             raise RiskLedgerError("Exchange order ID is required")
         with self._locked():
-            data = self._read(self._today())
+            data = self._read(self._today(now))
             order = data["orders"].get(signal_id)
             if not order or order["status"] != "reserved":
                 raise RiskLedgerError("Only a reserved order can be marked submitted")
@@ -176,7 +176,7 @@ class RiskLedger:
                          updated_at=datetime.now(timezone.utc).isoformat())
             self._write(data)
 
-    def record_reconciliation(self, signal_id, status, reserved_usd, realized_pnl_usd=0):
+    def record_reconciliation(self, signal_id, status, reserved_usd, realized_pnl_usd=0, now=None):
         if status not in ("filled", "partially_filled", "closed", "failed"):
             raise RiskLedgerError("Unsupported reconciled order status")
         reserved = self._amount(reserved_usd, "Remaining reserved amount", True)
@@ -184,7 +184,7 @@ class RiskLedger:
         if isinstance(realized_pnl_usd, bool) or not math.isfinite(pnl):
             raise RiskLedgerError("Reconciled realized P&L must be finite")
         with self._locked():
-            data = self._read(self._today())
+            data = self._read(self._today(now))
             order = data["orders"].get(signal_id)
             if not order or order["status"] not in ("submitted",
                                                      "partially_filled", "filled"):

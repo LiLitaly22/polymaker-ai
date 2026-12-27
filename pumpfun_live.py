@@ -28,9 +28,9 @@ class LiveTradingError(RuntimeError):
 
 
 def _safe_error_text(error: Exception) -> str:
-    """Log useful execution errors without exposing wallet/API/RPC credentials."""
+    """Log useful execution errors without exposing wallet/RPC credentials."""
     message = str(error)[:500]
-    for name in ("PUMP_FUN_WALLET_PRIVATE_KEY", "PUMPPORTAL_API_KEY", "SOLANA_RPC_URL"):
+    for name in ("PUMP_FUN_WALLET_PRIVATE_KEY", "SOLANA_RPC_URL"):
         secret = os.environ.get(name, "").strip()
         if secret:
             message = message.replace(secret, "[REDACTED]")
@@ -113,6 +113,11 @@ def _wallet_balance_sol(address: str) -> float:
     return lamports / 1_000_000_000
 
 
+def _request_local_transaction(body: dict):
+    """Request an unsigned transaction; Local Transaction API uses the JSON body only."""
+    return requests.post(PORTAL_URL, json=body, timeout=15)
+
+
 def _confirm(signature: str) -> dict:
     for _ in range(20):
         result = _rpc("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
@@ -126,7 +131,7 @@ def _confirm(signature: str) -> dict:
 
 
 def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
-                  idempotency_key: str, max_trade_usd: float = 3.0) -> dict:
+                  idempotency_key: str, max_trade_usd: float = 1.0) -> dict:
     """Submit exactly one locally signed trade after strict preflight checks.
 
     Caller must persist its own strategy decision and must not retry an unresolved
@@ -140,8 +145,8 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
         raise LiveTradingError("Token mint is malformed")
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise LiveTradingError("A unique idempotency key is required")
-    if max_trade_usd != 3.0:
-        raise LiveTradingError("Initial live trade cap is fixed at $3 USD")
+    if max_trade_usd != 1.0:
+        raise LiveTradingError("Initial live trade cap is fixed at $1 USD")
     if action == "buy":
         try:
             sol_amount = float(amount)
@@ -165,8 +170,8 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             raise LiveTradingError("Duplicate trade request blocked")
         if action == "buy":
             sol_usd = _sol_usd()
-            if float(amount) * sol_usd > 3.0:
-                raise LiveTradingError("Buy exceeds the $3 USD per-trade cap at the current SOL price")
+            if float(amount) * sol_usd > 1.0:
+                raise LiveTradingError("Buy exceeds the $1 USD per-trade cap at the current SOL price")
             balance = _wallet_balance_sol(address)
             reserve = 0.02
             if balance < float(amount) + reserve:
@@ -195,12 +200,7 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             "pool": "auto",
         }
         try:
-            response = requests.post(
-                PORTAL_URL,
-                params={"api-key": os.environ.get("PUMPPORTAL_API_KEY", "").strip()},
-                json=body,
-                timeout=15,
-            )
+            response = _request_local_transaction(body)
             response.raise_for_status()
             unsigned = VersionedTransaction.from_bytes(response.content)
             # solders VersionedTransaction is immutable; construct the signed
@@ -487,8 +487,6 @@ def live_readiness() -> dict:
         _load_keypair()
         if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
             raise LiveTradingError("Private HTTPS RPC is not configured")
-        if not os.environ.get("PUMPPORTAL_API_KEY", "").strip():
-            raise LiveTradingError("PumpPortal event API key is not configured")
         trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
         if not (0 < trade_sol <= 0.05):
             raise LiveTradingError("Configured live buy amount is outside the safe range")
