@@ -61,15 +61,18 @@ class HealthHandler(BaseHTTPRequestHandler):
             "live_execution_enabled": False,
             "note": "Jupiter execution adapter is not enabled in this rollout",
         }
+        jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Raydium LaunchLab + Jupiter Swap API V2",
-            "mode": "quote_only",
+            "mode": "paper",
+            "paper_strategy_enabled": True,
+            "jupiter_api_key_configured": jupiter_key_configured,
             "live_orders_enabled": False,
-            "ready": False,
+            "ready": jupiter_key_configured,
         }
         body = json.dumps({
             "status": "ok",
-            "mode": "raydium_jupiter_quote_only",
+            "mode": "raydium_jupiter_paper",
             "live_orders_enabled": False,
             "raydium_jupiter": raydium_jupiter,
             "wallet_preflight": wallet_status,
@@ -158,7 +161,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("RAYDIUM/JUPITER MODE: quote-only; live execution disabled", flush=True)
+    print("RAYDIUM/JUPITER MODE: paper strategy; live execution disabled", flush=True)
     start_monitor()
     while True:
         started = time.monotonic()
