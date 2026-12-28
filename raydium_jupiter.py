@@ -1,20 +1,22 @@
-"""Raydium LaunchLab discovery + Jupiter quote-only sellability screening.
+"""Raydium LaunchLab discovery and Jupiter quote-only paper strategy.
 
-This module deliberately does not sign or submit transactions. It replaces the
-PumpPortal market-data dependency with Raydium's LaunchLab API and Jupiter's
-Swap API V2 read-only order quotes. Live execution is a separate, opt-in stage.
+This adapter does not sign or submit transactions. It discovers recent LaunchLab
+launches, requires a two-way Jupiter quote before recording a paper entry, and
+paper-exits on a creator sell or a 50% mark-up in the quoted full-position value.
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
-from urllib.parse import urlencode
+from pathlib import Path
 
 import requests
 
 LAUNCHLAB_LIST_URL = "https://launch-mint-v1.raydium.io/get/list"
 LAUNCHLAB_MINT_URL = "https://launch-mint-v1.raydium.io/get/by/mints"
+LAUNCHLAB_TRADE_URL = "https://launch-history-v1.raydium.io/trade"
 JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order"
 SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
@@ -22,7 +24,9 @@ DEFAULT_BUY_SOL = 0.001
 DEFAULT_INTERVAL = 15
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
-MAX_LAUNCHES_PER_CYCLE = 3
+MAX_LAUNCH_AGE_SECONDS = 600
+MAX_LAUNCHES_PER_CYCLE = 100
+TAKE_PROFIT_MULTIPLE = 1.5
 _SESSION = requests.Session()
 _JUPITER_RATE_LOCK = threading.Lock()
 _LAST_JUPITER_REQUEST = 0.0
@@ -42,36 +46,38 @@ def _jupiter_headers():
     return headers
 
 
-def _unwrap(payload):
-    if not isinstance(payload, dict):
-        raise LaunchLabError("LaunchLab returned a non-object response")
-    if payload.get("success") is False:
-        raise LaunchLabError("LaunchLab API reported an unsuccessful response")
+def _rows(payload, label):
+    if not isinstance(payload, dict) or payload.get("success") is False:
+        raise LaunchLabError(label + " API returned an unsuccessful response")
     data = payload.get("data", payload)
-    if isinstance(data, dict):
-        rows = data.get("rows")
-        if isinstance(rows, list):
-            return rows
-        for key in ("list", "items", "records"):
-            if isinstance(data.get(key), list):
-                return data[key]
-    if isinstance(data, list):
-        return data
-    raise LaunchLabError("LaunchLab list response did not contain a recognized row list")
+    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+        raise LaunchLabError(label + " response did not contain data.rows")
+    return data["rows"]
 
 
-def fetch_latest_launches(limit=50):
-    """Fetch the LaunchLab latest-list endpoint; no guessed query parameters."""
-    response = _SESSION.get(LAUNCHLAB_LIST_URL, timeout=15)
+def fetch_latest_launches(limit=MAX_LAUNCHES_PER_CYCLE):
+    """Fetch newest default LaunchLab mints from Raydium's documented list API."""
+    size = max(1, min(int(limit), 100))
+    response = _SESSION.get(
+        LAUNCHLAB_LIST_URL,
+        params={
+            "platformId": "PlatformWhiteList",
+            "sort": "new",
+            "size": size,
+            "mintType": "default",
+            "includeNsfw": "false",
+        },
+        timeout=15,
+    )
     response.raise_for_status()
-    rows = _unwrap(response.json())
+    rows = _rows(response.json(), "LaunchLab")
     valid = []
-    for row in rows[:max(1, min(int(limit), 100))]:
+    for row in rows[:size]:
         if not isinstance(row, dict):
             continue
-        mint = row.get("mint") or row.get("mintA") or row.get("baseMint")
+        mint = row.get("mint")
         if isinstance(mint, str) and 32 <= len(mint) <= 44:
-            valid.append(dict(row, _mint=mint))
+            valid.append(row)
     return valid
 
 
@@ -80,18 +86,25 @@ def get_launch_metadata(mint):
         LAUNCHLAB_MINT_URL, params={"ids": mint}, timeout=12
     )
     response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, dict) or payload.get("success") is False:
-        raise LaunchLabError("LaunchLab mint metadata lookup failed")
-    data = payload.get("data") or {}
-    rows = data.get("rows") if isinstance(data, dict) else None
-    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+    rows = _rows(response.json(), "LaunchLab mint")
+    if not rows or not isinstance(rows[0], dict):
         raise LaunchLabError("LaunchLab did not return mint metadata")
     return rows[0]
 
 
+def fetch_trade_history(pool_id, limit=50):
+    """Read indexed LaunchLab trades; this endpoint is read-only."""
+    response = _SESSION.get(
+        LAUNCHLAB_TRADE_URL,
+        params={"poolId": pool_id, "limit": max(1, min(int(limit), 100))},
+        timeout=12,
+    )
+    response.raise_for_status()
+    return _rows(response.json(), "LaunchLab trade history")
+
+
 def jupiter_quote(input_mint, output_mint, amount):
-    """Request a quote only. Omitting taker guarantees no transaction is built."""
+    """Request a quote only. Omitting taker means no transaction is built."""
     params = {
         "inputMint": input_mint,
         "outputMint": output_mint,
@@ -99,8 +112,7 @@ def jupiter_quote(input_mint, output_mint, amount):
         "slippageBps": "500",
     }
     global _LAST_JUPITER_REQUEST
-    # Keyless Jupiter access is limited to 0.5 requests/second. Keep this
-    # conservative even when a key is configured; never burst the quote API.
+    # Keep public quote traffic conservative and serialized.
     with _JUPITER_RATE_LOCK:
         delay = 2.05 - (time.monotonic() - _LAST_JUPITER_REQUEST)
         if delay > 0:
@@ -116,6 +128,13 @@ def jupiter_quote(input_mint, output_mint, amount):
     if payload.get("errorCode") or payload.get("errorMessage"):
         raise LaunchLabError("Jupiter could not quote this token route")
     return payload
+
+
+def _impact_percent(quote):
+    if quote.get("priceImpact") is not None:
+        return abs(float(quote["priceImpact"]))
+    # The legacy field is a fractional ratio (0.01 = 1%).
+    return abs(float(quote.get("priceImpactPct", "0"))) * 100.0
 
 
 def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
@@ -134,11 +153,7 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
         sol_out = int(sell.get("outAmount", "0"))
         if sol_out <= 0 or not sell.get("routePlan"):
             return {"sellable": False, "reason": "no_sell_route"}
-        if sell.get("priceImpact") is not None:
-            impact = abs(float(sell["priceImpact"]))
-        else:
-            # Legacy priceImpactPct is a fractional ratio, not percentage points.
-            impact = abs(float(sell.get("priceImpactPct", "0"))) * 100.0
+        impact = _impact_percent(sell)
         if impact > MAX_PRICE_IMPACT_PCT:
             return {"sellable": False, "reason": "sell_price_impact_too_high"}
         roundtrip_loss = max(0.0, (1.0 - sol_out / buy_amount) * 100.0)
@@ -159,29 +174,168 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
         return {"sellable": False, "reason": "quote_unavailable"}
 
 
+def _state_path():
+    return Path(os.environ.get(
+        "RAYDIUM_PAPER_STATE_PATH", "/data/raydium_jupiter_paper_state.json"
+    ))
+
+
+def _load_state():
+    path = _state_path()
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"seen_mints": [], "position": None, "history": []}
+    except (OSError, ValueError):
+        raise LaunchLabError("Paper state is unreadable; strategy halted")
+    if not isinstance(state, dict):
+        raise LaunchLabError("Paper state is invalid; strategy halted")
+    state.setdefault("seen_mints", [])
+    state.setdefault("position", None)
+    state.setdefault("history", [])
+    if not isinstance(state["seen_mints"], list) or not isinstance(state["history"], list):
+        raise LaunchLabError("Paper state structure is invalid; strategy halted")
+    if state["position"] is not None and not isinstance(state["position"], dict):
+        raise LaunchLabError("Paper position is invalid; strategy halted")
+    return state
+
+
+def _save_state(state):
+    path = _state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    os.replace(temp, path)
+
+
+def _timestamp_seconds(value):
+    try:
+        stamp = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return stamp // 1000 if stamp > 10_000_000_000 else stamp
+
+
+def _is_creator_sell(trades, creator, opened_at):
+    for trade in trades:
+        if not isinstance(trade, dict):
+            continue
+        if str(trade.get("side", "")).lower() != "sell":
+            continue
+        if trade.get("owner") != creator:
+            continue
+        if _timestamp_seconds(trade.get("blockTime")) > opened_at:
+            return True
+    return False
+
+
+def _paper_exit(state, position, sell_lamports, reason):
+    entry_lamports = int(position["entry_lamports"])
+    pnl = int(sell_lamports) - entry_lamports
+    state["history"].append({
+        "mint": position["mint"],
+        "symbol": position.get("symbol", ""),
+        "entry_lamports": entry_lamports,
+        "exit_lamports": int(sell_lamports),
+        "pnl_lamports": pnl,
+        "exit_reason": reason,
+        "closed_at": int(time.time()),
+        "mode": "paper",
+    })
+    state["history"] = state["history"][-500:]
+    state["position"] = None
+    _save_state(state)
+    print("RAYDIUM PAPER EXIT:", "symbol=", position.get("symbol", ""),
+          "reason=", reason, "pnl_lamports=", pnl, flush=True)
+
+
 def scan_once():
-    launches = fetch_latest_launches(limit=MAX_LAUNCHES_PER_CYCLE)
-    checked = 0
-    candidates = 0
-    for row in launches:
-        mint = row["_mint"]
-        checked += 1
-        result = screen_sellability(mint)
-        if result["sellable"]:
-            candidates += 1
-            print("RAYDIUM LAUNCHLAB TWO-WAY QUOTE:",
-                  "symbol=", str(row.get("symbol") or "")[:24],
-                  "sell_route=available",
-                  "expected_sell_lamports=", result["expected_sell_lamports"],
+    state = _load_state()
+    position = state.get("position")
+    if position:
+        try:
+            trades = fetch_trade_history(position["pool_id"])
+            creator_sold = _is_creator_sell(
+                trades, position["creator"], int(position["opened_at"])
+            )
+            sell = jupiter_quote(
+                position["mint"], SOL_MINT, int(position["token_amount_raw"])
+            )
+            sell_lamports = int(sell.get("outAmount", "0"))
+            if sell_lamports <= 0 or not sell.get("routePlan"):
+                print("RAYDIUM PAPER POSITION HELD: sell quote unavailable", flush=True)
+                return {"position_open": True, "exit": False, "reason": "no_sell_route"}
+            if creator_sold:
+                _paper_exit(state, position, sell_lamports, "creator_sell")
+                return {"position_open": False, "exit": True, "reason": "creator_sell"}
+            if sell_lamports >= int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE):
+                _paper_exit(state, position, sell_lamports, "take_profit_50_percent")
+                return {"position_open": False, "exit": True, "reason": "take_profit_50_percent"}
+            print("RAYDIUM PAPER POSITION OPEN:",
+                  "symbol=", position.get("symbol", ""),
+                  "sell_value_lamports=", sell_lamports,
+                  "take_profit_lamports=", int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE),
                   flush=True)
-        else:
-            print("RAYDIUM LAUNCHLAB SKIP:",
-                  "mint_present=true", "reason=", result["reason"], flush=True)
-    print("RAYDIUM/JUPITER SCAN:",
-          "launches=", len(launches), "checked=", checked,
-          "two_way_quotes=", candidates, "execution=disabled", flush=True)
-    return {"launches": len(launches), "checked": checked,
-            "two_way_quotes": candidates, "execution_enabled": False}
+            return {"position_open": True, "exit": False, "reason": "holding"}
+        except (KeyError, TypeError, ValueError, requests.RequestException, LaunchLabError) as error:
+            print("RAYDIUM PAPER POSITION CHECK FAILED CLOSED:", type(error).__name__, flush=True)
+            return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
+
+    launches = fetch_latest_launches()
+    now = int(time.time())
+    seen = set(str(mint) for mint in state["seen_mints"])
+    for row in launches:
+        mint = row["mint"]
+        if mint in seen:
+            continue
+        created_at = _timestamp_seconds(row.get("createAt"))
+        if not created_at or now - created_at > MAX_LAUNCH_AGE_SECONDS or created_at > now + 60:
+            state["seen_mints"].append(mint)
+            continue
+        try:
+            metadata = row
+            if not row.get("creator") or not row.get("poolId"):
+                metadata = get_launch_metadata(mint)
+            creator = metadata.get("creator")
+            pool_id = metadata.get("poolId")
+            if not creator or not pool_id:
+                state["seen_mints"].append(mint)
+                continue
+            buy_sol = float(os.environ.get("RAYDIUM_PAPER_BUY_SOL", str(DEFAULT_BUY_SOL)))
+            result = screen_sellability(mint, buy_sol)
+            state["seen_mints"].append(mint)
+            state["seen_mints"] = state["seen_mints"][-1000:]
+            if not result["sellable"]:
+                _save_state(state)
+                print("RAYDIUM PAPER ENTRY SKIPPED:",
+                      "symbol=", str(metadata.get("symbol") or "")[:24],
+                      "reason=", result["reason"], flush=True)
+                continue
+            position = {
+                "mint": mint,
+                "pool_id": pool_id,
+                "creator": creator,
+                "symbol": str(metadata.get("symbol") or "")[:24],
+                "token_amount_raw": result["expected_token_amount"],
+                "entry_lamports": result["buy_amount_lamports"],
+                "opened_at": now,
+            }
+            state["position"] = position
+            _save_state(state)
+            print("RAYDIUM PAPER ENTRY OPEN:",
+                  "symbol=", position["symbol"],
+                  "buy_lamports=", position["entry_lamports"],
+                  "sell_route=available",
+                  "exit_rule=creator_sell_or_50_percent_profit",
+                  flush=True)
+            return {"position_open": True, "entry": True, "mint": mint}
+        except (KeyError, TypeError, ValueError, requests.RequestException, LaunchLabError) as error:
+            print("RAYDIUM PAPER ENTRY FAILED CLOSED:", type(error).__name__, flush=True)
+            return {"position_open": False, "entry": False, "reason": "entry_check_unavailable"}
+    _save_state(state)
+    print("RAYDIUM/JUPITER PAPER SCAN:", "launches=", len(launches),
+          "position_open=false", "live_execution=disabled", flush=True)
+    return {"position_open": False, "entry": False}
 
 
 def _run():
