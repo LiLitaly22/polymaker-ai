@@ -21,6 +21,11 @@ from solders.transaction import VersionedTransaction
 ORDER_URL = "https://api.jup.ag/swap/v2/order"
 EXECUTE_URL = "https://api.jup.ag/swap/v2/execute"
 SOL_MINT = "So11111111111111111111111111111111111111112"
+ESTABLISHED_MINTS = frozenset({
+    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+})
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 LAMPORTS = 1_000_000_000
 USDC_UNITS = 1_000_000
@@ -209,8 +214,8 @@ def readiness():
 def buy(mint, idempotency_key):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
-    if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
-        raise LiveExecutionError("Token mint is malformed")
+    if mint not in ESTABLISHED_MINTS:
+        raise LiveExecutionError("Token mint is not on the established-coin allowlist")
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
@@ -266,6 +271,8 @@ def buy(mint, idempotency_key):
 def sell(mint, idempotency_key):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
+    if mint not in ESTABLISHED_MINTS:
+        raise LiveExecutionError("Token mint is not on the established-coin allowlist")
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
