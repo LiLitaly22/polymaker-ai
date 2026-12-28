@@ -66,9 +66,10 @@ class HealthHandler(BaseHTTPRequestHandler):
             "provider": "Raydium LaunchLab + Jupiter Swap API V2",
             "mode": "paper",
             "paper_strategy_enabled": True,
+            "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
             "live_orders_enabled": False,
-            "ready": jupiter_key_configured,
+            "ready": True,
         }
         body = json.dumps({
             "status": "ok",
