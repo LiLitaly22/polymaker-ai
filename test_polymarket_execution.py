@@ -11,14 +11,14 @@ from polymarket_execution import (
 
 
 class ExecutionAdapterTests(unittest.TestCase):
-    def test_hard_three_dollar_ceiling_cannot_be_raised(self):
+    def test_hard_five_dollar_ceiling_cannot_be_raised(self):
         limits = load_execution_limits({"POLYMARKET_MAX_ORDER_USD": "50"})
-        self.assertEqual(limits.max_order_usd, 3.0)
+        self.assertEqual(limits.max_order_usd, 5.0)
 
     def test_order_and_daily_loss_caps(self):
         limits = load_execution_limits({})
         self.assertEqual(validate_market_buy("asset-1", 3, 0, limits), 3.0)
-        for amount, loss in ((3.01, 0), (1, 3), (2, 2)):
+        for amount, loss in ((5.01, 0), (1, 3), (2, 2)):
             with self.subTest(amount=amount, loss=loss):
                 with self.assertRaises(ExecutionBlocked):
                     validate_market_buy("asset-1", amount, loss, limits)
