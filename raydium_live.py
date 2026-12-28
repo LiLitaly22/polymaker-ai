@@ -42,6 +42,16 @@ class LiveExecutionError(RuntimeError):
 def _enabled():
     return os.environ.get("RAYDIUM_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
+def _is_tradable_mint(mint):
+    if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
+        return False
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+    if any(ch not in alphabet for ch in mint):
+        return False
+    if mint in ESTABLISHED_MINTS:
+        return True
+    return os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"
+
 
 def _wallet_keypair():
     secret = (os.environ.get("RAYDIUM_WALLET_PRIVATE_KEY")
@@ -213,8 +223,8 @@ def readiness():
 def buy(mint, idempotency_key):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
-    if mint not in ESTABLISHED_MINTS:
-        raise LiveExecutionError("Token mint is not on the established-coin allowlist")
+    if not _is_tradable_mint(mint):
+        raise LiveExecutionError("Token mint is not permitted for this live strategy")
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
