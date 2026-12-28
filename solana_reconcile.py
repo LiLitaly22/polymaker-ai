@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import requests
 
 ADDRESS_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+PUMP_FUN_PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 
 
 class ReconciliationError(RuntimeError):
@@ -138,7 +139,7 @@ def reconcile_position(*, session=None, env=None) -> dict:
         raise ReconciliationError("A read-only HTTPS Solana RPC endpoint is required")
     if not ADDRESS_RE.fullmatch(owner):
         raise ReconciliationError("A valid public Pump.fun wallet address is required")
-    program_id = str(env.get("PUMP_FUN_PROGRAM_ID", "")).strip()
+    program_id = str(env.get("PUMP_FUN_PROGRAM_ID", PUMP_FUN_PROGRAM_ID)).strip()
     if not ADDRESS_RE.fullmatch(program_id):
         raise ReconciliationError("PUMP_FUN_PROGRAM_ID must identify the Pump.fun program")
 
