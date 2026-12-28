@@ -63,6 +63,7 @@ class PumpFunLiveSafetyTests(unittest.TestCase):
                           return_value=Mock(pubkey=lambda: "test-wallet")), \
              patch.object(pumpfun_live, "_sol_usd", return_value=sol_usd), \
              patch.object(pumpfun_live, "_wallet_balance_sol", return_value=balance), \
+             patch.object(pumpfun_live, "_preflight_mint", return_value=None), \
              patch.object(pumpfun_live.requests, "post") as portal_post, \
              patch.object(pumpfun_live, "_rpc") as rpc:
             with self.assertRaises(pumpfun_live.LiveTradingError):
