@@ -14,10 +14,10 @@ from urllib.parse import urlsplit
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
-from pumpfun_paper import start_monitor
+from raydium_jupiter import start_monitor
 from wallet_preflight import validate_wallet_configuration
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
-from pumpfun_live import live_readiness, reconcile_legacy_pending
+
 from solana_reconcile import ReconciliationError, reconcile_position
 
 wallet_links = WalletLinkManager()
@@ -88,12 +88,17 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "live_execution_enabled": False,
                 "configuration_error": str(error),
             }
-        pumpfun_live = live_readiness()
+        raydium_jupiter = {
+            "provider": "Raydium LaunchLab + Jupiter Swap API V2",
+            "mode": "quote_only",
+            "live_orders_enabled": False,
+            "ready": False,
+        }
         body = json.dumps({
             "status": "ok",
-            "mode": pumpfun_live["mode"],
-            "live_orders_enabled": pumpfun_live["ready"],
-            "pumpfun_live": pumpfun_live,
+            "mode": "raydium_jupiter_quote_only",
+            "live_orders_enabled": False,
+            "raydium_jupiter": raydium_jupiter,
             "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": bool(os.environ.get("PUMPPORTAL_API_KEY", "").strip()),
         }).encode("utf-8")
@@ -243,7 +248,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     log_live_state_diagnostics()
-    print("PUMP.FUN LEGACY RECONCILIATION RESULT:", reconcile_legacy_pending(), flush=True)
+    print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
     start_monitor()
     start_read_only_position_reconciliation()
     while True:
