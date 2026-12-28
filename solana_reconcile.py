@@ -1,0 +1,252 @@
+"""Read-only Solana reconciliation for the recorded Pump.fun position.
+
+This module never signs, submits, retries, or mutates trading state. It reports
+only evidence needed to distinguish a recorded position from a confirmed exit.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from datetime import datetime, timezone
+
+import requests
+
+ADDRESS_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
+
+
+class ReconciliationError(RuntimeError):
+    """Raised when safe, read-only reconciliation cannot be completed."""
+
+
+def _rpc(session, endpoint: str, method: str, params: list):
+    try:
+        response = session.post(
+            endpoint,
+            json={"jsonrpc": "2.0", "id": 1, "method": method, "params": params},
+            timeout=20,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except Exception as exc:
+        # Do not echo exception text: request exceptions can contain the RPC URL.
+        raise ReconciliationError("Solana RPC request failed: " + method) from exc
+    if not isinstance(payload, dict) or payload.get("error"):
+        raise ReconciliationError("Solana RPC returned an error: " + method)
+    return payload.get("result")
+
+
+def _read_json(path: str) -> dict:
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:
+        raise ReconciliationError("A reconciliation state file is unreadable") from exc
+    if not isinstance(value, dict):
+        raise ReconciliationError("A reconciliation state file is invalid")
+    return value
+
+
+def _amount_for_owner_mint(rows, owner: str, mint: str) -> int:
+    total = 0
+    for row in rows or []:
+        if row.get("owner") != owner or row.get("mint") != mint:
+            continue
+        amount = (row.get("uiTokenAmount") or {}).get("amount", "0")
+        try:
+            total += int(amount)
+        except (TypeError, ValueError) as exc:
+            raise ReconciliationError("Token balance data was malformed") from exc
+    return total
+
+
+def _confirmed_status(session, endpoint: str, signature: str) -> bool:
+    result = _rpc(
+        session, endpoint, "getSignatureStatuses",
+        [[signature], {"searchTransactionHistory": True}],
+    ) or {}
+    values = result.get("value") or []
+    status = values[0] if values else None
+    return bool(
+        status
+        and status.get("err") is None
+        and status.get("confirmationStatus") in ("confirmed", "finalized")
+    )
+
+
+def _transaction_balance_delta(session, endpoint: str, signature: str,
+                               owner: str, mint: str):
+    tx = _rpc(
+        session, endpoint, "getTransaction",
+        [signature, {"encoding": "jsonParsed",
+                     "maxSupportedTransactionVersion": 0,
+                     "commitment": "confirmed"}],
+    )
+    if tx is None:
+        return None
+    meta = tx.get("meta") or {}
+    if meta.get("err") is not None:
+        return {"successful": False, "pre": 0, "post": 0, "fee_lamports": None}
+    pre = _amount_for_owner_mint(meta.get("preTokenBalances"), owner, mint)
+    post = _amount_for_owner_mint(meta.get("postTokenBalances"), owner, mint)
+    return {
+        "successful": True,
+        "pre": pre,
+        "post": post,
+        "fee_lamports": meta.get("fee"),
+    }
+
+
+def reconcile_position(*, session=None, env=None) -> dict:
+    """Inspect the recorded position and chain; never write or clear state."""
+    session = requests if session is None else session
+    env = os.environ if env is None else env
+    endpoint = str(env.get("SOLANA_RPC_URL", "")).strip()
+    owner = str(env.get("PUMP_FUN_WALLET_ADDRESS", "")).strip()
+    state_path = str(env.get(
+        "PUMP_FUN_LIVE_STRATEGY_STATE_PATH",
+        "/data/pumpfun_live_strategy_state.json",
+    ))
+    execution_path = str(env.get(
+        "PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json"
+    ))
+    if not endpoint.startswith("https://"):
+        raise ReconciliationError("A read-only HTTPS Solana RPC endpoint is required")
+    if not ADDRESS_RE.fullmatch(owner):
+        raise ReconciliationError("A valid public Pump.fun wallet address is required")
+
+    strategy = _read_json(state_path)
+    execution = _read_json(execution_path)
+    position = strategy.get("position")
+    if position is None:
+        return {
+            "position_recorded_open": False,
+            "strategy_pending": strategy.get("pending") is not None,
+            "execution_pending_count": len(execution.get("pending") or {}),
+            "on_chain_reconciliation_complete": False,
+            "confirmed_exit": False,
+            "position_state_cleared": True,
+            "reason": "No recorded strategy position was present",
+        }
+    if not isinstance(position, dict):
+        raise ReconciliationError("Recorded position data is invalid")
+    mint = position.get("mint")
+    if not isinstance(mint, str) or not ADDRESS_RE.fullmatch(mint):
+        raise ReconciliationError("Recorded position mint is missing or invalid")
+
+    accounts = _rpc(
+        session, endpoint, "getTokenAccountsByOwner",
+        [owner, {"mint": mint},
+         {"encoding": "jsonParsed", "commitment": "confirmed"}],
+    ) or {}
+    account_rows = accounts.get("value") or []
+    current_raw = 0
+    for account in account_rows:
+        parsed = (((account.get("account") or {}).get("data") or {})
+                  .get("parsed") or {}).get("info") or {}
+        amount = (parsed.get("tokenAmount") or {}).get("amount", "0")
+        try:
+            current_raw += int(amount)
+        except (TypeError, ValueError) as exc:
+            raise ReconciliationError("Current token balance was malformed") from exc
+
+    signature_result = _rpc(
+        session, endpoint, "getSignaturesForAddress",
+        [owner, {"limit": 100, "commitment": "confirmed"}],
+    ) or []
+    signatures = []
+    for item in signature_result:
+        sig = item.get("signature")
+        if isinstance(sig, str) and sig:
+            signatures.append((sig, item.get("blockTime")))
+    exact_signatures = [
+        position.get("buy_signature"),
+        (strategy.get("last_exit") or {}).get("signature"),
+    ]
+    for item in (execution.get("pending") or {}).values():
+        if isinstance(item, dict):
+            exact_signatures.append(item.get("signature"))
+    known = {sig for sig, _ in signatures}
+    for sig in exact_signatures:
+        if isinstance(sig, str) and sig and sig not in known:
+            signatures.append((sig, None))
+            known.add(sig)
+
+    entry_time = position.get("entry_time")
+    entry_epoch = None
+    if isinstance(entry_time, str):
+        try:
+            entry_epoch = datetime.fromisoformat(
+                entry_time.replace("Z", "+00:00")
+            ).timestamp()
+        except ValueError:
+            entry_epoch = None
+
+    history_incomplete = len(signature_result) >= 100
+    examined = 0
+    confirmed_sell_count = 0
+    confirmed_buy = False
+    sell_fee_lamports = []
+    missing_transactions = 0
+    for signature, block_time in signatures:
+        if entry_epoch is not None and block_time is not None:
+            if block_time < entry_epoch - 60:
+                continue
+        tx = _transaction_balance_delta(session, endpoint, signature, owner, mint)
+        if tx is None:
+            missing_transactions += 1
+            continue
+        examined += 1
+        if not tx["successful"]:
+            continue
+        is_confirmed = _confirmed_status(session, endpoint, signature)
+        if not is_confirmed:
+            continue
+        if signature == position.get("buy_signature") and tx["post"] > tx["pre"]:
+            confirmed_buy = True
+        if tx["pre"] > tx["post"]:
+            confirmed_sell_count += 1
+            if tx["fee_lamports"] is not None:
+                sell_fee_lamports.append(int(tx["fee_lamports"]))
+
+    confirmed_exit = (
+        current_raw == 0
+        and confirmed_sell_count > 0
+        and not history_incomplete
+        and missing_transactions == 0
+    )
+    return {
+        "position_recorded_open": True,
+        "current_token_amount_raw": str(current_raw),
+        "current_token_balance_nonzero": current_raw > 0,
+        "confirmed_buy_found": confirmed_buy,
+        "successful_confirmed_sell_transactions": confirmed_sell_count,
+        "sell_transaction_fees_lamports": sell_fee_lamports,
+        "transactions_examined": examined,
+        "transactions_unavailable": missing_transactions,
+        "signature_history_window_incomplete": history_incomplete,
+        "strategy_pending": strategy.get("pending") is not None,
+        "execution_pending_count": len(execution.get("pending") or {}),
+        "on_chain_reconciliation_complete": (
+            not history_incomplete and missing_transactions == 0
+        ),
+        "confirmed_exit": confirmed_exit,
+        "position_state_cleared": False,
+        "state_mutated": False,
+    }
+
+
+def main() -> int:
+    try:
+        result = reconcile_position()
+    except ReconciliationError as exc:
+        print(json.dumps({"reconciled": False, "error": str(exc)}))
+        return 2
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
