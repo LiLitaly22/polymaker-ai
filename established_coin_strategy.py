@@ -15,7 +15,6 @@ from pathlib import Path
 import requests
 
 import raydium_live as live_adapter
-from dynamic_coin_discovery import discover_candidates
 from raydium_live import (
     readiness as live_readiness,
     buy as live_buy,
@@ -35,12 +34,10 @@ MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 15
 
-# Explicit allowlist only. SOL is the quote/fee asset; trading SOL for itself
-# would be an invalid swap, so it is intentionally not an entry candidate.
+# Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
+# Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
 ESTABLISHED_COINS = (
-    {"symbol": "JUP", "mint": "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"},
-    {"symbol": "BONK", "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"},
-    {"symbol": "WIF", "mint": "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm"},
+    {"symbol": "cbBTC", "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"},
 )
 
 _SESSION = requests.Session()
@@ -258,17 +255,8 @@ def scan_once():
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
-    # Discovery is read-only; newly discovered tokens remain paper-only.
-    try:
-        dynamic = discover_candidates()
-        print("DYNAMIC DISCOVERY:", len(dynamic), "qualified $500k+ market-cap candidates", flush=True)
-    except Exception as exc:
-        dynamic = []
-        print("DYNAMIC DISCOVERY UNAVAILABLE:", type(exc).__name__, flush=True)
+    # Strict BTC-only mode: no dynamic token discovery or non-BTC paper candidates.
     candidates = list(ESTABLISHED_COINS)
-    if not status.get("enabled"):
-        known = {c["mint"] for c in candidates}
-        candidates.extend(c for c in dynamic if c["mint"] not in known)
     start = state["cursor"] % len(candidates)
     ordered = candidates[start:] + candidates[:start]
     for offset, coin in enumerate(ordered):
