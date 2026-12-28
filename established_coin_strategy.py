@@ -26,6 +26,9 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 PAPER_BUY_SOL = 0.001
 TAKE_PROFIT_MULTIPLE = 1.5
+STOP_LOSS_MULTIPLE = 0.85
+MOMENTUM_SAMPLES_REQUIRED = 3
+MOMENTUM_SAMPLE_SPACING_SECONDS = 12
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 15
@@ -96,7 +99,7 @@ def _load_state():
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"position": None, "cursor": 0, "history": []}
+        return {"position": None, "cursor": 0, "history": [], "momentum": {}}
     except (OSError, ValueError) as exc:
         raise EstablishedStrategyError("Established-coin state unreadable; halted") from exc
     if not isinstance(state, dict):
@@ -104,6 +107,7 @@ def _load_state():
     state.setdefault("position", None)
     state.setdefault("cursor", 0)
     state.setdefault("history", [])
+    state.setdefault("momentum", {})
     if not isinstance(state["history"], list) or not isinstance(state["cursor"], int):
         raise EstablishedStrategyError("Established-coin state structure invalid; halted")
     if state["position"] is not None and not isinstance(state["position"], dict):
@@ -135,8 +139,25 @@ def _screen_coin(coin):
     if loss_pct > MAX_ROUNDTRIP_LOSS_PCT:
         return None
     return {"token_amount_raw": token_out, "entry_lamports": amount,
-            "roundtrip_loss_pct": loss_pct}
+            "roundtrip_loss_pct": loss_pct,
+            "price_proxy": amount / token_out}
 
+
+
+def _momentum_confirmed(state, mint, price_proxy):
+    now = int(time.time())
+    samples = state.setdefault("momentum", {}).setdefault(mint, [])
+    if samples and now - int(samples[-1]["at"]) < MOMENTUM_SAMPLE_SPACING_SECONDS:
+        return False
+    samples.append({"at": now, "price": float(price_proxy)})
+    samples[:] = samples[-MOMENTUM_SAMPLES_REQUIRED:]
+    state["momentum"] = {k: v for k, v in state["momentum"].items()
+                         if k in {c["mint"] for c in ESTABLISHED_COINS}}
+    _save_state(state)
+    if len(samples) < MOMENTUM_SAMPLES_REQUIRED:
+        return False
+    return all(float(samples[i]["price"]) > float(samples[i - 1]["price"])
+               for i in range(1, len(samples)))
 
 def scan_once():
     status = live_readiness()
@@ -162,7 +183,10 @@ def scan_once():
             if value <= 0 or not quote.get("routePlan"):
                 return {"position_open": True, "exit": False, "reason": "sell_quote_unavailable"}
             target = int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE)
-            if value >= target:
+            stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
+            exit_reason = ("take_profit_50_percent" if value >= target else
+                           "stop_loss_15_percent" if value <= stop else None)
+            if exit_reason:
                 if position.get("live"):
                     result = live_sell(position["mint"], "established-sell:" + position["mint"])
                     print("ESTABLISHED COIN LIVE SELL CONFIRMED:", position["symbol"],
@@ -172,7 +196,7 @@ def scan_once():
                     "symbol": position["symbol"], "mint": position["mint"],
                     "entry_lamports": int(position["entry_lamports"]),
                     "exit_lamports": value, "pnl_lamports": pnl,
-                    "exit_reason": "take_profit_50_percent",
+                    "exit_reason": exit_reason,
                     "mode": "live" if position.get("live") else "paper",
                     "closed_at": int(time.time()),
                 })
@@ -180,9 +204,9 @@ def scan_once():
                 state["position"] = None
                 _save_state(state)
                 return {"position_open": False, "exit": True,
-                        "reason": "take_profit_50_percent", "pnl_lamports": pnl}
+                        "reason": exit_reason, "pnl_lamports": pnl}
             print("ESTABLISHED COIN POSITION:", position["symbol"],
-                  "current_value_lamports=", value, "take_profit_lamports=", target, flush=True)
+                  "current_value_lamports=", value, "take_profit_lamports=", target, "stop_lamports=", stop, flush=True)
             return {"position_open": True, "exit": False, "reason": "holding"}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
@@ -195,6 +219,9 @@ def scan_once():
         try:
             screened = _screen_coin(coin)
             if not screened:
+                continue
+            if not _momentum_confirmed(state, coin["mint"], screened["price_proxy"]):
+                print("ESTABLISHED COIN WAITING FOR POSITIVE MOMENTUM:", coin["symbol"], flush=True)
                 continue
             live_result = None
             if status.get("enabled"):
