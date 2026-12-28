@@ -97,6 +97,32 @@ class ReconcileTests(unittest.TestCase):
         self.assertTrue(result["on_chain_reconciliation_complete"])
         self.assertFalse(result["state_mutated"])
 
+    def test_confirmed_sell_and_zero_balance_are_required_for_exit(self):
+        tx_sell = {"meta": {
+            "err": None, "fee": 5000,
+            "preTokenBalances": [{"owner": OWNER, "mint": MINT,
+                                  "uiTokenAmount": {"amount": "10"}}],
+            "postTokenBalances": [{"owner": OWNER, "mint": MINT,
+                                   "uiTokenAmount": {"amount": "0"}}],
+        }}
+        tx_buy = {"meta": {
+            "err": None, "fee": 5000,
+            "preTokenBalances": [],
+            "postTokenBalances": [{"owner": OWNER, "mint": MINT,
+                                   "uiTokenAmount": {"amount": "10"}}],
+        }}
+        session = FakeSession([
+            {"value": []},
+            [{"signature": SELL_SIG, "blockTime": None}],
+            tx_sell, {"value": [{"err": None, "confirmationStatus": "finalized"}]},
+            tx_buy, {"value": [{"err": None, "confirmationStatus": "confirmed"}]},
+        ])
+        result = reconcile_position(session=session, env=self.env)
+        self.assertTrue(result["confirmed_exit"])
+        self.assertEqual(result["successful_confirmed_sell_transactions"], 1)
+        self.assertFalse(result["state_mutated"])
+        self.assertFalse(result["position_state_cleared"])
+
     def test_rpc_errors_do_not_echo_url_or_secrets(self):
         session = FakeSession([RuntimeError("failed https://rpc.invalid/private-key")])
         with self.assertRaises(ReconciliationError) as caught:
