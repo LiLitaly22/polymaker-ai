@@ -28,6 +28,53 @@ class WorkerTests(unittest.TestCase):
                         "POLYMAKER_SCAN_INTERVAL_SECONDS": value
                     })
 
+    def test_stale_jup_paper_record_clears_only_after_zero_balance_and_no_live_state(self):
+        position = {
+            "symbol": "JUP",
+            "mint": worker.LEGACY_JUP_MINT,
+            "live": False,
+        }
+        strategy_states = [
+            {"position": dict(position), "history": []},
+            {"position": dict(position), "history": []},
+        ]
+        execution_states = [
+            {"pending": None, "position": None},
+            {"pending": None, "position": None},
+        ]
+        signer = type("Signer", (), {"pubkey": lambda self: "wallet"})()
+        with patch.object(worker.established_strategy, "_load_state",
+                          side_effect=strategy_states), \
+             patch.object(worker.established_strategy, "_save_state") as save, \
+             patch.object(worker.live_adapter, "_state",
+                          side_effect=execution_states), \
+             patch.object(worker.live_adapter, "_wallet_keypair",
+                          return_value=signer), \
+             patch.object(worker.live_adapter, "_token_balance_raw",
+                          return_value=0):
+            self.assertTrue(worker.reconcile_stale_jup_paper_position_once())
+        save.assert_called_once()
+        self.assertIsNone(save.call_args.args[0]["position"])
+
+    def test_stale_jup_paper_record_is_not_cleared_if_wallet_has_tokens(self):
+        position = {
+            "symbol": "JUP",
+            "mint": worker.LEGACY_JUP_MINT,
+            "live": False,
+        }
+        signer = type("Signer", (), {"pubkey": lambda self: "wallet"})()
+        with patch.object(worker.established_strategy, "_load_state",
+                          return_value={"position": position}), \
+             patch.object(worker.established_strategy, "_save_state") as save, \
+             patch.object(worker.live_adapter, "_state",
+                          return_value={"pending": None, "position": None}), \
+             patch.object(worker.live_adapter, "_wallet_keypair",
+                          return_value=signer), \
+             patch.object(worker.live_adapter, "_token_balance_raw",
+                          return_value=1):
+            self.assertFalse(worker.reconcile_stale_jup_paper_position_once())
+        save.assert_not_called()
+
     def test_scan_once_passes_scanner_results_to_paper_trader(self):
         opportunities = [{"market_id": "paper-test"}]
         with patch.object(worker, "scan_markets", return_value=opportunities), \

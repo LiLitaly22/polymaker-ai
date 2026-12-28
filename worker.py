@@ -22,6 +22,56 @@ from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
 wallet_links = WalletLinkManager()
 
+# JUP is not an allowed trading asset. This exact legacy mint is recognized only
+# so a stale paper-only record can be cleared after independent zero-balance checks.
+LEGACY_JUP_MINT = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
+
+
+def reconcile_stale_jup_paper_position_once():
+    """Clear only an exact legacy JUP paper record after proving no live exposure."""
+    try:
+        strategy_state = established_strategy._load_state()
+        position = strategy_state.get("position")
+        if (not isinstance(position, dict)
+                or position.get("symbol") != "JUP"
+                or position.get("mint") != LEGACY_JUP_MINT
+                or position.get("live") is not False):
+            return False
+
+        execution_state = live_adapter._state(allow_pending=True)
+        if (execution_state.get("pending") is not None
+                or execution_state.get("position") is not None):
+            print("STALE JUP PAPER RECONCILIATION BLOCKED: live position or pending transaction exists", flush=True)
+            return False
+
+        signer = live_adapter._wallet_keypair()
+        address = str(signer.pubkey())
+        if live_adapter._token_balance_raw(address, LEGACY_JUP_MINT) != 0:
+            print("STALE JUP PAPER RECONCILIATION BLOCKED: wallet still has JUP tokens", flush=True)
+            return False
+
+        # Re-read all mutable state immediately before clearing the paper record.
+        latest_strategy = established_strategy._load_state()
+        latest_execution = live_adapter._state(allow_pending=True)
+        latest_position = latest_strategy.get("position")
+        if (not isinstance(latest_position, dict)
+                or latest_position.get("symbol") != "JUP"
+                or latest_position.get("mint") != LEGACY_JUP_MINT
+                or latest_position.get("live") is not False
+                or latest_execution.get("pending") is not None
+                or latest_execution.get("position") is not None
+                or live_adapter._token_balance_raw(address, LEGACY_JUP_MINT) != 0):
+            print("STALE JUP PAPER RECONCILIATION BLOCKED: state changed during verification", flush=True)
+            return False
+
+        latest_strategy["position"] = None
+        established_strategy._save_state(latest_strategy)
+        print("STALE PAPER JUP POSITION CLEARED: zero wallet balance; no live position or pending transaction", flush=True)
+        return True
+    except Exception as error:
+        print("STALE JUP PAPER RECONCILIATION FAILED SAFELY:", type(error).__name__, flush=True)
+        return False
+
 def diagnostic_token_matches(authorization, expected_token):
     expected_token = str(expected_token or "").strip()
     return bool(
@@ -335,6 +385,7 @@ def run_forever():
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
     print("BITCOIN ONLY: Coinbase cbBTC on Solana; 1% take-profit; live mode remains separately gated", flush=True)
     close_bonk_position_once()
+    reconcile_stale_jup_paper_position_once()
     start_monitor()
     while True:
         started = time.monotonic()
