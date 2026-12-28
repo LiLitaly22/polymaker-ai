@@ -81,7 +81,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_sell_for_different_mint_is_not_accepted(self):
         tx = {"transaction": {"message": {"instructions": [
-            {"programId": PROGRAM_ID, "accounts": ["So11111111111111111111111111111111111111112"],
+            {"programId": PROGRAM_ID, "accounts": ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"],
              "data": "9gVynCQsA1A"}
         ]}}}
         self.assertFalse(_has_program_instruction(tx, PROGRAM_ID, MINT))
