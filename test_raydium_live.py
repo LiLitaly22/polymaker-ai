@@ -55,7 +55,7 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
             path = os.path.join(folder, "live.json")
             with open(path, "w", encoding="utf-8") as file:
                 json.dump({"pending": {"signature": "pending"}}, file)
-            with patch.dict(os.environ, {"RAYDIUM_LIVE_STATE_PATH": path}):
+            with patch.object(raydium_live, "STATE_PATH", path):
                 with self.assertRaisesRegex(raydium_live.LiveExecutionError, "unresolved"):
                     raydium_live._state()
 
