@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from solana_reconcile import ReconciliationError, reconcile_position
+from solana_reconcile import ReconciliationError, reconcile_position, _has_program_instruction
 
 
 OWNER = "9xQ4b1rV7FdKe6zSNtxcoNyeNZCxWU9ZLMjakuQoAfnu"
@@ -59,6 +59,25 @@ class ReconcileTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_program_invocation_without_sell_instruction_is_not_a_sell(self):
+        tx = {"transaction": {"message": {"instructions": [
+            {"programId": PROGRAM_ID, "data": "An6UebxCZd"}
+        ]}}}
+        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID))
+
+    def test_compiled_pumpfun_sell_discriminator_is_recognized(self):
+        tx = {"transaction": {"message": {"instructions": [
+            {"programId": PROGRAM_ID, "data": "9gVynCQsA1A"}
+        ]}}}
+        self.assertTrue(_has_program_instruction(tx, PROGRAM_ID))
+
+    def test_other_program_sell_like_instruction_is_not_accepted(self):
+        tx = {"transaction": {"message": {"instructions": [
+            {"programId": "11111111111111111111111111111111",
+             "parsed": {"type": "sell", "info": {}}}
+        ]}}}
+        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID))
 
     def test_missing_https_rpc_fails_closed_without_request(self):
         session = FakeSession([])
