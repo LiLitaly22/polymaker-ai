@@ -32,9 +32,9 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             path = os.path.join(folder, "state.json")
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_screen_coin", return_value={
+                 patch.object(strategy, "_momentum_confirmed", return_value=True), \\\n                 patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 1000000,
-                     "roundtrip_loss_pct": 2.0,
+                     "roundtrip_loss_pct": 2.0, "price_proxy": 1.0,
                  }):
                 result = strategy.scan_once()
             self.assertTrue(result["entry"])
