@@ -475,17 +475,15 @@ def run_forever():
     close_bonk_position_once()
     close_jup_position_once()
     reconcile_stale_jup_paper_position_once()
-    start_monitor()
+    monitor_thread = start_monitor()
+    print("RAYDIUM LAUNCHLAB + JUPITER MONITOR STARTED:", bool(monitor_thread), flush=True)
+    # The LaunchLab monitor owns its own scan loop. Do not run the legacy
+    # Polymarket read-only paper scanner from this process.
     while True:
-        started = time.monotonic()
-        try:
-            scan_once()
-        except Exception as error:
-            print("WORKER CYCLE ERROR:", repr(error), flush=True)
-        elapsed = time.monotonic() - started
-        delay = max(1, interval - elapsed)
-        print("NEXT SCAN IN SECONDS:", round(delay, 1), flush=True)
-        time.sleep(delay)
+        if monitor_thread is not None and not monitor_thread.is_alive():
+            print("RAYDIUM MONITOR THREAD STOPPED; restarting monitor", flush=True)
+            monitor_thread = start_monitor()
+        time.sleep(30)
 
 
 if __name__ == "__main__":
