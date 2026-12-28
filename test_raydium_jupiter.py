@@ -11,7 +11,8 @@ import raydium_jupiter
 
 class RaydiumJupiterTests(unittest.TestCase):
     def test_launch_feed_uses_documented_newest_query(self):
-        with patch.object(raydium_jupiter._SESSION, "get") as get:
+        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
+             patch.object(raydium_jupiter._SESSION, "get") as get:
             response = get.return_value
             response.json.return_value = {
                 "success": True,
@@ -45,7 +46,8 @@ class RaydiumJupiterTests(unittest.TestCase):
         buy = {"outAmount": "500000", "routePlan": [{"swapInfo": {}}]}
         sell = {"outAmount": "900000", "routePlan": [{"swapInfo": {}}],
                 "priceImpactPct": "0.002"}
-        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=[buy, sell]) as quote:
+        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
+             patch.object(raydium_jupiter, "jupiter_quote", side_effect=[buy, sell]) as quote:
             result = raydium_jupiter.screen_sellability("A" * 32, 0.001)
         self.assertTrue(result["sellable"])
         self.assertEqual(quote.call_count, 2)
@@ -55,16 +57,26 @@ class RaydiumJupiterTests(unittest.TestCase):
     def test_missing_sell_route_rejects_candidate(self):
         buy = {"outAmount": "500000", "routePlan": [{"swapInfo": {}}]}
         sell = {"outAmount": "0", "routePlan": []}
-        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=[buy, sell]):
+        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
+             patch.object(raydium_jupiter, "jupiter_quote", side_effect=[buy, sell]):
             result = raydium_jupiter.screen_sellability("A" * 32)
         self.assertFalse(result["sellable"])
         self.assertEqual(result["reason"], "no_sell_route")
 
     def test_quote_failure_fails_closed(self):
-        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=requests.ConnectionError("no route")):
+        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
+             patch.object(raydium_jupiter, "jupiter_quote", side_effect=requests.ConnectionError("no route")):
             result = raydium_jupiter.screen_sellability("A" * 32)
         self.assertFalse(result["sellable"])
         self.assertEqual(result["reason"], "quote_unavailable")
+
+    def test_missing_jupiter_key_blocks_quote_requests(self):
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(raydium_jupiter._SESSION, "get") as get:
+            result = raydium_jupiter.screen_sellability("A" * 32)
+        self.assertFalse(result["sellable"])
+        self.assertEqual(result["reason"], "jupiter_api_key_missing")
+        get.assert_not_called()
 
     def test_invalid_mint_is_rejected_without_api_call(self):
         with patch.object(raydium_jupiter, "jupiter_quote") as quote:
