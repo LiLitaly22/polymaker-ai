@@ -334,6 +334,15 @@ def start_monitor():
     global _STARTED
     if _STARTED:
         return None
+    status = live_readiness()
+    print("ESTABLISHED COIN EXECUTION READINESS:",
+          "mode=", status.get("mode"),
+          "enabled=", bool(status.get("enabled")),
+          "ready=", bool(status.get("ready")),
+          "max_trade_usd=", status.get("max_trade_usd"),
+          "daily_spend_cap_sol=", status.get("daily_spend_cap_sol"),
+          "fee_reserve_sol=", status.get("fee_reserve_sol"),
+          "reason=", status.get("reason", "none"), flush=True)
     _STARTED = True
     thread = threading.Thread(target=_run, name="established-coin-monitor", daemon=True)
     thread.start()
