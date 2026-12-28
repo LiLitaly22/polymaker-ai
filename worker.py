@@ -60,7 +60,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Raydium LaunchLab + Jupiter Swap API V2",
-            "mode": "paper",
+            "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
@@ -70,7 +70,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         }
         body = json.dumps({
             "status": "ok",
-            "mode": "raydium_jupiter_paper",
+            "mode": "raydium_jupiter_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "raydium_jupiter_paper",
             "live_orders_enabled": bool(wallet_status.get("enabled") and wallet_status.get("ready")),
             "raydium_jupiter": raydium_jupiter,
             "wallet_preflight": wallet_status,
