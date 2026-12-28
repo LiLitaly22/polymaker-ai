@@ -76,8 +76,29 @@ def _confirmed_status(session, endpoint: str, signature: str) -> bool:
     )
 
 
+def _has_program_instruction(tx: dict, program_id: str) -> bool:
+    message = ((tx.get("transaction") or {}).get("message") or {})
+    keys = message.get("accountKeys") or []
+
+    def key_at(index):
+        if not isinstance(index, int) or index < 0 or index >= len(keys):
+            return None
+        item = keys[index]
+        return item.get("pubkey") if isinstance(item, dict) else item
+
+    instructions = list(message.get("instructions") or [])
+    for group in (tx.get("meta") or {}).get("innerInstructions") or []:
+        instructions.extend(group.get("instructions") or [])
+    for instruction in instructions:
+        if instruction.get("programId") == program_id:
+            return True
+        if key_at(instruction.get("programIdIndex")) == program_id:
+            return True
+    return False
+
+
 def _transaction_balance_delta(session, endpoint: str, signature: str,
-                               owner: str, mint: str):
+                               owner: str, mint: str, program_id: str):
     tx = _rpc(
         session, endpoint, "getTransaction",
         [signature, {"encoding": "jsonParsed",
@@ -96,6 +117,7 @@ def _transaction_balance_delta(session, endpoint: str, signature: str,
         "pre": pre,
         "post": post,
         "fee_lamports": meta.get("fee"),
+        "pumpfun_instruction": _has_program_instruction(tx, program_id),
     }
 
 
@@ -116,6 +138,9 @@ def reconcile_position(*, session=None, env=None) -> dict:
         raise ReconciliationError("A read-only HTTPS Solana RPC endpoint is required")
     if not ADDRESS_RE.fullmatch(owner):
         raise ReconciliationError("A valid public Pump.fun wallet address is required")
+    program_id = str(env.get("PUMP_FUN_PROGRAM_ID", "")).strip()
+    if not ADDRESS_RE.fullmatch(program_id):
+        raise ReconciliationError("PUMP_FUN_PROGRAM_ID must identify the Pump.fun program")
 
     strategy = _read_json(state_path)
     execution = _read_json(execution_path)
@@ -188,6 +213,7 @@ def reconcile_position(*, session=None, env=None) -> dict:
     history_incomplete = len(signature_result) >= 100
     examined = 0
     confirmed_sell_count = 0
+    confirmed_token_decrease_count = 0
     confirmed_buy = False
     sell_fee_lamports = []
     missing_transactions = 0
@@ -195,7 +221,9 @@ def reconcile_position(*, session=None, env=None) -> dict:
         if entry_epoch is not None and block_time is not None:
             if block_time < entry_epoch - 60:
                 continue
-        tx = _transaction_balance_delta(session, endpoint, signature, owner, mint)
+        tx = _transaction_balance_delta(
+            session, endpoint, signature, owner, mint, program_id
+        )
         if tx is None:
             missing_transactions += 1
             continue
@@ -208,9 +236,11 @@ def reconcile_position(*, session=None, env=None) -> dict:
         if signature == position.get("buy_signature") and tx["post"] > tx["pre"]:
             confirmed_buy = True
         if tx["pre"] > tx["post"]:
-            confirmed_sell_count += 1
-            if tx["fee_lamports"] is not None:
-                sell_fee_lamports.append(int(tx["fee_lamports"]))
+            confirmed_token_decrease_count += 1
+            if tx["pumpfun_instruction"]:
+                confirmed_sell_count += 1
+                if tx["fee_lamports"] is not None:
+                    sell_fee_lamports.append(int(tx["fee_lamports"]))
 
     confirmed_exit = (
         current_raw == 0
@@ -224,6 +254,7 @@ def reconcile_position(*, session=None, env=None) -> dict:
         "current_token_balance_nonzero": current_raw > 0,
         "confirmed_buy_found": confirmed_buy,
         "successful_confirmed_sell_transactions": confirmed_sell_count,
+        "confirmed_token_decrease_transactions": confirmed_token_decrease_count,
         "sell_transaction_fees_lamports": sell_fee_lamports,
         "transactions_examined": examined,
         "transactions_unavailable": missing_transactions,
