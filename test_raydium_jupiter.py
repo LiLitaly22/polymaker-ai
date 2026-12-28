@@ -1,10 +1,31 @@
+import json
+import os
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
+import requests
 import raydium_jupiter
 
 
 class RaydiumJupiterTests(unittest.TestCase):
+    def test_launch_feed_uses_documented_newest_query(self):
+        with patch.object(raydium_jupiter._SESSION, "get") as get:
+            response = get.return_value
+            response.json.return_value = {
+                "success": True,
+                "data": {"rows": [{"mint": "A" * 32, "createAt": int(time.time())}]},
+            }
+            rows = raydium_jupiter.fetch_latest_launches(limit=25)
+        self.assertEqual(len(rows), 1)
+        params = get.call_args.kwargs["params"]
+        self.assertEqual(params["platformId"], "PlatformWhiteList")
+        self.assertEqual(params["sort"], "new")
+        self.assertEqual(params["size"], 25)
+        self.assertEqual(params["mintType"], "default")
+        self.assertEqual(params["includeNsfw"], "false")
+
     def test_quote_request_is_quote_only_without_taker(self):
         with patch.object(raydium_jupiter._SESSION, "get") as get:
             response = get.return_value
@@ -21,8 +42,7 @@ class RaydiumJupiterTests(unittest.TestCase):
             self.assertEqual(get.call_args.args[0], raydium_jupiter.JUPITER_ORDER_URL)
 
     def test_sellability_requires_both_buy_and_sell_quotes(self):
-        buy = {"outAmount": "500000", "routePlan": [{"swapInfo": {}}],
-               "priceImpactPct": "0.001"}
+        buy = {"outAmount": "500000", "routePlan": [{"swapInfo": {}}]}
         sell = {"outAmount": "900000", "routePlan": [{"swapInfo": {}}],
                 "priceImpactPct": "0.002"}
         with patch.object(raydium_jupiter, "jupiter_quote", side_effect=[buy, sell]) as quote:
@@ -41,7 +61,7 @@ class RaydiumJupiterTests(unittest.TestCase):
         self.assertEqual(result["reason"], "no_sell_route")
 
     def test_quote_failure_fails_closed(self):
-        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=__import__("requests").ConnectionError("no route")):
+        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=requests.ConnectionError("no route")):
             result = raydium_jupiter.screen_sellability("A" * 32)
         self.assertFalse(result["sellable"])
         self.assertEqual(result["reason"], "quote_unavailable")
@@ -51,6 +71,82 @@ class RaydiumJupiterTests(unittest.TestCase):
             result = raydium_jupiter.screen_sellability("bad")
         self.assertFalse(result["sellable"])
         quote.assert_not_called()
+
+    def test_new_launch_opens_one_paper_position(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "paper.json")
+            with patch.dict(os.environ, {"RAYDIUM_PAPER_STATE_PATH": path}):
+                with patch.object(raydium_jupiter, "fetch_latest_launches", return_value=[{
+                    "mint": "A" * 32, "creator": "creator-wallet", "poolId": "pool-1",
+                    "symbol": "TEST", "createAt": int(time.time()),
+                }]), patch.object(raydium_jupiter, "screen_sellability", return_value={
+                    "sellable": True, "expected_token_amount": 1234,
+                    "buy_amount_lamports": 1000000,
+                }):
+                    result = raydium_jupiter.scan_once()
+                self.assertTrue(result["position_open"])
+                state = json.loads(open(path, encoding="utf-8").read())
+                self.assertEqual(state["position"]["mint"], "A" * 32)
+                self.assertEqual(state["position"]["token_amount_raw"], 1234)
+
+    def _write_position(self, path, opened_at):
+        state = {
+            "seen_mints": [],
+            "position": {
+                "mint": "A" * 32, "pool_id": "pool-1", "creator": "creator-wallet",
+                "symbol": "TEST", "token_amount_raw": 1234,
+                "entry_lamports": 1000000, "opened_at": opened_at,
+            },
+            "history": [],
+        }
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump(state, file)
+
+    def test_creator_sell_triggers_full_paper_exit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "paper.json")
+            self._write_position(path, int(time.time()) - 30)
+            with patch.dict(os.environ, {"RAYDIUM_PAPER_STATE_PATH": path}), \
+                 patch.object(raydium_jupiter, "fetch_trade_history", return_value=[{
+                     "owner": "creator-wallet", "side": "sell", "blockTime": int(time.time()),
+                 }]), patch.object(raydium_jupiter, "jupiter_quote", return_value={
+                     "outAmount": "950000", "routePlan": [{"swapInfo": {}}],
+                 }):
+                result = raydium_jupiter.scan_once()
+            self.assertEqual(result["reason"], "creator_sell")
+            state = json.loads(open(path, encoding="utf-8").read())
+            self.assertIsNone(state["position"])
+            self.assertEqual(state["history"][-1]["exit_reason"], "creator_sell")
+            self.assertEqual(state["history"][-1]["pnl_lamports"], -50000)
+
+    def test_fifty_percent_profit_triggers_full_paper_exit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "paper.json")
+            self._write_position(path, int(time.time()) - 30)
+            with patch.dict(os.environ, {"RAYDIUM_PAPER_STATE_PATH": path}), \
+                 patch.object(raydium_jupiter, "fetch_trade_history", return_value=[]), \
+                 patch.object(raydium_jupiter, "jupiter_quote", return_value={
+                     "outAmount": "1500000", "routePlan": [{"swapInfo": {}}],
+                 }):
+                result = raydium_jupiter.scan_once()
+            self.assertEqual(result["reason"], "take_profit_50_percent")
+            state = json.loads(open(path, encoding="utf-8").read())
+            self.assertIsNone(state["position"])
+            self.assertEqual(state["history"][-1]["exit_reason"], "take_profit_50_percent")
+
+    def test_open_position_blocks_new_entries_when_sell_quote_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "paper.json")
+            self._write_position(path, int(time.time()) - 30)
+            with patch.dict(os.environ, {"RAYDIUM_PAPER_STATE_PATH": path}), \
+                 patch.object(raydium_jupiter, "fetch_trade_history", return_value=[]), \
+                 patch.object(raydium_jupiter, "jupiter_quote", return_value={
+                     "outAmount": "0", "routePlan": [],
+                 }), patch.object(raydium_jupiter, "fetch_latest_launches") as launches:
+                result = raydium_jupiter.scan_once()
+            self.assertTrue(result["position_open"])
+            self.assertFalse(result["exit"])
+            launches.assert_not_called()
 
 
 if __name__ == "__main__":
