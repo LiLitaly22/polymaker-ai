@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 
 import raydium_live as live_adapter
+from dynamic_coin_discovery import discover_candidates
 from raydium_live import (
     readiness as live_readiness,
     buy as live_buy,
@@ -152,8 +153,7 @@ def _momentum_confirmed(state, mint, price_proxy):
         return False
     samples.append({"at": now, "price": float(price_proxy)})
     samples[:] = samples[-MOMENTUM_SAMPLES_REQUIRED:]
-    state["momentum"] = {k: v for k, v in state["momentum"].items()
-                         if k in {c["mint"] for c in ESTABLISHED_COINS}}
+    # Dynamic candidates retain their own recent samples between scans.
     _save_state(state)
     if len(samples) < MOMENTUM_SAMPLES_REQUIRED:
         return False
@@ -258,9 +258,19 @@ def scan_once():
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
-    # Rotate the allowlist so no one coin is permanently preferred.
-    start = state["cursor"] % len(ESTABLISHED_COINS)
-    ordered = ESTABLISHED_COINS[start:] + ESTABLISHED_COINS[:start]
+    # Discovery is read-only; newly discovered tokens remain paper-only.
+    try:
+        dynamic = discover_candidates()
+        print("DYNAMIC DISCOVERY:", len(dynamic), "qualified $500k+ market-cap candidates", flush=True)
+    except Exception as exc:
+        dynamic = []
+        print("DYNAMIC DISCOVERY UNAVAILABLE:", type(exc).__name__, flush=True)
+    candidates = list(ESTABLISHED_COINS)
+    if not status.get("enabled"):
+        known = {c["mint"] for c in candidates}
+        candidates.extend(c for c in dynamic if c["mint"] not in known)
+    start = state["cursor"] % len(candidates)
+    ordered = candidates[start:] + candidates[:start]
     for offset, coin in enumerate(ordered):
         try:
             screened = _screen_coin(coin)
@@ -271,6 +281,8 @@ def scan_once():
                 continue
             live_result = None
             if status.get("enabled"):
+                if coin["mint"] not in {c["mint"] for c in ESTABLISHED_COINS}:
+                    continue
                 live_result = live_buy(coin["mint"], "established-buy:" + coin["mint"] + ":" + str(int(time.time())))
             entry_lamports = (
                 int(round(float(live_result["entry_sol"]) * LAMPORTS_PER_SOL))
@@ -301,7 +313,7 @@ def scan_once():
                   "reason=", type(exc).__name__, flush=True)
     state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
     _save_state(state)
-    print("ESTABLISHED COIN SCAN: whitelist=JUP,BONK,WIF; no qualifying route", flush=True)
+    print("COIN SCAN: established plus paper-only dynamic candidates; no qualifying route", flush=True)
     return {"position_open": False, "entry": False}
 
 
