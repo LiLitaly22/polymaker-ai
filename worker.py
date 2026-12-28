@@ -267,12 +267,74 @@ def scan_interval_seconds(env=None):
     return interval
 
 
+def close_bonk_position_once():
+    """Honor an explicit one-shot manual BONK close request, fail-closed."""
+    request_flag = os.environ.get("POLYMAKER_CLOSE_BONK_ON_START", "").strip().lower()
+    if request_flag != "true":
+        return
+    bonk_mint = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+    request_id = "manual-close-bonk-request-20261228"
+    try:
+        readiness = live_adapter.readiness()
+        if not readiness.get("enabled") or not readiness.get("ready"):
+            print("MANUAL BONK CLOSE BLOCKED: live execution not ready; no transaction sent", flush=True)
+            return
+        execution_state = live_adapter._state(allow_pending=True)
+        if request_id in execution_state.get("completed", []):
+            print("MANUAL BONK CLOSE ALREADY COMPLETED: idempotency record found", flush=True)
+            return
+        if execution_state.get("pending") is not None:
+            print("MANUAL BONK CLOSE BLOCKED: unresolved transaction; no new transaction sent", flush=True)
+            return
+        live_position = execution_state.get("position")
+        signer = live_adapter._wallet_keypair()
+        wallet_address = str(signer.pubkey())
+        balance = live_adapter._token_balance_raw(wallet_address, bonk_mint)
+        if not live_position:
+            if balance == 0:
+                execution_state.setdefault("completed", []).append(request_id)
+                execution_state["completed"] = execution_state["completed"][-1000:]
+                live_adapter._save(execution_state)
+                print("MANUAL BONK CLOSE NOT NEEDED: no adapter position and zero BONK balance", flush=True)
+            else:
+                print("MANUAL BONK CLOSE BLOCKED: BONK wallet balance exists without matching live position", flush=True)
+            return
+        if live_position.get("mint") != bonk_mint:
+            print("MANUAL BONK CLOSE BLOCKED: active live position is not BONK", flush=True)
+            return
+        strategy_state = established_strategy._load_state()
+        strategy_position = strategy_state.get("position")
+        if strategy_position and strategy_position.get("mint") != bonk_mint:
+            print("MANUAL BONK CLOSE BLOCKED: strategy state contains a different position", flush=True)
+            return
+        if balance <= 0:
+            print("MANUAL BONK CLOSE BLOCKED: live BONK token balance is zero; reconciliation required", flush=True)
+            return
+        result = live_adapter.sell(bonk_mint, request_id)
+        if strategy_position and strategy_position.get("mint") == bonk_mint:
+            strategy_state["history"].append({
+                "symbol": "BONK", "mint": bonk_mint,
+                "entry_lamports": int(strategy_position.get("entry_lamports", 0)),
+                "exit_reason": "manual_close",
+                "mode": "live",
+                "exit_signature": result["signature"],
+                "closed_at": int(time.time()),
+            })
+            strategy_state["history"] = strategy_state["history"][-500:]
+            strategy_state["position"] = None
+            established_strategy._save_state(strategy_state)
+        print("MANUAL BONK LIVE SELL CONFIRMED: signature=", result["signature"], flush=True)
+    except Exception as error:
+        print("MANUAL BONK CLOSE FAILED SAFELY:", type(error).__name__, flush=True)
+
+
 def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
     print("ESTABLISHED COINS ONLY: SOL, JUP, BONK, WIF; 1% take-profit; live mode remains separately gated", flush=True)
+    close_bonk_position_once()
     start_monitor()
     while True:
         started = time.monotonic()
