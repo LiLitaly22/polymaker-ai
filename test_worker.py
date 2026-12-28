@@ -5,6 +5,12 @@ import worker
 
 
 class WorkerTests(unittest.TestCase):
+    def test_diagnostic_token_requires_exact_bearer_secret(self):
+        self.assertTrue(worker.diagnostic_token_matches("Bearer secret", "secret"))
+        self.assertFalse(worker.diagnostic_token_matches("secret", "secret"))
+        self.assertFalse(worker.diagnostic_token_matches("Bearer wrong", "secret"))
+        self.assertFalse(worker.diagnostic_token_matches("Bearer secret", ""))
+
     def test_scan_interval_defaults_to_15_seconds(self):
         self.assertEqual(worker.scan_interval_seconds({}), 15)
 

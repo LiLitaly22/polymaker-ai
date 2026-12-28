@@ -87,3 +87,37 @@ profitable and may lose the entire wallet balance.
   reconciled. Do not delete the pending state file to bypass this protection.
 - The initial safeguards reduce exposure but cannot prevent losses, failed fills,
   slippage, token freezes, or malicious token behavior.
+
+## Read-only Pump.fun position reconciliation
+
+`solana_reconcile.py` is a read-only diagnostic for the recorded Pump.fun
+position. It reads the existing strategy and execution state files, queries the
+configured Solana RPC for the wallet's current token balance and transaction
+details, and reports whether a successful confirmed token-balance decrease
+agrees with a zero remaining balance. It never signs, submits, retries, or
+clears a transaction or strategy marker.
+
+Run it only in a trusted environment with the same `/data` volume mounted as
+the worker and these existing Railway variables available:
+
+- `SOLANA_RPC_URL` (HTTPS read-only RPC access)
+- `PUMP_FUN_WALLET_ADDRESS` (public wallet address only)
+- `PUMP_FUN_PROGRAM_ID` (public Pump.fun program ID used to distinguish a Pump.fun sell from an unrelated token transfer)
+- `PUMP_FUN_LIVE_STRATEGY_STATE_PATH` (defaults to
+  `/data/pumpfun_live_strategy_state.json`)
+- `PUMP_FUN_LIVE_STATE_PATH` (defaults to `/data/pumpfun_live_state.json`)
+
+Run `python solana_reconcile.py` only in a trusted environment. The running worker exposes this diagnostic through
+`GET /api/diagnostics/pumpfun-reconciliation`, protected by the existing
+`POLYMAKER_DIAGNOSTIC_TOKEN` using an `Authorization: Bearer` header. The
+endpoint reads the worker's own mounted state volume and its configured
+read-only Solana RPC. It returns no wallet address, mint, signature, or RPC URL.
+Do not put the diagnostic token in a URL, browser history, logs, GitHub, or chat.
+
+The JSON output intentionally omits wallet addresses, token mints, transaction signatures, and RPC URLs. A positive
+`confirmed_exit` requires a successful confirmed sell transaction and a zero
+current token balance. `state_mutated` is always false; strategy state must be
+reviewed and reconciled separately after the evidence is checked.
+
+Do not put wallet private keys or RPC credentials in GitHub, logs, or chat.
+Keep live trading disabled while the existing position is unresolved.
