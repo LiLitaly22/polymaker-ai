@@ -70,13 +70,20 @@ class RaydiumJupiterTests(unittest.TestCase):
         self.assertFalse(result["sellable"])
         self.assertEqual(result["reason"], "quote_unavailable")
 
-    def test_missing_jupiter_key_blocks_quote_requests(self):
+    def test_jupiter_quote_allows_keyless_mode(self):
         with patch.dict(os.environ, {}, clear=True), \
              patch.object(raydium_jupiter._SESSION, "get") as get:
-            result = raydium_jupiter.screen_sellability("A" * 32)
-        self.assertFalse(result["sellable"])
-        self.assertEqual(result["reason"], "jupiter_api_key_missing")
-        get.assert_not_called()
+            response = get.return_value
+            response.json.return_value = {
+                "outAmount": "12345",
+                "routePlan": [{"swapInfo": {}}],
+            }
+            result = raydium_jupiter.jupiter_quote(
+                raydium_jupiter.SOL_MINT, "A" * 32, 1000000
+            )
+        self.assertEqual(result["outAmount"], "12345")
+        self.assertNotIn("x-api-key", get.call_args.kwargs["headers"])
+        self.assertNotIn("taker", get.call_args.kwargs["params"])
 
     def test_invalid_mint_is_rejected_without_api_call(self):
         with patch.object(raydium_jupiter, "jupiter_quote") as quote:
