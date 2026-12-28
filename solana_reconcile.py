@@ -128,6 +128,7 @@ def reconcile_position(*, session=None, env=None) -> dict:
             "on_chain_reconciliation_complete": False,
             "confirmed_exit": False,
             "position_state_cleared": True,
+            "state_mutated": False,
             "reason": "No recorded strategy position was present",
         }
     if not isinstance(position, dict):
