@@ -102,6 +102,7 @@ the worker and these existing Railway variables available:
 
 - `SOLANA_RPC_URL` (HTTPS read-only RPC access)
 - `PUMP_FUN_WALLET_ADDRESS` (public wallet address only)
+- `PUMP_FUN_PROGRAM_ID` (public Pump.fun program ID used to distinguish a Pump.fun sell from an unrelated token transfer)
 - `PUMP_FUN_LIVE_STRATEGY_STATE_PATH` (defaults to
   `/data/pumpfun_live_strategy_state.json`)
 - `PUMP_FUN_LIVE_STATE_PATH` (defaults to `/data/pumpfun_live_state.json`)
