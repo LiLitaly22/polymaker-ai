@@ -22,9 +22,9 @@ class RaydiumJupiterTests(unittest.TestCase):
 
     def test_sellability_requires_both_buy_and_sell_quotes(self):
         buy = {"outAmount": "500000", "routePlan": [{"swapInfo": {}}],
-               "priceImpactPct": "0.1"}
+               "priceImpactPct": "0.001"}
         sell = {"outAmount": "900000", "routePlan": [{"swapInfo": {}}],
-                "priceImpactPct": "0.2"}
+                "priceImpactPct": "0.002"}
         with patch.object(raydium_jupiter, "jupiter_quote", side_effect=[buy, sell]) as quote:
             result = raydium_jupiter.screen_sellability("A" * 32, 0.001)
         self.assertTrue(result["sellable"])
