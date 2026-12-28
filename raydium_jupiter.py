@@ -41,9 +41,8 @@ class LaunchLabError(RuntimeError):
 def _jupiter_headers():
     headers = {"Accept": "application/json"}
     key = os.environ.get("JUPITER_API_KEY", "").strip()
-    if not key:
-        raise LaunchLabError("JUPITER_API_KEY is not configured")
-    headers["x-api-key"] = key
+    if key:
+        headers["x-api-key"] = key
     return headers
 
 
@@ -144,8 +143,6 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
         return {"sellable": False, "reason": "invalid_mint"}
     if isinstance(buy_sol, bool) or not isinstance(buy_sol, (int, float)) or buy_sol <= 0:
         return {"sellable": False, "reason": "invalid_buy_size"}
-    if not os.environ.get("JUPITER_API_KEY", "").strip():
-        return {"sellable": False, "reason": "jupiter_api_key_missing"}
     buy_amount = int(round(float(buy_sol) * LAMPORTS_PER_SOL))
     try:
         buy = jupiter_quote(SOL_MINT, mint, buy_amount)
