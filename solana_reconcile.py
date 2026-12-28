@@ -241,9 +241,12 @@ def reconcile_position(*, session=None, env=None) -> dict:
         except ValueError:
             entry_epoch = None
 
-    history_incomplete = len(signature_result) >= 100
+    # Without a parseable entry timestamp and a confirmed recorded buy, a
+    # historical sell could belong to an earlier unrelated position.
+    history_incomplete = len(signature_result) >= 100 or entry_epoch is None
     examined = 0
     confirmed_sell_count = 0
+    confirmed_full_exit_sell_count = 0
     confirmed_token_decrease_count = 0
     confirmed_buy = False
     sell_fee_lamports = []
@@ -270,12 +273,15 @@ def reconcile_position(*, session=None, env=None) -> dict:
             confirmed_token_decrease_count += 1
             if tx["pumpfun_instruction"]:
                 confirmed_sell_count += 1
+                if tx["post"] == 0:
+                    confirmed_full_exit_sell_count += 1
                 if tx["fee_lamports"] is not None:
                     sell_fee_lamports.append(int(tx["fee_lamports"]))
 
     confirmed_exit = (
         current_raw == 0
-        and confirmed_sell_count > 0
+        and confirmed_buy
+        and confirmed_full_exit_sell_count > 0
         and not history_incomplete
         and missing_transactions == 0
     )
@@ -285,6 +291,7 @@ def reconcile_position(*, session=None, env=None) -> dict:
         "current_token_balance_nonzero": current_raw > 0,
         "confirmed_buy_found": confirmed_buy,
         "successful_confirmed_sell_transactions": confirmed_sell_count,
+        "confirmed_full_exit_sell_transactions": confirmed_full_exit_sell_count,
         "confirmed_token_decrease_transactions": confirmed_token_decrease_count,
         "sell_transaction_fees_lamports": sell_fee_lamports,
         "transactions_examined": examined,
