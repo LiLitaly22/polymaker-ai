@@ -326,13 +326,17 @@ def scan_once():
             live_result = None
             if live_status.get("enabled"):
                 live_result = live_buy(mint, "buy:" + mint)
+            entry_lamports = (int(round(float(live_result["entry_sol"]) * LAMPORTS_PER_SOL))
+                              if live_result else result["buy_amount_lamports"])
+            token_amount_raw = (int(live_result["token_amount_raw"])
+                                if live_result else result["expected_token_amount"])
             position = {
                 "mint": mint,
                 "pool_id": pool_id,
                 "creator": creator,
                 "symbol": str(metadata.get("symbol") or "")[:24],
-                "token_amount_raw": result["expected_token_amount"],
-                "entry_lamports": result["buy_amount_lamports"],
+                "token_amount_raw": token_amount_raw,
+                "entry_lamports": entry_lamports,
                 "opened_at": now,
                 "live": bool(live_result),
                 "live_token_amount_raw": live_result.get("token_amount_raw") if live_result else None,
