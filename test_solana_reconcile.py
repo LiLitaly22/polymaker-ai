@@ -70,14 +70,14 @@ class ReconcileTests(unittest.TestCase):
         tx = {"transaction": {"message": {"instructions": [
             {"programId": PROGRAM_ID, "accounts": [MINT], "data": "9gVynCQsA1A"}
         ]}}}
-        self.assertTrue(_has_program_instruction(tx, PROGRAM_ID))
+        self.assertTrue(_has_program_instruction(tx, PROGRAM_ID, MINT))
 
     def test_other_program_sell_like_instruction_is_not_accepted(self):
         tx = {"transaction": {"message": {"instructions": [
             {"programId": "11111111111111111111111111111111", "accounts": [MINT],
              "parsed": {"type": "sell", "info": {}}}
         ]}}}
-        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID))
+        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID, MINT))
 
     def test_sell_for_different_mint_is_not_accepted(self):
         tx = {"transaction": {"message": {"instructions": [
