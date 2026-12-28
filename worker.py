@@ -272,7 +272,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("ESTABLISHED COINS ONLY: SOL, JUP, BONK, WIF; 50% take-profit; live mode remains separately gated", flush=True)
+    print("ESTABLISHED COINS ONLY: SOL, JUP, BONK, WIF; 1% take-profit; live mode remains separately gated", flush=True)
     start_monitor()
     while True:
         started = time.monotonic()
