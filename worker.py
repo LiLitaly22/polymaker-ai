@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
+import established_coin_strategy as established_strategy
+import raydium_live as live_adapter
 from established_coin_strategy import start_monitor
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
@@ -36,6 +38,62 @@ class HealthHandler(BaseHTTPRequestHandler):
         request_path = urlsplit(self.path).path.rstrip("/") or "/"
         if request_path == "/api/wallet/status":
             self._send_json(200, wallet_links.status())
+            return
+        if request_path == "/api/diagnostics/established-position":
+            expected_token = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
+            if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
+                self._send_json(401, {"error": "Unauthorized."})
+                return
+            try:
+                readiness = live_adapter.readiness()
+                strategy_state = established_strategy._load_state()
+                execution_state = live_adapter._state(allow_pending=True)
+                signer = live_adapter._wallet_keypair()
+                address = str(signer.pubkey())
+                positions = []
+                for coin in established_strategy.ESTABLISHED_COINS:
+                    positions.append({
+                        "symbol": coin["symbol"],
+                        "strategy_position": bool(
+                            strategy_state.get("position")
+                            and strategy_state["position"].get("mint") == coin["mint"]
+                        ),
+                        "live_adapter_position": bool(
+                            execution_state.get("position")
+                            and execution_state["position"].get("mint") == coin["mint"]
+                        ),
+                        "wallet_token_balance_raw": str(
+                            live_adapter._token_balance_raw(address, coin["mint"])
+                        ),
+                    })
+                self._send_json(200, {
+                    "status": "read_only_reconciliation",
+                    "live_enabled": bool(readiness.get("enabled")),
+                    "live_ready": bool(readiness.get("ready")),
+                    "pending_transaction": execution_state.get("pending") is not None,
+                    "pending_action": (
+                        (execution_state.get("pending") or {}).get("action")
+                        if isinstance(execution_state.get("pending"), dict) else None
+                    ),
+                    "strategy_position_symbol": (
+                        (strategy_state.get("position") or {}).get("symbol")
+                        if isinstance(strategy_state.get("position"), dict) else None
+                    ),
+                    "live_adapter_position_symbol": (
+                        next((coin["symbol"] for coin in established_strategy.ESTABLISHED_COINS
+                              if execution_state.get("position")
+                              and execution_state["position"].get("mint") == coin["mint"]), None)
+                    ),
+                    "wallet_sol": live_adapter._wallet_sol(address),
+                    "coins": positions,
+                    "state_mutated": False,
+                })
+            except Exception as error:
+                self._send_json(503, {
+                    "error": "Read-only reconciliation unavailable.",
+                    "reason": type(error).__name__,
+                    "state_mutated": False,
+                })
             return
         if request_path == "/connect":
             try:
