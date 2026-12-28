@@ -2,7 +2,7 @@
 
 This adapter does not sign or submit transactions. It discovers recent LaunchLab
 launches, requires a two-way Jupiter quote before recording a paper entry, and
-exits on a creator sell or a 1% mark-up in the quoted full-position value.
+paper-exits on a creator sell or a 50% mark-up in the quoted full-position value.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 MAX_LAUNCH_AGE_SECONDS = 600
 MAX_LAUNCHES_PER_CYCLE = 100
-TAKE_PROFIT_MULTIPLE = 1.01
+TAKE_PROFIT_MULTIPLE = 1.5
 _SESSION = requests.Session()
 _JUPITER_RATE_LOCK = threading.Lock()
 _LAST_JUPITER_REQUEST = 0.0
@@ -281,7 +281,7 @@ def scan_once():
             if creator_sold:
                 exit_reason = "creator_sell"
             elif sell_lamports >= int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE):
-                exit_reason = "take_profit_1_percent"
+                exit_reason = "take_profit_50_percent"
             if exit_reason:
                 if position.get("live"):
                     result = live_sell(position["mint"], "sell:" + position["mint"])
@@ -357,7 +357,7 @@ def scan_once():
                   "symbol=", position["symbol"],
                   "buy_lamports=", position["entry_lamports"],
                   "sell_route=available",
-                  "exit_rule=creator_sell_or_1_percent_profit",
+                  "exit_rule=creator_sell_or_50_percent_profit",
                   flush=True)
             return {"position_open": True, "entry": True, "mint": mint}
         except (KeyError, TypeError, ValueError, requests.RequestException, LaunchLabError) as error:
