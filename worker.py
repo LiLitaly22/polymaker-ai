@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
-from raydium_jupiter import start_monitor
+from established_coin_strategy import start_monitor
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
@@ -159,7 +159,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("RAYDIUM/JUPITER MODE: paper strategy; live execution disabled", flush=True)
+    print("ESTABLISHED COINS ONLY: SOL, JUP, BONK, WIF; 50% take-profit; live mode remains separately gated", flush=True)
     start_monitor()
     while True:
         started = time.monotonic()
