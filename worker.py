@@ -117,7 +117,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         wallet_status = raydium_live_readiness()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
-            "provider": "Established coins only (JUP, BONK, WIF) + Jupiter Swap API V2",
+            "provider": "Bitcoin only (Coinbase cbBTC) + Jupiter Swap API V2",
             "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
@@ -333,7 +333,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("ESTABLISHED COINS ONLY: SOL, JUP, BONK, WIF; 1% take-profit; live mode remains separately gated", flush=True)
+    print("BITCOIN ONLY: Coinbase cbBTC on Solana; 1% take-profit; live mode remains separately gated", flush=True)
     close_bonk_position_once()
     start_monitor()
     while True:
