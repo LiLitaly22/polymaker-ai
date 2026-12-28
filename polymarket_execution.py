@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 POLYGON_CHAIN_ID = 137
-DEFAULT_MAX_ORDER_USD = 3.00
+DEFAULT_MAX_ORDER_USD = 5.00
 CLOB_HOST = "https://clob.polymarket.com"
 
 
