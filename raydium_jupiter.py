@@ -265,11 +265,13 @@ def scan_once():
             print("RAYDIUM LIVE/PAPER STATE MISMATCH: new trades halted for reconciliation", flush=True)
             return {"position_open": True, "live_blocked": True, "reason": "state_mismatch"}
     if position:
+        stage = "raydium_trade_history"
         try:
             trades = fetch_trade_history(position["pool_id"])
             creator_sold = _is_creator_sell(
                 trades, position["creator"], int(position["opened_at"])
             )
+            stage = "jupiter_sell_quote"
             sell = jupiter_quote(
                 position["mint"], SOL_MINT, int(position["token_amount_raw"])
             )
@@ -296,7 +298,17 @@ def scan_once():
                   flush=True)
             return {"position_open": True, "exit": False, "reason": "holding"}
         except (KeyError, TypeError, ValueError, requests.RequestException, LaunchLabError) as error:
-            print("RAYDIUM PAPER POSITION CHECK FAILED CLOSED:", type(error).__name__, flush=True)
+            response = getattr(error, "response", None)
+            status_code = getattr(response, "status_code", None)
+            retry_after = response.headers.get("Retry-After") if response is not None else None
+            print(
+                "RAYDIUM PAPER POSITION CHECK FAILED CLOSED:",
+                "stage=", stage,
+                "error=", type(error).__name__,
+                "http_status=", status_code,
+                "retry_after=", retry_after,
+                flush=True,
+            )
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
     launches = fetch_latest_launches()
