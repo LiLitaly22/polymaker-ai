@@ -16,7 +16,7 @@ from Bot import scan_markets
 from paper_trader import process_opportunities
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
-from established_coin_strategy import start_monitor
+from raydium_jupiter import start_monitor
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
