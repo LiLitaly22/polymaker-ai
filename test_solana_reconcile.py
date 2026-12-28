@@ -8,6 +8,7 @@ from solana_reconcile import ReconciliationError, reconcile_position
 
 OWNER = "9xQ4b1rV7FdKe6zSNtxcoNyeNZCxWU9ZLMjakuQoAfnu"
 MINT = "So11111111111111111111111111111111111111112"
+PROGRAM_ID = "11111111111111111111111111111111"
 BUY_SIG = "B" * 64
 SELL_SIG = "S" * 64
 
@@ -45,6 +46,7 @@ class ReconcileTests(unittest.TestCase):
         self.env = {
             "SOLANA_RPC_URL": "https://rpc.invalid",
             "PUMP_FUN_WALLET_ADDRESS": OWNER,
+            "PUMP_FUN_PROGRAM_ID": PROGRAM_ID,
             "PUMP_FUN_LIVE_STRATEGY_STATE_PATH": self.strategy_path,
             "PUMP_FUN_LIVE_STATE_PATH": self.execution_path,
         }
@@ -98,7 +100,9 @@ class ReconcileTests(unittest.TestCase):
         self.assertFalse(result["state_mutated"])
 
     def test_confirmed_sell_and_zero_balance_are_required_for_exit(self):
-        tx_sell = {"meta": {
+        tx_sell = {"transaction": {"message": {"instructions": [
+            {"programId": PROGRAM_ID}
+        ]}}, "meta": {
             "err": None, "fee": 5000,
             "preTokenBalances": [{"owner": OWNER, "mint": MINT,
                                   "uiTokenAmount": {"amount": "10"}}],
