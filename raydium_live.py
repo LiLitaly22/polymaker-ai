@@ -77,7 +77,7 @@ def _headers():
             "x-api-key": key}
 
 
-def _state():
+def _state(allow_pending=False):
     path = Path(STATE_PATH)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -93,7 +93,7 @@ def _state():
     data.setdefault("pending", None)
     data.setdefault("position", None)
     data.setdefault("completed", [])
-    if data["pending"] is not None:
+    if data["pending"] is not None and not allow_pending:
         raise LiveExecutionError("A previous transaction is unresolved; reconcile before trading")
     if not isinstance(data["completed"], list):
         raise LiveExecutionError("Live execution history is invalid")
@@ -250,7 +250,7 @@ def buy(mint, idempotency_key):
                                 "mint": mint, "signature": result["signature"]}
             _save(state)
             raise LiveExecutionError("Buy confirmed but token balance is unverified; trading halted")
-        state = _state()
+        state = _state(allow_pending=True)
         state["pending"] = None
         state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
         state["position"] = {"mint": mint, "token_amount_raw": str(balance_raw),
@@ -290,7 +290,7 @@ def sell(mint, idempotency_key):
                                 "remaining_raw": str(remaining)}
             _save(state)
             raise LiveExecutionError("Sell confirmed but tokens remain; trading halted")
-        state = _state()
+        state = _state(allow_pending=True)
         state["pending"] = None
         state["position"] = None
         state["completed"].append(idempotency_key)
