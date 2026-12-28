@@ -4,6 +4,7 @@ Wallet ownership is verified by one-time message signatures. Only public address
 and verification timestamps are stored; no private keys or transactions are handled.
 """
 import json
+import hmac
 import os
 import threading
 import time
@@ -17,8 +18,18 @@ from pumpfun_paper import start_monitor
 from wallet_preflight import validate_wallet_configuration
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 from pumpfun_live import live_readiness, reconcile_legacy_pending
+from solana_reconcile import ReconciliationError, reconcile_position
 
 wallet_links = WalletLinkManager()
+
+
+def diagnostic_token_matches(authorization, expected_token):
+    expected_token = str(expected_token or "").strip()
+    return bool(
+        expected_token
+        and isinstance(authorization, str)
+        and hmac.compare_digest(authorization, "Bearer " + expected_token)
+    )
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -26,6 +37,20 @@ class HealthHandler(BaseHTTPRequestHandler):
         # Ignore query strings and normalize trailing slashes so mobile link wrappers
         # cannot turn a valid /connect request into a false 404.
         request_path = urlsplit(self.path).path.rstrip("/") or "/"
+        if request_path == "/api/diagnostics/pumpfun-reconciliation":
+            expected = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
+            if not diagnostic_token_matches(
+                self.headers.get("Authorization", ""), expected
+            ):
+                self._send_json(403, {"error": "Diagnostic authorization required."})
+                return
+            try:
+                result = reconcile_position()
+            except ReconciliationError as error:
+                self._send_json(503, {"reconciled": False, "error": str(error)})
+            else:
+                self._send_json(200, result)
+            return
         if request_path == "/api/wallet/status":
             self._send_json(200, wallet_links.status())
             return
