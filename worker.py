@@ -3,6 +3,7 @@
 Wallet ownership is verified by one-time message signatures. Only public addresses
 and verification timestamps are stored; no private keys or transactions are handled.
 """
+import hmac
 import json
 import os
 import threading
@@ -17,6 +18,14 @@ from raydium_jupiter import start_monitor
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
 wallet_links = WalletLinkManager()
+
+def diagnostic_token_matches(authorization, expected_token):
+    expected_token = str(expected_token or "").strip()
+    return bool(
+        expected_token
+        and isinstance(authorization, str)
+        and hmac.compare_digest(authorization, "Bearer " + expected_token)
+    )
 
 
 class HealthHandler(BaseHTTPRequestHandler):
