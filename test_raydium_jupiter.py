@@ -11,8 +11,7 @@ import raydium_jupiter
 
 class RaydiumJupiterTests(unittest.TestCase):
     def test_launch_feed_uses_documented_newest_query(self):
-        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
-             patch.object(raydium_jupiter._SESSION, "get") as get:
+        with patch.object(raydium_jupiter._SESSION, "get") as get:
             response = get.return_value
             response.json.return_value = {
                 "success": True,
@@ -28,7 +27,8 @@ class RaydiumJupiterTests(unittest.TestCase):
         self.assertEqual(params["includeNsfw"], "false")
 
     def test_quote_request_is_quote_only_without_taker(self):
-        with patch.object(raydium_jupiter._SESSION, "get") as get:
+        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
+             patch.object(raydium_jupiter._SESSION, "get") as get:
             response = get.return_value
             response.json.return_value = {
                 "outAmount": "12345",
