@@ -28,22 +28,54 @@ LEGACY_JUP_MINT = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
 
 
 def reconcile_stale_jup_paper_position_once():
-    """Clear only an exact legacy JUP paper record after proving no live exposure."""
+    """Quarantine legacy JUP state without touching wallet tokens or live execution."""
     try:
         strategy_state = established_strategy._load_state()
         position = strategy_state.get("position")
         if not isinstance(position, dict):
             print("JUP RECONCILIATION CHECK: no saved position record", flush=True)
             return False
-        print("JUP RECONCILIATION CHECK: symbol=", position.get("symbol"),
-              "live_flag=", repr(position.get("live")),
-              "mint_present=", bool(position.get("mint")),
-              "state_path=", str(established_strategy._state_path()),
-              flush=True)
-        if (position.get("symbol") != "JUP"
-                or position.get("live") is not False):
-            print("JUP RECONCILIATION NOT ELIGIBLE: saved symbol/live flag did not match paper-only JUP",
+        if position.get("symbol") != "JUP":
+            return False
+
+        execution_state = live_adapter._state(allow_pending=True)
+        if (execution_state.get("pending") is not None
+                or execution_state.get("position") is not None):
+            print("JUP RECONCILIATION BLOCKED: live adapter has a pending transaction or tracked position; no state changed",
                   flush=True)
+            return False
+
+        # A legacy JUP record marked live is not safe to delete as paper. Preserve
+        # it as a quarantined historical record and leave every wallet token alone.
+        # With no live adapter position and no pending transaction, it cannot block
+        # the adapter's separate cbBTC-only strategy.
+        if position.get("live") is True:
+            legacy = strategy_state.setdefault("legacy_positions", [])
+            if not isinstance(legacy, list):
+                print("JUP RECONCILIATION BLOCKED: legacy history is invalid", flush=True)
+                return False
+            identity = (position.get("mint"), position.get("entry_signature"),
+                        position.get("opened_at"))
+            already_saved = any(
+                isinstance(item, dict)
+                and (item.get("mint"), item.get("entry_signature"), item.get("opened_at")) == identity
+                for item in legacy
+            )
+            if not already_saved:
+                archived = dict(position)
+                archived["quarantined_reason"] = "legacy_non_allowlisted_position"
+                archived["quarantined_at"] = int(time.time())
+                legacy.append(archived)
+                strategy_state["legacy_positions"] = legacy[-100:]
+            strategy_state["position"] = None
+            established_strategy._save_state(strategy_state)
+            print("LEGACY JUP POSITION QUARANTINED: wallet tokens untouched; no adapter position or pending transaction",
+                  flush=True)
+            return True
+
+        # A paper-only JUP record may be cleared only after a zero-balance check.
+        if position.get("live") is not False:
+            print("JUP RECONCILIATION BLOCKED: position mode is ambiguous; no state changed", flush=True)
             return False
         saved_mint = position.get("mint")
         if (not isinstance(saved_mint, str)
@@ -51,20 +83,11 @@ def reconcile_stale_jup_paper_position_once():
                 or any(ch not in "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz" for ch in saved_mint)):
             print("STALE JUP PAPER RECONCILIATION BLOCKED: saved mint is invalid", flush=True)
             return False
-
-        execution_state = live_adapter._state(allow_pending=True)
-        if (execution_state.get("pending") is not None
-                or execution_state.get("position") is not None):
-            print("STALE JUP PAPER RECONCILIATION BLOCKED: live position or pending transaction exists", flush=True)
-            return False
-
         signer = live_adapter._wallet_keypair()
         address = str(signer.pubkey())
         if live_adapter._token_balance_raw(address, saved_mint) != 0:
-            print("STALE JUP PAPER RECONCILIATION BLOCKED: wallet still has JUP tokens", flush=True)
+            print("STALE JUP PAPER RECONCILIATION BLOCKED: wallet still has JUP tokens; no state changed", flush=True)
             return False
-
-        # Re-read all mutable state immediately before clearing the paper record.
         latest_strategy = established_strategy._load_state()
         latest_execution = live_adapter._state(allow_pending=True)
         latest_position = latest_strategy.get("position")
@@ -77,13 +100,12 @@ def reconcile_stale_jup_paper_position_once():
                 or live_adapter._token_balance_raw(address, saved_mint) != 0):
             print("STALE JUP PAPER RECONCILIATION BLOCKED: state changed during verification", flush=True)
             return False
-
         latest_strategy["position"] = None
         established_strategy._save_state(latest_strategy)
         print("STALE PAPER JUP POSITION CLEARED: zero wallet balance; no live position or pending transaction", flush=True)
         return True
     except Exception as error:
-        print("STALE JUP PAPER RECONCILIATION FAILED SAFELY:", type(error).__name__, flush=True)
+        print("JUP RECONCILIATION FAILED SAFELY:", type(error).__name__, flush=True)
         return False
 
 def diagnostic_token_matches(authorization, expected_token):
