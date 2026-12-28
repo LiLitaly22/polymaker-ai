@@ -7,6 +7,7 @@ on:
     branches:
       - "feature/**"
       - "live-trading-prep"
+      - "replace/**"
 
 permissions:
   contents: read

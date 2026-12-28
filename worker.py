@@ -3,8 +3,8 @@
 Wallet ownership is verified by one-time message signatures. Only public addresses
 and verification timestamps are stored; no private keys or transactions are handled.
 """
-import json
 import hmac
+import json
 import os
 import threading
 import time
@@ -14,14 +14,11 @@ from urllib.parse import urlsplit
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
-from pumpfun_paper import start_monitor
-from wallet_preflight import validate_wallet_configuration
+from raydium_jupiter import start_monitor
+from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
-from pumpfun_live import live_readiness, reconcile_legacy_pending
-from solana_reconcile import ReconciliationError, reconcile_position
 
 wallet_links = WalletLinkManager()
-
 
 def diagnostic_token_matches(authorization, expected_token):
     expected_token = str(expected_token or "").strip()
@@ -37,20 +34,6 @@ class HealthHandler(BaseHTTPRequestHandler):
         # Ignore query strings and normalize trailing slashes so mobile link wrappers
         # cannot turn a valid /connect request into a false 404.
         request_path = urlsplit(self.path).path.rstrip("/") or "/"
-        if request_path == "/api/diagnostics/pumpfun-reconciliation":
-            expected = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
-            if not diagnostic_token_matches(
-                self.headers.get("Authorization", ""), expected
-            ):
-                self._send_json(403, {"error": "Diagnostic authorization required."})
-                return
-            try:
-                result = reconcile_position()
-            except ReconciliationError as error:
-                self._send_json(503, {"reconciled": False, "error": str(error)})
-            else:
-                self._send_json(200, result)
-            return
         if request_path == "/api/wallet/status":
             self._send_json(200, wallet_links.status())
             return
@@ -73,29 +56,26 @@ class HealthHandler(BaseHTTPRequestHandler):
         if request_path != "/health":
             self.send_error(404)
             return
-        try:
-            wallets = validate_wallet_configuration()
-            wallet_status = {
-                "configured": wallets["configured"],
-                "paper_only": wallets["paper_only"],
-                "live_execution_enabled": wallets["live_execution_enabled"],
-                "missing_variables": wallets["missing_variables"],
-            }
-        except Exception as error:
-            wallet_status = {
-                "configured": False,
-                "paper_only": True,
-                "live_execution_enabled": False,
-                "configuration_error": str(error),
-            }
-        pumpfun_live = live_readiness()
+        wallet_status = raydium_live_readiness()
+        jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
+        raydium_jupiter = {
+            "provider": "Raydium LaunchLab + Jupiter Swap API V2",
+            "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
+            "paper_strategy_enabled": True,
+            "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
+            "jupiter_api_key_configured": jupiter_key_configured,
+            "live_orders_enabled": bool(wallet_status.get("enabled")),
+            "live_readiness": wallet_status,
+            "ready": bool(wallet_status.get("ready")),
+        }
         body = json.dumps({
             "status": "ok",
-            "mode": pumpfun_live["mode"],
-            "live_orders_enabled": pumpfun_live["ready"],
-            "pumpfun_live": pumpfun_live,
+            "mode": "raydium_jupiter_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "raydium_jupiter_paper",
+            "live_orders_enabled": bool(wallet_status.get("enabled") and wallet_status.get("ready")),
+            "raydium_jupiter": raydium_jupiter,
             "wallet_preflight": wallet_status,
-            "pumpfun_paper_enabled": bool(os.environ.get("PUMPPORTAL_API_KEY", "").strip()),
+            "pumpfun_paper_enabled": False,
+            "raydium_jupiter_monitor_enabled": True,
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -154,70 +134,6 @@ def start_health_server():
     return server
 
 
-def log_live_state_diagnostics():
-    """Log only the unresolved live-trading state needed for safe reconciliation."""
-    paths = {
-        "execution": os.environ.get("PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json"),
-        "strategy": os.environ.get("PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json"),
-    }
-    print("PUMP.FUN LIVE READINESS: " + json.dumps(live_readiness(), sort_keys=True), flush=True)
-    for label, path in paths.items():
-        try:
-            state = json.loads(Path(path).read_text(encoding="utf-8"))
-            if not isinstance(state, dict):
-                detail = {"error": "state is not a JSON object"}
-            elif label == "execution":
-                detail = {
-                    "pending": bool(state.get("pending")),
-                    "day": state.get("day"),
-                    "completed_count": len(state.get("completed", [])) if isinstance(state.get("completed", []), list) else "invalid",
-                }
-            else:
-                detail = {
-                    "pending": bool(state.get("pending")),
-                    "position_recorded_open": isinstance(state.get("position"), dict),
-                    "seen_mints_count": len(state.get("seen_mints", [])) if isinstance(state.get("seen_mints", []), list) else "invalid",
-                }
-            print("PUMP.FUN STATE DIAGNOSTIC " + label + ": " + json.dumps(detail, sort_keys=True), flush=True)
-        except FileNotFoundError:
-            print("PUMP.FUN STATE DIAGNOSTIC " + label + ": file not found", flush=True)
-        except Exception as error:
-            print("PUMP.FUN STATE DIAGNOSTIC " + label + ": unreadable (" + type(error).__name__ + ")", flush=True)
-
-
-def run_read_only_position_reconciliation():
-    """Run one read-only chain check without blocking the scanner or exposing identifiers."""
-    try:
-        result = reconcile_position()
-        fields = (
-            "position_recorded_open", "current_token_balance_nonzero",
-            "confirmed_buy_found", "successful_confirmed_sell_transactions",
-            "confirmed_full_exit_sell_transactions", "transactions_examined",
-            "transactions_unavailable", "signature_history_window_incomplete",
-            "strategy_pending", "execution_pending_count",
-            "on_chain_reconciliation_complete", "confirmed_exit", "state_mutated",
-        )
-        summary = {key: result[key] for key in fields if key in result}
-        print("PUMP.FUN READ-ONLY CHAIN RECONCILIATION: " +
-              json.dumps(summary, sort_keys=True), flush=True)
-    except ReconciliationError as error:
-        print("PUMP.FUN READ-ONLY CHAIN RECONCILIATION UNAVAILABLE: " +
-              str(error), flush=True)
-    except Exception as error:
-        print("PUMP.FUN READ-ONLY CHAIN RECONCILIATION ERROR: " +
-              type(error).__name__, flush=True)
-
-
-def start_read_only_position_reconciliation():
-    thread = threading.Thread(
-        target=run_read_only_position_reconciliation,
-        name="pumpfun-read-only-reconciliation",
-        daemon=True,
-    )
-    thread.start()
-    return thread
-
-
 def scan_once():
     print("POLYMAKER CONTINUOUS PAPER WORKER - READ ONLY", flush=True)
     opportunities = scan_markets()
@@ -242,10 +158,9 @@ def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
-    log_live_state_diagnostics()
-    print("PUMP.FUN LEGACY RECONCILIATION RESULT:", reconcile_legacy_pending(), flush=True)
+    print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
+    print("RAYDIUM/JUPITER MODE: paper strategy; live execution disabled", flush=True)
     start_monitor()
-    start_read_only_position_reconciliation()
     while True:
         started = time.monotonic()
         try:

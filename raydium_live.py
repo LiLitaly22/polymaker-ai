@@ -1,0 +1,307 @@
+"""Fail-closed live execution adapter for Raydium LaunchLab tokens via Jupiter Swap V2.
+
+No orders are sent unless RAYDIUM_LIVE_TRADING_ENABLED=true and the dedicated
+wallet, HTTPS RPC, and Jupiter API key validate. Uses the Jupiter /order + /execute
+flow and Solders local signing. Never retries an ambiguous transaction.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+from solders.keypair import Keypair
+from solders.transaction import VersionedTransaction
+
+ORDER_URL = "https://api.jup.ag/swap/v2/order"
+EXECUTE_URL = "https://api.jup.ag/swap/v2/execute"
+SOL_MINT = "So11111111111111111111111111111111111111112"
+USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+LAMPORTS = 1_000_000_000
+USDC_UNITS = 1_000_000
+MAX_TRADE_USD = 2.00
+MAX_DAILY_SPEND_SOL = 0.10
+SOL_FEE_RESERVE = 0.02
+STATE_PATH = os.environ.get("RAYDIUM_LIVE_STATE_PATH", "/data/raydium_jupiter_live_state.json")
+LOCK = threading.RLock()
+
+
+class LiveExecutionError(RuntimeError):
+    pass
+
+
+def _enabled():
+    return os.environ.get("RAYDIUM_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
+
+
+def _wallet_keypair():
+    secret = (os.environ.get("RAYDIUM_WALLET_PRIVATE_KEY")
+              or os.environ.get("PUMP_FUN_WALLET_PRIVATE_KEY", "")).strip()
+    address = (os.environ.get("RAYDIUM_WALLET_ADDRESS")
+               or os.environ.get("PUMP_FUN_WALLET_ADDRESS", "")).strip()
+    if not secret or not address:
+        raise LiveExecutionError("Dedicated Solana wallet credentials are not configured")
+    try:
+        signer = Keypair.from_base58_string(secret)
+    except Exception as exc:
+        raise LiveExecutionError("Dedicated Solana wallet key is malformed") from exc
+    if str(signer.pubkey()) != address:
+        raise LiveExecutionError("Dedicated Solana wallet key does not match its public address")
+    return signer
+
+
+def _rpc(method, params):
+    endpoint = os.environ.get("SOLANA_RPC_URL", "").strip()
+    if not endpoint.startswith("https://"):
+        raise LiveExecutionError("A private HTTPS SOLANA_RPC_URL is required")
+    response = requests.post(endpoint, json={
+        "jsonrpc": "2.0", "id": 1, "method": method, "params": params
+    }, timeout=15)
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("error") or "result" not in payload:
+        raise LiveExecutionError("Solana RPC request failed")
+    return payload["result"]
+
+
+def _headers():
+    key = os.environ.get("JUPITER_API_KEY", "").strip()
+    if not key:
+        raise LiveExecutionError("JUPITER_API_KEY is required for live execution")
+    return {"Accept": "application/json", "Content-Type": "application/json",
+            "x-api-key": key}
+
+
+def _state(allow_pending=False):
+    path = Path(STATE_PATH)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {"day": datetime.now(timezone.utc).date().isoformat(),
+                "spent_sol": 0.0, "pending": None, "position": None, "completed": []}
+    except Exception as exc:
+        raise LiveExecutionError("Live execution state is unreadable; trading halted") from exc
+    if not isinstance(data, dict):
+        raise LiveExecutionError("Live execution state is invalid; trading halted")
+    data.setdefault("day", datetime.now(timezone.utc).date().isoformat())
+    data.setdefault("spent_sol", 0.0)
+    data.setdefault("pending", None)
+    data.setdefault("position", None)
+    data.setdefault("completed", [])
+    if data["pending"] is not None and not allow_pending:
+        raise LiveExecutionError("A previous transaction is unresolved; reconcile before trading")
+    if not isinstance(data["completed"], list):
+        raise LiveExecutionError("Live execution history is invalid")
+    return data
+
+
+def _save(data):
+    path = Path(STATE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _quote(input_mint, output_mint, amount, taker=None):
+    params = {"inputMint": input_mint, "outputMint": output_mint,
+              "amount": str(int(amount)), "slippageBps": "500"}
+    if taker:
+        params["taker"] = taker
+    response = requests.get(ORDER_URL, params=params, headers=_headers(), timeout=15)
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("errorCode") or payload.get("errorMessage"):
+        raise LiveExecutionError("Jupiter did not return a usable swap order")
+    return payload
+
+
+def _sol_usd():
+    quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS)
+    out = int(quote.get("outAmount", "0"))
+    if out <= 0 or not quote.get("routePlan"):
+        raise LiveExecutionError("SOL/USD quote unavailable; live buy blocked")
+    return out / USDC_UNITS
+
+
+def _wallet_sol(address):
+    result = _rpc("getBalance", [address, {"commitment": "confirmed"}])
+    return int(result["value"]) / LAMPORTS
+
+
+def _token_balance_raw(address, mint):
+    result = _rpc("getTokenAccountsByOwner", [
+        address, {"mint": mint}, {"encoding": "jsonParsed", "commitment": "confirmed"}
+    ])
+    total = 0
+    for account in result.get("value", []):
+        info = (((account.get("account") or {}).get("data") or {})
+                .get("parsed") or {}).get("info") or {}
+        amount = (info.get("tokenAmount") or {}).get("amount", "0")
+        total += int(amount)
+    return total
+
+
+def _execute_order(order, signer, idempotency_key, action, mint, amount_raw):
+    transaction_b64 = order.get("transaction")
+    request_id = order.get("requestId")
+    if not transaction_b64 or not request_id:
+        raise LiveExecutionError("Jupiter did not build an executable transaction")
+    unsigned = VersionedTransaction.from_bytes(base64.b64decode(transaction_b64))
+    signed = VersionedTransaction(unsigned.message, [signer])
+    signed_b64 = base64.b64encode(bytes(signed)).decode("ascii")
+    state = _state()
+    state["pending"] = {
+        "id": idempotency_key, "action": action, "mint": mint,
+        "amount_raw": str(amount_raw), "started_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _save(state)
+    try:
+        response = requests.post(EXECUTE_URL, headers=_headers(), json={
+            "signedTransaction": signed_b64, "requestId": request_id
+        }, timeout=30)
+        response.raise_for_status()
+        result = response.json()
+        if result.get("status") != "Success" or not result.get("signature"):
+            raise LiveExecutionError("Jupiter execution was not confirmed successful")
+        signature = result["signature"]
+        state["pending"]["signature"] = signature
+        _save(state)
+        return result
+    except Exception as exc:
+        # Leave the pending marker intact: a timeout can occur after submission.
+        if isinstance(exc, LiveExecutionError):
+            raise
+        raise LiveExecutionError(
+            "Jupiter execution outcome is ambiguous; trading locked for reconciliation"
+        ) from exc
+
+
+def readiness():
+    enabled = _enabled()
+    result = {"enabled": enabled, "ready": False,
+              "mode": "live" if enabled else "paper",
+              "live_execution_enabled": enabled,
+              "max_trade_usd": MAX_TRADE_USD,
+              "daily_spend_cap_sol": MAX_DAILY_SPEND_SOL,
+              "fee_reserve_sol": SOL_FEE_RESERVE}
+    if not enabled:
+        result["reason"] = "live_flag_disabled"
+        return result
+    try:
+        signer = _wallet_keypair()
+        if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
+            raise LiveExecutionError("HTTPS RPC is not configured")
+        _headers()
+        _state()
+        result.update({"ready": True, "wallet_configured": True,
+                       "rpc_configured": True, "jupiter_key_configured": True})
+    except Exception as exc:
+        result["reason"] = str(exc)[:180]
+    return result
+
+
+def buy(mint, idempotency_key):
+    if not _enabled():
+        raise LiveExecutionError("Raydium live trading is disabled")
+    if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
+        raise LiveExecutionError("Token mint is malformed")
+    with LOCK:
+        signer = _wallet_keypair()
+        address = str(signer.pubkey())
+        state = _state()
+        if state.get("position") is not None:
+            raise LiveExecutionError("A live position is already open")
+        if idempotency_key in state["completed"]:
+            raise LiveExecutionError("Duplicate live buy blocked")
+        today = datetime.now(timezone.utc).date().isoformat()
+        if state["day"] != today:
+            state.update({"day": today, "spent_sol": 0.0})
+        sol_price = _sol_usd()
+        buy_lamports = int((MAX_TRADE_USD / sol_price) * LAMPORTS)
+        buy_sol = buy_lamports / LAMPORTS
+        balance = _wallet_sol(address)
+        if balance < buy_sol + SOL_FEE_RESERVE:
+            raise LiveExecutionError("Wallet balance would breach the 0.02 SOL fee reserve")
+        if float(state["spent_sol"]) + buy_sol > MAX_DAILY_SPEND_SOL:
+            raise LiveExecutionError("Daily 0.10 SOL buy cap reached")
+        # Recheck the exact buy output can be routed back to SOL before signing.
+        order = _quote(SOL_MINT, mint, buy_lamports, address)
+        token_out = int(order.get("outAmount", "0"))
+        if token_out <= 0 or not order.get("routePlan") or not order.get("transaction"):
+            raise LiveExecutionError("No executable buy route; no transaction submitted")
+        reverse = _quote(mint, SOL_MINT, token_out)
+        sell_out = int(reverse.get("outAmount", "0"))
+        if sell_out <= 0 or not reverse.get("routePlan"):
+            raise LiveExecutionError("No sell route for expected tokens; buy blocked")
+        if sell_out < int(buy_lamports * 0.85):
+            raise LiveExecutionError("Quoted round-trip loss exceeds 15%; buy blocked")
+        result = _execute_order(order, signer, idempotency_key, "buy", mint, token_out)
+        # Verify token balance after confirmed execution before recording position.
+        balance_raw = _token_balance_raw(address, mint)
+        if balance_raw <= 0:
+            state = _state()
+            state["pending"] = {"id": idempotency_key, "action": "buy_balance_unverified",
+                                "mint": mint, "signature": result["signature"]}
+            _save(state)
+            raise LiveExecutionError("Buy confirmed but token balance is unverified; trading halted")
+        state = _state(allow_pending=True)
+        state["pending"] = None
+        state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
+        state["position"] = {"mint": mint, "token_amount_raw": str(balance_raw),
+                             "entry_sol": buy_sol, "entry_signature": result["signature"],
+                             "opened_at": datetime.now(timezone.utc).isoformat()}
+        state["completed"].append(idempotency_key)
+        state["completed"] = state["completed"][-1000:]
+        _save(state)
+        return {"status": "confirmed", "signature": result["signature"],
+                "token_amount_raw": str(balance_raw), "entry_sol": buy_sol}
+
+
+def sell(mint, idempotency_key):
+    if not _enabled():
+        raise LiveExecutionError("Raydium live trading is disabled")
+    with LOCK:
+        signer = _wallet_keypair()
+        address = str(signer.pubkey())
+        state = _state()
+        position = state.get("position")
+        if not position or position.get("mint") != mint:
+            raise LiveExecutionError("No matching live position to sell")
+        if idempotency_key in state["completed"]:
+            raise LiveExecutionError("Duplicate live sell blocked")
+        amount = _token_balance_raw(address, mint)
+        if amount <= 0:
+            raise LiveExecutionError("Live token balance is zero; reconcile position before selling")
+        order = _quote(mint, SOL_MINT, amount, address)
+        if int(order.get("outAmount", "0")) <= 0 or not order.get("routePlan") or not order.get("transaction"):
+            raise LiveExecutionError("No executable full-position sell route; position remains open")
+        result = _execute_order(order, signer, idempotency_key, "sell", mint, amount)
+        remaining = _token_balance_raw(address, mint)
+        if remaining != 0:
+            state = _state()
+            state["pending"] = {"id": idempotency_key, "action": "sell_balance_nonzero",
+                                "mint": mint, "signature": result["signature"],
+                                "remaining_raw": str(remaining)}
+            _save(state)
+            raise LiveExecutionError("Sell confirmed but tokens remain; trading halted")
+        state = _state(allow_pending=True)
+        state["pending"] = None
+        state["position"] = None
+        state["completed"].append(idempotency_key)
+        state["completed"] = state["completed"][-1000:]
+        state["last_exit_signature"] = result["signature"]
+        _save(state)
+        return {"status": "confirmed", "signature": result["signature"]}
+
+
+def get_position():
+    if not _enabled():
+        return None
+    with LOCK:
+        return _state().get("position")
