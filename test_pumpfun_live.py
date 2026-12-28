@@ -86,5 +86,51 @@ class PumpFunLiveSafetyTests(unittest.TestCase):
         self._run_buy_preflight(sol_usd=100.0, balance=1.0, pending={"prior": {"action": "buy"}})
 
 
+
+    def test_preflight_rejects_missing_mint(self):
+        with patch.object(pumpfun_live, "_rpc", return_value={"value": None}):
+            with self.assertRaisesRegex(pumpfun_live.LiveTradingError, "does not exist"):
+                pumpfun_live._preflight_mint(MINT)
+
+    def test_preflight_rejects_token_2022_until_extensions_are_supported(self):
+        with patch.object(pumpfun_live, "_rpc", return_value={
+            "value": {"owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+                      "data": {"parsed": {"info": {"isInitialized": True,
+                                                   "freezeAuthority": None,
+                                                   "decimals": 6}}}}
+        }):
+            with self.assertRaisesRegex(pumpfun_live.LiveTradingError, "Unsupported token program"):
+                pumpfun_live._preflight_mint(MINT)
+
+    def test_preflight_rejects_freeze_authority(self):
+        with patch.object(pumpfun_live, "_rpc", return_value={
+            "value": {"owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                      "data": {"parsed": {"info": {"isInitialized": True,
+                                                   "freezeAuthority": "authority",
+                                                   "decimals": 6}}}}
+        }):
+            with self.assertRaisesRegex(pumpfun_live.LiveTradingError, "freeze authority"):
+                pumpfun_live._preflight_mint(MINT)
+
+    def test_preflight_accepts_initialized_classic_spl_mint_without_freeze_authority(self):
+        with patch.object(pumpfun_live, "_rpc", return_value={
+            "value": {"owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+                      "data": {"parsed": {"info": {"isInitialized": True,
+                                                   "freezeAuthority": None,
+                                                   "decimals": 6}}}}
+        }):
+            pumpfun_live._preflight_mint(MINT)
+
+    def test_token_balance_reader_sums_confirmed_accounts(self):
+        with patch.object(pumpfun_live, "_rpc", return_value={"value": [
+            {"account": {"data": {"parsed": {"info": {"tokenAmount": {"amount": "12"}}}}}},
+            {"account": {"data": {"parsed": {"info": {"tokenAmount": {"amount": "30"}}}}}},
+        ]}):
+            self.assertEqual(pumpfun_live._token_amount_raw("wallet", MINT), 42)
+
+    def test_token_balance_reader_returns_zero_when_no_accounts(self):
+        with patch.object(pumpfun_live, "_rpc", return_value={"value": []}):
+            self.assertEqual(pumpfun_live._token_amount_raw("wallet", MINT), 0)
+
 if __name__ == "__main__":
     unittest.main()
