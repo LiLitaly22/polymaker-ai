@@ -8,7 +8,7 @@ from solana_reconcile import ReconciliationError, reconcile_position
 
 OWNER = "9xQ4b1rV7FdKe6zSNtxcoNyeNZCxWU9ZLMjakuQoAfnu"
 MINT = "So11111111111111111111111111111111111111112"
-PROGRAM_ID = "11111111111111111111111111111111"
+PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 BUY_SIG = "B" * 64
 SELL_SIG = "S" * 64
 
@@ -110,7 +110,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_confirmed_sell_and_zero_balance_are_required_for_exit(self):
         tx_sell = {"transaction": {"message": {"instructions": [
-            {"programId": PROGRAM_ID}
+            {"programId": PROGRAM_ID, "parsed": {"type": "sell", "info": {}}}
         ]}}, "meta": {
             "err": None, "fee": 5000,
             "preTokenBalances": [{"owner": OWNER, "mint": MINT,
