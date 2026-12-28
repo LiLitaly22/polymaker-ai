@@ -32,9 +32,18 @@ def reconcile_stale_jup_paper_position_once():
     try:
         strategy_state = established_strategy._load_state()
         position = strategy_state.get("position")
-        if (not isinstance(position, dict)
-                or position.get("symbol") != "JUP"
+        if not isinstance(position, dict):
+            print("JUP RECONCILIATION CHECK: no saved position record", flush=True)
+            return False
+        print("JUP RECONCILIATION CHECK: symbol=", position.get("symbol"),
+              "live_flag=", repr(position.get("live")),
+              "mint_present=", bool(position.get("mint")),
+              "state_path=", str(established_strategy._state_path()),
+              flush=True)
+        if (position.get("symbol") != "JUP"
                 or position.get("live") is not False):
+            print("JUP RECONCILIATION NOT ELIGIBLE: saved symbol/live flag did not match paper-only JUP",
+                  flush=True)
             return False
         saved_mint = position.get("mint")
         if (not isinstance(saved_mint, str)
