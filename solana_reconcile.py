@@ -99,8 +99,21 @@ def _base58_decode(value: str):
     leading_zeroes = len(value) - len(value.lstrip("1"))
     return (bytes([0]) * leading_zeroes) + decoded
 
-def _is_pumpfun_sell_instruction(instruction: dict, program_id: str) -> bool:
+def _is_pumpfun_sell_instruction(instruction: dict, program_id: str,
+                                mint: str, keys: list) -> bool:
     if instruction.get("programId") != program_id:
+        return False
+    # Require this exact position mint to be one of the instruction accounts;
+    # a different Pump.fun sell elsewhere in the same transaction is not enough.
+    accounts = instruction.get("accounts") or []
+    account_keys = set()
+    for account in accounts:
+        if isinstance(account, int) and 0 <= account < len(keys):
+            item = keys[account]
+            account_keys.add(item.get("pubkey") if isinstance(item, dict) else item)
+        elif isinstance(account, str):
+            account_keys.add(account)
+    if mint not in account_keys:
         return False
     parsed = instruction.get("parsed")
     if isinstance(parsed, dict):
@@ -110,21 +123,24 @@ def _is_pumpfun_sell_instruction(instruction: dict, program_id: str) -> bool:
     data = _base58_decode(instruction.get("data"))
     return bool(data and data[:8] in PUMP_FUN_SELL_DISCRIMINATORS)
 
-def _has_program_instruction(tx: dict, program_id: str) -> bool:
+
+def _has_program_instruction(tx: dict, program_id: str, mint: str) -> bool:
     message = ((tx.get("transaction") or {}).get("message") or {})
     keys = message.get("accountKeys") or []
+
     def key_at(index):
         if not isinstance(index, int) or index < 0 or index >= len(keys):
             return None
         item = keys[index]
         return item.get("pubkey") if isinstance(item, dict) else item
+
     instructions = list(message.get("instructions") or [])
     for group in (tx.get("meta") or {}).get("innerInstructions") or []:
         instructions.extend(group.get("instructions") or [])
     for instruction in instructions:
         program = instruction.get("programId") or key_at(instruction.get("programIdIndex"))
         if program == program_id and _is_pumpfun_sell_instruction(
-            dict(instruction, programId=program), program_id
+            dict(instruction, programId=program), program_id, mint, keys
         ):
             return True
     return False
@@ -148,7 +164,7 @@ def _transaction_balance_delta(session, endpoint: str, signature: str,
         "pre": pre,
         "post": post,
         "fee_lamports": meta.get("fee"),
-        "pumpfun_instruction": _has_program_instruction(tx, program_id),
+        "pumpfun_instruction": _has_program_instruction(tx, program_id, mint),
     }
 
 
