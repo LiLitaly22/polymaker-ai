@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from Bot import scan_markets
 from paper_trader import process_opportunities
 from raydium_jupiter import start_monitor
+from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
 wallet_links = WalletLinkManager()
@@ -55,12 +56,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         if request_path != "/health":
             self.send_error(404)
             return
-        wallet_status = {
-            "configured": False,
-            "paper_only": True,
-            "live_execution_enabled": False,
-            "note": "Jupiter execution adapter is not enabled in this rollout",
-        }
+        wallet_status = raydium_live_readiness()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Raydium LaunchLab + Jupiter Swap API V2",
@@ -68,13 +64,14 @@ class HealthHandler(BaseHTTPRequestHandler):
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
-            "live_orders_enabled": False,
-            "ready": True,
+            "live_orders_enabled": bool(wallet_status.get("enabled")),
+            "live_readiness": wallet_status,
+            "ready": bool(wallet_status.get("ready")),
         }
         body = json.dumps({
             "status": "ok",
             "mode": "raydium_jupiter_paper",
-            "live_orders_enabled": False,
+            "live_orders_enabled": bool(wallet_status.get("enabled") and wallet_status.get("ready")),
             "raydium_jupiter": raydium_jupiter,
             "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": False,
