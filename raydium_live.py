@@ -21,10 +21,9 @@ from solders.transaction import VersionedTransaction
 ORDER_URL = "https://api.jup.ag/swap/v2/order"
 EXECUTE_URL = "https://api.jup.ag/swap/v2/execute"
 SOL_MINT = "So11111111111111111111111111111111111111112"
+# The only tradable Solana asset is Coinbase Wrapped BTC (cbBTC).
 ESTABLISHED_MINTS = frozenset({
-    "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
-    "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
-    "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+    "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
 })
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 LAMPORTS = 1_000_000_000
