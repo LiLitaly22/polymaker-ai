@@ -26,9 +26,9 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 PAPER_BUY_SOL = 0.001
 TAKE_PROFIT_MULTIPLE = 1.5
-STOP_LOSS_MULTIPLE = 0.85
-MOMENTUM_SAMPLES_REQUIRED = 3
-MOMENTUM_SAMPLE_SPACING_SECONDS = 12
+STOP_LOSS_MULTIPLE = 0.95
+MOMENTUM_SAMPLES_REQUIRED = 2
+MOMENTUM_SAMPLE_SPACING_SECONDS = 5
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 15
@@ -156,7 +156,9 @@ def _momentum_confirmed(state, mint, price_proxy):
     _save_state(state)
     if len(samples) < MOMENTUM_SAMPLES_REQUIRED:
         return False
-    return all(float(samples[i]["price"]) > float(samples[i - 1]["price"])
+    # price_proxy is SOL input divided by token output, so it falls as the
+    # token's quoted price rises. Confirm upward momentum using a lower proxy.
+    return all(float(samples[i]["price"]) < float(samples[i - 1]["price"])
                for i in range(1, len(samples)))
 
 def scan_once():
