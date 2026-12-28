@@ -34,8 +34,13 @@ def reconcile_stale_jup_paper_position_once():
         position = strategy_state.get("position")
         if (not isinstance(position, dict)
                 or position.get("symbol") != "JUP"
-                or position.get("mint") != LEGACY_JUP_MINT
                 or position.get("live") is not False):
+            return False
+        saved_mint = position.get("mint")
+        if (not isinstance(saved_mint, str)
+                or not 32 <= len(saved_mint) <= 44
+                or any(ch not in "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz" for ch in saved_mint)):
+            print("STALE JUP PAPER RECONCILIATION BLOCKED: saved mint is invalid", flush=True)
             return False
 
         execution_state = live_adapter._state(allow_pending=True)
@@ -46,7 +51,7 @@ def reconcile_stale_jup_paper_position_once():
 
         signer = live_adapter._wallet_keypair()
         address = str(signer.pubkey())
-        if live_adapter._token_balance_raw(address, LEGACY_JUP_MINT) != 0:
+        if live_adapter._token_balance_raw(address, saved_mint) != 0:
             print("STALE JUP PAPER RECONCILIATION BLOCKED: wallet still has JUP tokens", flush=True)
             return False
 
@@ -56,11 +61,11 @@ def reconcile_stale_jup_paper_position_once():
         latest_position = latest_strategy.get("position")
         if (not isinstance(latest_position, dict)
                 or latest_position.get("symbol") != "JUP"
-                or latest_position.get("mint") != LEGACY_JUP_MINT
+                or latest_position.get("mint") != saved_mint
                 or latest_position.get("live") is not False
                 or latest_execution.get("pending") is not None
                 or latest_execution.get("position") is not None
-                or live_adapter._token_balance_raw(address, LEGACY_JUP_MINT) != 0):
+                or live_adapter._token_balance_raw(address, saved_mint) != 0):
             print("STALE JUP PAPER RECONCILIATION BLOCKED: state changed during verification", flush=True)
             return False
 

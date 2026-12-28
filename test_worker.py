@@ -31,7 +31,7 @@ class WorkerTests(unittest.TestCase):
     def test_stale_jup_paper_record_clears_only_after_zero_balance_and_no_live_state(self):
         position = {
             "symbol": "JUP",
-            "mint": worker.LEGACY_JUP_MINT,
+            "mint": "JUPmint111111111111111111111111111111111111",
             "live": False,
         }
         strategy_states = [
@@ -59,7 +59,7 @@ class WorkerTests(unittest.TestCase):
     def test_stale_jup_paper_record_is_not_cleared_if_wallet_has_tokens(self):
         position = {
             "symbol": "JUP",
-            "mint": worker.LEGACY_JUP_MINT,
+            "mint": "JUPmint111111111111111111111111111111111111",
             "live": False,
         }
         signer = type("Signer", (), {"pubkey": lambda self: "wallet"})()
