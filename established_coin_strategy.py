@@ -14,6 +14,7 @@ from pathlib import Path
 
 import requests
 
+import raydium_live as live_adapter
 from raydium_live import (
     readiness as live_readiness,
     buy as live_buy,
@@ -161,6 +162,46 @@ def _momentum_confirmed(state, mint, price_proxy):
     return all(float(samples[i]["price"]) < float(samples[i - 1]["price"])
                for i in range(1, len(samples)))
 
+def _clear_verified_stale_paper_position(state, position):
+    """Clear only a paper record proven unrelated to any live wallet holding."""
+    if position.get("live") is not False:
+        return False
+    mint = position.get("mint")
+    if mint not in {coin["mint"] for coin in ESTABLISHED_COINS}:
+        return False
+    try:
+        execution = live_adapter._state(allow_pending=True)
+        if execution.get("pending") is not None or execution.get("position") is not None:
+            return False
+        signer = live_adapter._wallet_keypair()
+        address = str(signer.pubkey())
+        if live_adapter._token_balance_raw(address, mint) != 0:
+            return False
+        # Re-read both state files immediately before clearing the stale paper record.
+        latest = _load_state()
+        latest_position = latest.get("position")
+        execution = live_adapter._state(allow_pending=True)
+        if (not isinstance(latest_position, dict)
+                or latest_position.get("live") is not False
+                or latest_position.get("mint") != mint
+                or execution.get("pending") is not None
+                or execution.get("position") is not None
+                or live_adapter._token_balance_raw(address, mint) != 0):
+            return False
+        latest["position"] = None
+        _save_state(latest)
+        print("ESTABLISHED COIN STALE PAPER POSITION CLEARED SAFELY:",
+              position.get("symbol"), "live_position=false pending=false wallet_tokens=0",
+              flush=True)
+        state.clear()
+        state.update(latest)
+        return True
+    except Exception as exc:
+        print("ESTABLISHED COIN STALE PAPER RECONCILIATION DEFERRED:",
+              type(exc).__name__, flush=True)
+        return False
+
+
 def scan_once():
     status = live_readiness()
     if status.get("enabled") and not status.get("ready"):
@@ -177,6 +218,9 @@ def scan_once():
         if position and position.get("live") and not actual:
             print("ESTABLISHED COIN LIVE POSITION MISSING; halted for reconciliation", flush=True)
             return {"position_open": True, "live_blocked": True, "reason": "live_position_missing"}
+
+    if position and status.get("enabled") and _clear_verified_stale_paper_position(state, position):
+        position = None
 
     if position:
         try:
