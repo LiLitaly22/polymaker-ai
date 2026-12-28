@@ -59,7 +59,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         wallet_status = raydium_live_readiness()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
-            "provider": "Raydium LaunchLab + Jupiter Swap API V2",
+            "provider": "Established coins only (JUP, BONK, WIF) + Jupiter Swap API V2",
             "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
@@ -70,12 +70,12 @@ class HealthHandler(BaseHTTPRequestHandler):
         }
         body = json.dumps({
             "status": "ok",
-            "mode": "raydium_jupiter_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "raydium_jupiter_paper",
+            "mode": "established_coins_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "established_coins_paper",
             "live_orders_enabled": bool(wallet_status.get("enabled") and wallet_status.get("ready")),
-            "raydium_jupiter": raydium_jupiter,
+            "established_coins": raydium_jupiter,
             "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": False,
-            "raydium_jupiter_monitor_enabled": True,
+            "established_coin_monitor_enabled": True,
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
