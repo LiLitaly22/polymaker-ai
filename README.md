@@ -108,6 +108,14 @@ the worker and these existing Railway variables available:
 - `PUMP_FUN_LIVE_STATE_PATH` (defaults to `/data/pumpfun_live_state.json`)
 
 Run `python solana_reconcile.py`. The JSON output intentionally omits wallet
+The running worker exposes this diagnostic through
+`GET /api/diagnostics/pumpfun-reconciliation`, protected by the existing
+`POLYMAKER_DIAGNOSTIC_TOKEN` using an `Authorization: Bearer` header. The
+endpoint reads the worker's own mounted state volume and its configured
+read-only Solana RPC. It returns no wallet address, mint, signature, or RPC URL.
+Do not put the diagnostic token in a URL, browser history, logs, GitHub, or chat.
+
+The JSON output intentionally omits wallet
 addresses, token mints, transaction signatures, and RPC URLs. A positive
 `confirmed_exit` requires a successful confirmed sell transaction and a zero
 current token balance. `state_mutated` is always false; strategy state must be
