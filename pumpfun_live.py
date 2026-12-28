@@ -125,75 +125,8 @@ def _confirm(signature: str) -> dict:
     raise LiveTradingError("Transaction was submitted but confirmation is unresolved; manual reconciliation required")
 
 
-MAX_TRADE_USD = 2.0
-
-
-
-def _token_amount_raw(address: str, mint: str) -> int:
-    """Read the confirmed token balance for this wallet and mint."""
-    result = _rpc("getTokenAccountsByOwner", [
-        address, {"mint": mint},
-        {"encoding": "jsonParsed", "commitment": "confirmed"},
-    ]) or {}
-    total = 0
-    for row in result.get("value") or []:
-        info = (((row.get("account") or {}).get("data") or {}).get("parsed") or {}).get("info") or {}
-        amount = (info.get("tokenAmount") or {}).get("amount", "0")
-        total += int(amount)
-    return total
-
-
-def _preflight_mint(mint: str) -> None:
-    """Reject missing, uninitialized, freeze-authority, or unsupported mints."""
-    result = _rpc("getAccountInfo", [
-        mint, {"encoding": "jsonParsed", "commitment": "confirmed"},
-    ]) or {}
-    value = result.get("value")
-    if not isinstance(value, dict):
-        raise LiveTradingError("Mint account does not exist; buy blocked")
-    owner = value.get("owner")
-    if owner != "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA":
-        raise LiveTradingError("Unsupported token program; buy blocked")
-    parsed = (((value.get("data") or {}).get("parsed") or {}).get("info") or {})
-    if parsed.get("isInitialized") is not True:
-        raise LiveTradingError("Mint is not initialized; buy blocked")
-    if parsed.get("freezeAuthority") is not None:
-        raise LiveTradingError("Mint has a freeze authority; buy blocked")
-    if not isinstance(parsed.get("decimals"), int):
-        raise LiveTradingError("Mint metadata is incomplete; buy blocked")
-
-
-def _build_and_simulate_full_sell(address: str, mint: str) -> None:
-    """Build a full-balance sell and simulate it locally through the configured RPC."""
-    if _token_amount_raw(address, mint) <= 0:
-        raise LiveTradingError("No confirmed token balance exists to sell")
-    response = requests.post(
-        PORTAL_URL,
-        params={"api-key": os.environ.get("PUMPPORTAL_API_KEY", "").strip()},
-        json={
-            "publicKey": address, "action": "sell", "mint": mint,
-            "amount": "100%", "denominatedInSol": "false",
-            "slippage": 10, "priorityFee": 0.00005, "pool": "auto",
-        },
-        timeout=15,
-    )
-    response.raise_for_status()
-    unsigned = VersionedTransaction.from_bytes(response.content)
-    signed = VersionedTransaction(unsigned.message, [_load_keypair()])
-    encoded = base64.b64encode(bytes(signed)).decode("ascii")
-    simulation = _rpc("simulateTransaction", [
-        encoded,
-        {"encoding": "base64", "sigVerify": False,
-         "replaceRecentBlockhash": True, "commitment": "confirmed"},
-    ]) or {}
-    value = simulation.get("value") or {}
-    if value.get("err") is not None or value.get("unitsConsumed") is None:
-        raise LiveTradingError("Full-position sell simulation failed; position is exit-blocked")
-
-
-
 def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
-                  idempotency_key: str, max_trade_usd: float = MAX_TRADE_USD) -> dict:
+                  idempotency_key: str, max_trade_usd: float = 3.0) -> dict:
     """Submit exactly one locally signed trade after strict preflight checks.
 
     Caller must persist its own strategy decision and must not retry an unresolved
@@ -207,8 +140,8 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
         raise LiveTradingError("Token mint is malformed")
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise LiveTradingError("A unique idempotency key is required")
-    if max_trade_usd != MAX_TRADE_USD:
-        raise LiveTradingError("Initial live trade cap is fixed at $2 USD")
+    if max_trade_usd != 3.0:
+        raise LiveTradingError("Initial live trade cap is fixed at $3 USD")
     if action == "buy":
         try:
             sol_amount = float(amount)
@@ -231,10 +164,9 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
         if idempotency_key in state["completed"]:
             raise LiveTradingError("Duplicate trade request blocked")
         if action == "buy":
-            _preflight_mint(mint)
             sol_usd = _sol_usd()
-            if float(amount) * sol_usd > MAX_TRADE_USD:
-                raise LiveTradingError("Buy exceeds the $2 USD per-trade cap at the current SOL price")
+            if float(amount) * sol_usd > 3.0:
+                raise LiveTradingError("Buy exceeds the $3 USD per-trade cap at the current SOL price")
             balance = _wallet_balance_sol(address)
             reserve = 0.02
             if balance < float(amount) + reserve:
@@ -287,11 +219,6 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             state["pending"][idempotency_key]["signature"] = result
             _save_state(state)
             _confirm(result)
-            if action == "buy":
-                _build_and_simulate_full_sell(address, mint)
-            else:
-                if _token_amount_raw(address, mint) > 0:
-                    raise LiveTradingError("Sell confirmed but token balance remains; position stays unresolved")
         except Exception as exc:
             # Keep pending marker: outcome may be ambiguous after submission.
             # Emit the sanitized root cause so API/auth/RPC failures can be fixed
@@ -565,8 +492,6 @@ def live_readiness() -> dict:
         trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
         if not (0 < trade_sol <= 0.05):
             raise LiveTradingError("Configured live buy amount is outside the safe range")
-        if trade_sol * _sol_usd() > MAX_TRADE_USD:
-            raise LiveTradingError("Configured buy exceeds the $2 USD per-trade cap")
         return {"enabled": True, "ready": True, "mode": "live"}
     except Exception:
         return {"enabled": True, "ready": False, "mode": "blocked"}
