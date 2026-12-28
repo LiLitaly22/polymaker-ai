@@ -62,22 +62,29 @@ class ReconcileTests(unittest.TestCase):
 
     def test_program_invocation_without_sell_instruction_is_not_a_sell(self):
         tx = {"transaction": {"message": {"instructions": [
-            {"programId": PROGRAM_ID, "data": "An6UebxCZd"}
+            {"programId": PROGRAM_ID, "accounts": [MINT], "data": "An6UebxCZd"}
         ]}}}
-        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID))
+        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID, MINT))
 
     def test_compiled_pumpfun_sell_discriminator_is_recognized(self):
         tx = {"transaction": {"message": {"instructions": [
-            {"programId": PROGRAM_ID, "data": "9gVynCQsA1A"}
+            {"programId": PROGRAM_ID, "accounts": [MINT], "data": "9gVynCQsA1A"}
         ]}}}
         self.assertTrue(_has_program_instruction(tx, PROGRAM_ID))
 
     def test_other_program_sell_like_instruction_is_not_accepted(self):
         tx = {"transaction": {"message": {"instructions": [
-            {"programId": "11111111111111111111111111111111",
+            {"programId": "11111111111111111111111111111111", "accounts": [MINT],
              "parsed": {"type": "sell", "info": {}}}
         ]}}}
         self.assertFalse(_has_program_instruction(tx, PROGRAM_ID))
+
+    def test_sell_for_different_mint_is_not_accepted(self):
+        tx = {"transaction": {"message": {"instructions": [
+            {"programId": PROGRAM_ID, "accounts": ["So11111111111111111111111111111111111111112"],
+             "data": "9gVynCQsA1A"}
+        ]}}}
+        self.assertFalse(_has_program_instruction(tx, PROGRAM_ID, MINT))
 
     def test_missing_https_rpc_fails_closed_without_request(self):
         session = FakeSession([])
@@ -129,7 +136,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_confirmed_sell_and_zero_balance_are_required_for_exit(self):
         tx_sell = {"transaction": {"message": {"instructions": [
-            {"programId": PROGRAM_ID, "parsed": {"type": "sell", "info": {}}}
+            {"programId": PROGRAM_ID, "accounts": [MINT], "parsed": {"type": "sell", "info": {}}}
         ]}}, "meta": {
             "err": None, "fee": 5000,
             "preTokenBalances": [{"owner": OWNER, "mint": MINT,
