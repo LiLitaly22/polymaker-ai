@@ -108,6 +108,35 @@ class RaydiumJupiterTests(unittest.TestCase):
                 self.assertEqual(state["position"]["mint"], "A" * 32)
                 self.assertEqual(state["position"]["token_amount_raw"], 1234)
 
+    def test_live_entry_records_confirmed_live_fill_values(self):
+        import raydium_live
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "paper.json")
+            env = {"RAYDIUM_PAPER_STATE_PATH": path}
+            with patch.dict(os.environ, env), \
+                 patch.object(raydium_jupiter, "fetch_latest_launches", return_value=[{
+                     "mint": "B" * 32, "creator": "creator-wallet", "poolId": "pool-live",
+                     "symbol": "LIVE", "createAt": int(time.time()),
+                 }]), \
+                 patch.object(raydium_jupiter, "screen_sellability", return_value={
+                     "sellable": True, "expected_token_amount": 123,
+                     "buy_amount_lamports": 1000000,
+                 }), \
+                 patch.object(raydium_live, "readiness", return_value={"enabled": True, "ready": True}), \
+                 patch.object(raydium_live, "get_position", return_value=None), \
+                 patch.object(raydium_live, "buy", return_value={
+                     "entry_sol": 0.01, "token_amount_raw": "9876", "signature": "live-buy-signature",
+                 }) as live_buy:
+                result = raydium_jupiter.scan_once()
+            self.assertTrue(result["entry"])
+            live_buy.assert_called_once_with("B" * 32, "buy:" + "B" * 32)
+            with open(path, encoding="utf-8") as file:
+                state = json.load(file)
+            self.assertTrue(state["position"]["live"])
+            self.assertEqual(state["position"]["entry_lamports"], 10000000)
+            self.assertEqual(state["position"]["token_amount_raw"], 9876)
+            self.assertEqual(state["position"]["live_entry_signature"], "live-buy-signature")
+
     def _write_position(self, path, opened_at):
         state = {
             "seen_mints": [],
