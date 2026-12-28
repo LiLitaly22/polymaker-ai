@@ -311,3 +311,61 @@ def get_position():
         return None
     with LOCK:
         return _state().get("position")
+
+LEGACY_JUP_MINT = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"
+
+
+def close_legacy_jup_position(idempotency_key):
+    """One-shot, exact-mint manual close for the previously tracked JUP position."""
+    if not _enabled():
+        raise LiveExecutionError("Raydium live trading is disabled")
+    with LOCK:
+        signer = _wallet_keypair()
+        address = str(signer.pubkey())
+        state = _state(allow_pending=True)
+        if state.get("pending") is not None:
+            raise LiveExecutionError("An unresolved transaction exists; JUP close not submitted")
+        position = state.get("position")
+        if not isinstance(position, dict) or position.get("mint") != LEGACY_JUP_MINT:
+            if idempotency_key in state.get("completed", []) and position is None:
+                return {"status": "already_closed"}
+            raise LiveExecutionError("Tracked position is not the exact legacy JUP mint")
+        if idempotency_key in state.get("completed", []):
+            raise LiveExecutionError("JUP close idempotency key already used")
+        amount = _token_balance_raw(address, LEGACY_JUP_MINT)
+        if amount <= 0:
+            state["position"] = None
+            state.setdefault("completed", []).append(idempotency_key)
+            state["completed"] = state["completed"][-1000:]
+            _save(state)
+            return {"status": "already_empty"}
+        order = _quote(LEGACY_JUP_MINT, SOL_MINT, amount, address)
+        if (int(order.get("outAmount", "0")) <= 0
+                or not order.get("routePlan") or not order.get("transaction")):
+            raise LiveExecutionError("No executable full-position JUP sell route; position remains open")
+        result = _execute_order(
+            order, signer, idempotency_key, "manual_close_jup", LEGACY_JUP_MINT, amount
+        )
+        remaining = _token_balance_raw(address, LEGACY_JUP_MINT)
+        if remaining != 0:
+            state = _state(allow_pending=True)
+            if isinstance(state.get("pending"), dict):
+                state["pending"]["remaining_raw"] = str(remaining)
+                _save(state)
+            raise LiveExecutionError("JUP sell confirmed but tokens remain; trading halted")
+        state = _state(allow_pending=True)
+        pending = state.get("pending")
+        tracked = state.get("position")
+        if (not isinstance(pending, dict)
+                or pending.get("id") != idempotency_key
+                or pending.get("signature") != result.get("signature")
+                or not isinstance(tracked, dict)
+                or tracked.get("mint") != LEGACY_JUP_MINT):
+            raise LiveExecutionError("JUP close state changed after execution; reconciliation required")
+        state["pending"] = None
+        state["position"] = None
+        state.setdefault("completed", []).append(idempotency_key)
+        state["completed"] = state["completed"][-1000:]
+        state["last_exit_signature"] = result["signature"]
+        _save(state)
+        return {"status": "confirmed", "signature": result["signature"]}
