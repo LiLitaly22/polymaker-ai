@@ -153,6 +153,61 @@ class HealthHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         request_path = urlsplit(self.path).path.rstrip("/") or "/"
+        if request_path == "/api/diagnostics/clear-stale-paper-position":
+            expected_token = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
+            if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
+                self._send_json(401, {"error": "Unauthorized."})
+                return
+            try:
+                # Clear only a positively identified paper-only record. Never touch
+                # live adapter state, pending transactions, or any nonzero token balance.
+                strategy_state = established_strategy._load_state()
+                execution_state = live_adapter._state(allow_pending=True)
+                position = strategy_state.get("position")
+                if not isinstance(position, dict) or position.get("live") is not False:
+                    self._send_json(409, {"error": "Saved position is not explicitly paper; no change made.", "state_mutated": False})
+                    return
+                if execution_state.get("pending") is not None or execution_state.get("position") is not None:
+                    self._send_json(409, {"error": "Live adapter has a position or pending transaction; no change made.", "state_mutated": False})
+                    return
+                mint = position.get("mint")
+                coin = next((item for item in established_strategy.ESTABLISHED_COINS if item["mint"] == mint), None)
+                if coin is None:
+                    self._send_json(409, {"error": "Saved paper position mint is not on the allowlist; no change made.", "state_mutated": False})
+                    return
+                signer = live_adapter._wallet_keypair()
+                address = str(signer.pubkey())
+                if live_adapter._token_balance_raw(address, mint) != 0:
+                    self._send_json(409, {"error": "Wallet has tokens for this mint; no change made.", "state_mutated": False})
+                    return
+                # Re-read both state files immediately before the only write.
+                latest_strategy = established_strategy._load_state()
+                latest_execution = live_adapter._state(allow_pending=True)
+                latest_position = latest_strategy.get("position")
+                if (not isinstance(latest_position, dict)
+                        or latest_position.get("live") is not False
+                        or latest_position.get("mint") != mint
+                        or latest_execution.get("pending") is not None
+                        or latest_execution.get("position") is not None
+                        or live_adapter._token_balance_raw(address, mint) != 0):
+                    self._send_json(409, {"error": "State changed during reconciliation; no change made.", "state_mutated": False})
+                    return
+                latest_strategy["position"] = None
+                established_strategy._save_state(latest_strategy)
+                self._send_json(200, {
+                    "status": "stale_paper_position_cleared",
+                    "symbol": coin["symbol"],
+                    "live_position_touched": False,
+                    "pending_transaction_touched": False,
+                    "state_mutated": True,
+                })
+            except Exception as error:
+                self._send_json(503, {
+                    "error": "Safe paper-position reconciliation unavailable.",
+                    "reason": type(error).__name__,
+                    "state_mutated": False,
+                })
+            return
         if request_path not in ("/api/wallet/challenge", "/api/wallet/verify"):
             self._send_json(404, {"error": "Not found."})
             return
