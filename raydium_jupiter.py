@@ -301,12 +301,31 @@ def scan_once():
             response = getattr(error, "response", None)
             status_code = getattr(response, "status_code", None)
             retry_after = response.headers.get("Retry-After") if response is not None else None
+            # Log only allowlisted, bounded provider error fields; never dump raw bodies,
+            # request URLs, headers, wallet data, or API credentials.
+            provider_error = ""
+            if response is not None:
+                try:
+                    body = response.json()
+                    if isinstance(body, dict):
+                        parts = []
+                        for field in ("errorCode", "errorMessage", "error", "message"):
+                            value = body.get(field)
+                            if value is not None and isinstance(value, (str, int, float)):
+                                safe = " ".join(str(value).split())
+                                safe = "".join(ch for ch in safe if ch.isprintable())[:180]
+                                if safe:
+                                    parts.append(field + "=" + safe)
+                        provider_error = " ".join(parts)[:360]
+                except (ValueError, TypeError):
+                    provider_error = "provider_body_unavailable"
             print(
                 "RAYDIUM PAPER POSITION CHECK FAILED CLOSED:",
                 "stage=", stage,
                 "error=", type(error).__name__,
                 "http_status=", status_code,
                 "retry_after=", retry_after,
+                "provider_error=", provider_error,
                 flush=True,
             )
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
