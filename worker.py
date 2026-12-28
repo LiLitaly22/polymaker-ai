@@ -160,9 +160,6 @@ def log_live_state_diagnostics():
         "execution": os.environ.get("PUMP_FUN_LIVE_STATE_PATH", "/data/pumpfun_live_state.json"),
         "strategy": os.environ.get("PUMP_FUN_LIVE_STRATEGY_STATE_PATH", "/data/pumpfun_live_strategy_state.json"),
     }
-    wallet_address = os.environ.get("PUMP_FUN_WALLET_ADDRESS", "").strip()
-    if wallet_address:
-        print("PUMP.FUN WALLET PUBLIC ADDRESS: " + wallet_address, flush=True)
     print("PUMP.FUN LIVE READINESS: " + json.dumps(live_readiness(), sort_keys=True), flush=True)
     for label, path in paths.items():
         try:
@@ -171,15 +168,14 @@ def log_live_state_diagnostics():
                 detail = {"error": "state is not a JSON object"}
             elif label == "execution":
                 detail = {
-                    "pending": state.get("pending"),
+                    "pending": bool(state.get("pending")),
                     "day": state.get("day"),
-                    "spent_sol": state.get("spent_sol"),
                     "completed_count": len(state.get("completed", [])) if isinstance(state.get("completed", []), list) else "invalid",
                 }
             else:
                 detail = {
-                    "pending": state.get("pending"),
-                    "position": state.get("position"),
+                    "pending": bool(state.get("pending")),
+                    "position_recorded_open": isinstance(state.get("position"), dict),
                     "seen_mints_count": len(state.get("seen_mints", [])) if isinstance(state.get("seen_mints", []), list) else "invalid",
                 }
             print("PUMP.FUN STATE DIAGNOSTIC " + label + ": " + json.dumps(detail, sort_keys=True), flush=True)
@@ -187,6 +183,39 @@ def log_live_state_diagnostics():
             print("PUMP.FUN STATE DIAGNOSTIC " + label + ": file not found", flush=True)
         except Exception as error:
             print("PUMP.FUN STATE DIAGNOSTIC " + label + ": unreadable (" + type(error).__name__ + ")", flush=True)
+
+
+def run_read_only_position_reconciliation():
+    """Run one read-only chain check without blocking the scanner or exposing identifiers."""
+    try:
+        result = reconcile_position()
+        fields = (
+            "position_recorded_open", "current_token_balance_nonzero",
+            "confirmed_buy_found", "successful_confirmed_sell_transactions",
+            "confirmed_full_exit_sell_transactions", "transactions_examined",
+            "transactions_unavailable", "signature_history_window_incomplete",
+            "strategy_pending", "execution_pending_count",
+            "on_chain_reconciliation_complete", "confirmed_exit", "state_mutated",
+        )
+        summary = {key: result[key] for key in fields if key in result}
+        print("PUMP.FUN READ-ONLY CHAIN RECONCILIATION: " +
+              json.dumps(summary, sort_keys=True), flush=True)
+    except ReconciliationError as error:
+        print("PUMP.FUN READ-ONLY CHAIN RECONCILIATION UNAVAILABLE: " +
+              str(error), flush=True)
+    except Exception as error:
+        print("PUMP.FUN READ-ONLY CHAIN RECONCILIATION ERROR: " +
+              type(error).__name__, flush=True)
+
+
+def start_read_only_position_reconciliation():
+    thread = threading.Thread(
+        target=run_read_only_position_reconciliation,
+        name="pumpfun-read-only-reconciliation",
+        daemon=True,
+    )
+    thread.start()
+    return thread
 
 
 def scan_once():
@@ -216,6 +245,7 @@ def run_forever():
     log_live_state_diagnostics()
     print("PUMP.FUN LEGACY RECONCILIATION RESULT:", reconcile_legacy_pending(), flush=True)
     start_monitor()
+    start_read_only_position_reconciliation()
     while True:
         started = time.monotonic()
         try:
