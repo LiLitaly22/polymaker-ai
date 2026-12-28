@@ -188,7 +188,7 @@ def scan_once():
                            "stop_loss_15_percent" if value <= stop else None)
             if exit_reason:
                 if position.get("live"):
-                    result = live_sell(position["mint"], "established-sell:" + position["mint"])
+                    result = live_sell(position["mint"], "established-sell:" + position["mint"] + ":" + str(position.get("opened_at", 0)))
                     print("ESTABLISHED COIN LIVE SELL CONFIRMED:", position["symbol"],
                           "signature=", result["signature"], flush=True)
                 pnl = value - int(position["entry_lamports"])
@@ -225,7 +225,7 @@ def scan_once():
                 continue
             live_result = None
             if status.get("enabled"):
-                live_result = live_buy(coin["mint"], "established-buy:" + coin["mint"])
+                live_result = live_buy(coin["mint"], "established-buy:" + coin["mint"] + ":" + str(int(time.time())))
             entry_lamports = (
                 int(round(float(live_result["entry_sol"]) * LAMPORTS_PER_SOL))
                 if live_result else screened["entry_lamports"]
