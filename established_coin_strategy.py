@@ -150,7 +150,7 @@ def _momentum_confirmed(state, mint, price_proxy):
         return False
     samples.append({"at": now, "price": float(price_proxy)})
     samples[:] = samples[-MOMENTUM_SAMPLES_REQUIRED:]
-    # Dynamic candidates retain their own recent samples between scans.
+    # Retain the BTC momentum samples between scans.
     _save_state(state)
     if len(samples) < MOMENTUM_SAMPLES_REQUIRED:
         return False
@@ -207,6 +207,10 @@ def scan_once():
 
     state = _load_state()
     position = state.get("position")
+    if position and position.get("mint") not in {coin["mint"] for coin in ESTABLISHED_COINS}:
+        print("NON-BITCOIN POSITION DETECTED; no trade submitted; manual reconciliation required",
+              position.get("symbol"), flush=True)
+        return {"position_open": True, "live_blocked": True, "reason": "non_bitcoin_position"}
     if status.get("enabled"):
         actual = get_live_position()
         if actual and (not position or actual.get("mint") != position.get("mint")):
@@ -301,7 +305,7 @@ def scan_once():
                   "reason=", type(exc).__name__, flush=True)
     state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
     _save_state(state)
-    print("COIN SCAN: established plus paper-only dynamic candidates; no qualifying route", flush=True)
+    print("BITCOIN SCAN: no qualifying cbBTC route", flush=True)
     return {"position_open": False, "entry": False}
 
 
