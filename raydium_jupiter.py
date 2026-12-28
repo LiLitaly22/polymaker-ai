@@ -21,7 +21,11 @@ LAMPORTS_PER_SOL = 1_000_000_000
 DEFAULT_BUY_SOL = 0.001
 DEFAULT_INTERVAL = 15
 MAX_PRICE_IMPACT_PCT = 5.0
+MAX_ROUNDTRIP_LOSS_PCT = 15.0
+MAX_LAUNCHES_PER_CYCLE = 3
 _SESSION = requests.Session()
+_JUPITER_RATE_LOCK = threading.Lock()
+_LAST_JUPITER_REQUEST = 0.0
 _STOP = threading.Event()
 _STARTED = False
 
@@ -94,9 +98,17 @@ def jupiter_quote(input_mint, output_mint, amount):
         "amount": str(int(amount)),
         "slippageBps": "500",
     }
-    response = _SESSION.get(
-        JUPITER_ORDER_URL, params=params, headers=_jupiter_headers(), timeout=12
-    )
+    global _LAST_JUPITER_REQUEST
+    # Keyless Jupiter access is limited to 0.5 requests/second. Keep this
+    # conservative even when a key is configured; never burst the quote API.
+    with _JUPITER_RATE_LOCK:
+        delay = 2.05 - (time.monotonic() - _LAST_JUPITER_REQUEST)
+        if delay > 0:
+            time.sleep(delay)
+        response = _SESSION.get(
+            JUPITER_ORDER_URL, params=params, headers=_jupiter_headers(), timeout=12
+        )
+        _LAST_JUPITER_REQUEST = time.monotonic()
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict):
@@ -122,10 +134,16 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
         sol_out = int(sell.get("outAmount", "0"))
         if sol_out <= 0 or not sell.get("routePlan"):
             return {"sellable": False, "reason": "no_sell_route"}
-        impact_raw = sell.get("priceImpactPct", "0")
-        impact = abs(float(impact_raw))
+        if sell.get("priceImpact") is not None:
+            impact = abs(float(sell["priceImpact"]))
+        else:
+            # Legacy priceImpactPct is a fractional ratio, not percentage points.
+            impact = abs(float(sell.get("priceImpactPct", "0"))) * 100.0
         if impact > MAX_PRICE_IMPACT_PCT:
             return {"sellable": False, "reason": "sell_price_impact_too_high"}
+        roundtrip_loss = max(0.0, (1.0 - sol_out / buy_amount) * 100.0)
+        if roundtrip_loss > MAX_ROUNDTRIP_LOSS_PCT:
+            return {"sellable": False, "reason": "roundtrip_loss_too_high"}
         return {
             "sellable": True,
             "reason": "two_way_quote_available",
@@ -133,6 +151,7 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
             "expected_token_amount": token_amount,
             "expected_sell_lamports": sol_out,
             "sell_price_impact_pct": impact,
+            "roundtrip_loss_pct": roundtrip_loss,
             "buy_router": buy.get("router"),
             "sell_router": sell.get("router"),
         }
@@ -141,7 +160,7 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
 
 
 def scan_once():
-    launches = fetch_latest_launches()
+    launches = fetch_latest_launches(limit=MAX_LAUNCHES_PER_CYCLE)
     checked = 0
     candidates = 0
     for row in launches:
