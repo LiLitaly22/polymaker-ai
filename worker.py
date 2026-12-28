@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from Bot import scan_markets
 from paper_trader import process_opportunities
-from raydium_jupiter import start_monitor
+from established_coin_strategy import start_monitor
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
@@ -59,7 +59,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         wallet_status = raydium_live_readiness()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
-            "provider": "Raydium LaunchLab + Jupiter Swap API V2",
+            "provider": "Established coins only (JUP, BONK, WIF) + Jupiter Swap API V2",
             "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
@@ -70,12 +70,12 @@ class HealthHandler(BaseHTTPRequestHandler):
         }
         body = json.dumps({
             "status": "ok",
-            "mode": "raydium_jupiter_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "raydium_jupiter_paper",
+            "mode": "established_coins_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "established_coins_paper",
             "live_orders_enabled": bool(wallet_status.get("enabled") and wallet_status.get("ready")),
-            "raydium_jupiter": raydium_jupiter,
+            "established_coins": raydium_jupiter,
             "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": False,
-            "raydium_jupiter_monitor_enabled": True,
+            "established_coin_monitor_enabled": True,
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -159,7 +159,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("RAYDIUM/JUPITER MODE: paper strategy; live execution disabled", flush=True)
+    print("ESTABLISHED COINS ONLY: SOL, JUP, BONK, WIF; 50% take-profit; live mode remains separately gated", flush=True)
     start_monitor()
     while True:
         started = time.monotonic()
