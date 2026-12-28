@@ -41,7 +41,7 @@ class RaydiumJupiterTests(unittest.TestCase):
         self.assertEqual(result["reason"], "no_sell_route")
 
     def test_quote_failure_fails_closed(self):
-        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=RuntimeError("no route")):
+        with patch.object(raydium_jupiter, "jupiter_quote", side_effect=__import__("requests").ConnectionError("no route")):
             result = raydium_jupiter.screen_sellability("A" * 32)
         self.assertFalse(result["sellable"])
         self.assertEqual(result["reason"], "quote_unavailable")
