@@ -93,7 +93,16 @@ class ReconcileTests(unittest.TestCase):
         self.assertFalse(result["state_mutated"])
 
     def test_zero_balance_without_confirmed_sell_never_reports_exit(self):
-        session = FakeSession([{"value": []}, [], None])
+        tx_buy = {"meta": {
+            "err": None, "fee": 5000,
+            "preTokenBalances": [],
+            "postTokenBalances": [{"owner": OWNER, "mint": MINT,
+                                   "uiTokenAmount": {"amount": "10"}}],
+        }}
+        session = FakeSession([
+            {"value": []}, [], tx_buy,
+            {"value": [{"err": None, "confirmationStatus": "confirmed"}]},
+        ])
         result = reconcile_position(session=session, env=self.env)
         self.assertFalse(result["confirmed_exit"])
         self.assertTrue(result["on_chain_reconciliation_complete"])
