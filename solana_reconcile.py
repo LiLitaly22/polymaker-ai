@@ -77,27 +77,57 @@ def _confirmed_status(session, endpoint: str, signature: str) -> bool:
     )
 
 
+# Discriminators from Pump.fun's published bonding-curve IDL. Invoking the
+# program alone is not evidence of a sale: buys and admin calls use it too.
+PUMP_FUN_SELL_DISCRIMINATORS = {
+    bytes([51, 230, 133, 164, 1, 127, 131, 173]),  # sell
+    bytes([93, 246, 130, 60, 231, 233, 64, 178]),  # sell_v2
+    bytes([28, 146, 222, 119, 38, 196, 105, 213]),  # sell_v3
+}
+BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+def _base58_decode(value: str):
+    if not isinstance(value, str) or not value:
+        return None
+    number = 0
+    try:
+        for character in value:
+            number = number * 58 + BASE58_ALPHABET.index(character)
+    except ValueError:
+        return None
+    decoded = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    leading_zeroes = len(value) - len(value.lstrip("1"))
+    return (bytes([0]) * leading_zeroes) + decoded
+
+def _is_pumpfun_sell_instruction(instruction: dict, program_id: str) -> bool:
+    if instruction.get("programId") != program_id:
+        return False
+    parsed = instruction.get("parsed")
+    if isinstance(parsed, dict):
+        parsed_type = parsed.get("type")
+        if isinstance(parsed_type, str):
+            return parsed_type.lower() in ("sell", "sell_v2", "sell_v3")
+    data = _base58_decode(instruction.get("data"))
+    return bool(data and data[:8] in PUMP_FUN_SELL_DISCRIMINATORS)
+
 def _has_program_instruction(tx: dict, program_id: str) -> bool:
     message = ((tx.get("transaction") or {}).get("message") or {})
     keys = message.get("accountKeys") or []
-
     def key_at(index):
         if not isinstance(index, int) or index < 0 or index >= len(keys):
             return None
         item = keys[index]
         return item.get("pubkey") if isinstance(item, dict) else item
-
     instructions = list(message.get("instructions") or [])
     for group in (tx.get("meta") or {}).get("innerInstructions") or []:
         instructions.extend(group.get("instructions") or [])
     for instruction in instructions:
-        if instruction.get("programId") == program_id:
-            return True
-        if key_at(instruction.get("programIdIndex")) == program_id:
+        program = instruction.get("programId") or key_at(instruction.get("programIdIndex"))
+        if program == program_id and _is_pumpfun_sell_instruction(
+            dict(instruction, programId=program), program_id
+        ):
             return True
     return False
-
-
 def _transaction_balance_delta(session, endpoint: str, signature: str,
                                owner: str, mint: str, program_id: str):
     tx = _rpc(
