@@ -326,6 +326,9 @@ def scan_once():
                 "http_status=", status_code,
                 "retry_after=", retry_after,
                 "provider_error=", provider_error,
+                "mint=", str(position.get("mint", ""))[:44] if isinstance(position, dict) else "",
+                "amount_raw=", str(position.get("token_amount_raw", ""))[:32] if isinstance(position, dict) else "",
+                "position_live=", bool(position.get("live")) if isinstance(position, dict) else False,
                 flush=True,
             )
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
