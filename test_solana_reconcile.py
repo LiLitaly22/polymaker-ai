@@ -1,0 +1,108 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from solana_reconcile import ReconciliationError, reconcile_position
+
+
+OWNER = "9xQ4b1rV7FdKe6zSNtxcoNyeNZCxWU9ZLMjakuQoAfnu"
+MINT = "So11111111111111111111111111111111111111112"
+BUY_SIG = "B" * 64
+SELL_SIG = "S" * 64
+
+
+class FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class FakeSession:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def post(self, url, json, timeout):
+        self.calls.append(json)
+        method = json["method"]
+        value = self.responses.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return FakeResponse({"result": value})
+
+
+class ReconcileTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.strategy_path = str(Path(self.temp.name) / "strategy.json")
+        self.execution_path = str(Path(self.temp.name) / "execution.json")
+        self.env = {
+            "SOLANA_RPC_URL": "https://rpc.invalid",
+            "PUMP_FUN_WALLET_ADDRESS": OWNER,
+            "PUMP_FUN_LIVE_STRATEGY_STATE_PATH": self.strategy_path,
+            "PUMP_FUN_LIVE_STATE_PATH": self.execution_path,
+        }
+        Path(self.strategy_path).write_text(json.dumps({
+            "position": {"mint": MINT, "buy_signature": BUY_SIG,
+                         "entry_time": "2026-12-01T00:00:00+00:00"},
+            "pending": None,
+        }))
+        Path(self.execution_path).write_text(json.dumps({"pending": {}}))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_missing_https_rpc_fails_closed_without_request(self):
+        session = FakeSession([])
+        env = dict(self.env, SOLANA_RPC_URL="http://rpc.invalid")
+        with self.assertRaises(ReconciliationError):
+            reconcile_position(session=session, env=env)
+        self.assertEqual(session.calls, [])
+
+    def test_invalid_owner_fails_closed(self):
+        with self.assertRaises(ReconciliationError):
+            reconcile_position(session=FakeSession([]),
+                               env=dict(self.env, PUMP_FUN_WALLET_ADDRESS="bad"))
+
+    def test_no_recorded_position_does_not_call_rpc(self):
+        Path(self.strategy_path).write_text(json.dumps({"position": None}))
+        session = FakeSession([])
+        result = reconcile_position(session=session, env=self.env)
+        self.assertFalse(result["position_recorded_open"])
+        self.assertFalse(result["state_mutated"])
+        self.assertEqual(session.calls, [])
+
+    def test_nonzero_token_balance_never_reports_exit(self):
+        session = FakeSession([
+            {"value": [{"account": {"data": {"parsed": {"info": {
+                "tokenAmount": {"amount": "10"}}}}}}]},
+            [],
+        ])
+        result = reconcile_position(session=session, env=self.env)
+        self.assertTrue(result["current_token_balance_nonzero"])
+        self.assertFalse(result["confirmed_exit"])
+        self.assertFalse(result["state_mutated"])
+
+    def test_zero_balance_without_confirmed_sell_never_reports_exit(self):
+        session = FakeSession([{"value": []}, []])
+        result = reconcile_position(session=session, env=self.env)
+        self.assertFalse(result["confirmed_exit"])
+        self.assertTrue(result["on_chain_reconciliation_complete"])
+        self.assertFalse(result["state_mutated"])
+
+    def test_rpc_errors_do_not_echo_url_or_secrets(self):
+        session = FakeSession([RuntimeError("failed https://rpc.invalid/private-key")])
+        with self.assertRaises(ReconciliationError) as caught:
+            reconcile_position(session=session, env=self.env)
+        self.assertNotIn("rpc.invalid", str(caught.exception))
+        self.assertNotIn("private-key", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
