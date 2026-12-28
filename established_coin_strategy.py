@@ -306,7 +306,7 @@ def scan_once():
                       "signature=", live_result["signature"], flush=True)
             else:
                 print("ESTABLISHED COIN PAPER ENTRY:", coin["symbol"],
-                      "exit_rule=50_percent_profit", flush=True)
+                      "exit_rule=1_percent_profit", flush=True)
             return {"position_open": True, "entry": True, "symbol": coin["symbol"]}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
             print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin["symbol"],
