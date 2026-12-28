@@ -27,7 +27,7 @@ JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order"
 SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 PAPER_BUY_SOL = 0.001
-TAKE_PROFIT_MULTIPLE = 1.5
+TAKE_PROFIT_MULTIPLE = 1.01
 STOP_LOSS_MULTIPLE = 0.85
 MOMENTUM_SAMPLES_REQUIRED = 2
 MOMENTUM_SAMPLE_SPACING_SECONDS = 5
@@ -230,7 +230,7 @@ def scan_once():
                 return {"position_open": True, "exit": False, "reason": "sell_quote_unavailable"}
             target = int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE)
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
-            exit_reason = ("take_profit_50_percent" if value >= target else
+            exit_reason = ("take_profit_1_percent" if value >= target else
                            "stop_loss_15_percent" if value <= stop else None)
             if exit_reason:
                 if position.get("live"):
