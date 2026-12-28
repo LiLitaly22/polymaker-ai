@@ -360,6 +360,51 @@ def scan_interval_seconds(env=None):
     return interval
 
 
+
+def close_jup_position_once():
+    """Execute the user's explicitly authorized one-shot full JUP position close."""
+    request_id = "manual-close-jup-request-20261228"
+    try:
+        readiness = live_adapter.readiness()
+        if not readiness.get("enabled") or not readiness.get("ready"):
+            print("MANUAL JUP CLOSE BLOCKED: live execution not ready; no transaction sent",
+                  readiness.get("reason", "preflight_failed"), flush=True)
+            return
+        execution_state = live_adapter._state(allow_pending=True)
+        if execution_state.get("pending") is not None:
+            print("MANUAL JUP CLOSE BLOCKED: unresolved transaction; no new transaction sent", flush=True)
+            return
+        tracked = execution_state.get("position")
+        if not isinstance(tracked, dict) or tracked.get("mint") != LEGACY_JUP_MINT:
+            print("MANUAL JUP CLOSE BLOCKED: exact tracked JUP position not found; no transaction sent",
+                  flush=True)
+            return
+        strategy_state = established_strategy._load_state()
+        strategy_position = strategy_state.get("position")
+        if strategy_position is not None and (
+                not isinstance(strategy_position, dict)
+                or strategy_position.get("mint") != LEGACY_JUP_MINT):
+            print("MANUAL JUP CLOSE BLOCKED: strategy state contains a different position; no transaction sent",
+                  flush=True)
+            return
+        result = live_adapter.close_legacy_jup_position(request_id)
+        if isinstance(strategy_position, dict) and strategy_position.get("mint") == LEGACY_JUP_MINT:
+            strategy_state["history"].append({
+                "symbol": "JUP", "mint": LEGACY_JUP_MINT,
+                "entry_lamports": int(strategy_position.get("entry_lamports", 0)),
+                "exit_reason": "manual_close_authorized",
+                "mode": "live",
+                "exit_signature": result.get("signature"),
+                "closed_at": int(time.time()),
+            })
+            strategy_state["history"] = strategy_state["history"][-500:]
+            strategy_state["position"] = None
+            established_strategy._save_state(strategy_state)
+        print("MANUAL JUP CLOSE COMPLETE: status=", result.get("status"),
+              "signature=", result.get("signature", "none"), flush=True)
+    except Exception as error:
+        print("MANUAL JUP CLOSE FAILED SAFELY:", type(error).__name__, flush=True)
+
 def close_bonk_position_once():
     """Honor an explicit one-shot manual BONK close request, fail-closed."""
     request_flag = os.environ.get("POLYMAKER_CLOSE_BONK_ON_START", "").strip().lower()
@@ -428,6 +473,7 @@ def run_forever():
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
     print("BITCOIN ONLY: Coinbase cbBTC on Solana; 1% take-profit; live mode remains separately gated", flush=True)
     close_bonk_position_once()
+    close_jup_position_once()
     reconcile_stale_jup_paper_position_once()
     start_monitor()
     while True:
