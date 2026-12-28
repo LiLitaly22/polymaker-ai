@@ -83,6 +83,7 @@ class ReconcileTests(unittest.TestCase):
             {"value": [{"account": {"data": {"parsed": {"info": {
                 "tokenAmount": {"amount": "10"}}}}}}]},
             [],
+            None,
         ])
         result = reconcile_position(session=session, env=self.env)
         self.assertTrue(result["current_token_balance_nonzero"])
@@ -90,7 +91,7 @@ class ReconcileTests(unittest.TestCase):
         self.assertFalse(result["state_mutated"])
 
     def test_zero_balance_without_confirmed_sell_never_reports_exit(self):
-        session = FakeSession([{"value": []}, []])
+        session = FakeSession([{"value": []}, [], None])
         result = reconcile_position(session=session, env=self.env)
         self.assertFalse(result["confirmed_exit"])
         self.assertTrue(result["on_chain_reconciliation_complete"])
