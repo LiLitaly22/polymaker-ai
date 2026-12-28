@@ -41,8 +41,15 @@ def reconcile_stale_jup_paper_position_once():
         execution_state = live_adapter._state(allow_pending=True)
         if (execution_state.get("pending") is not None
                 or execution_state.get("position") is not None):
-            print("JUP RECONCILIATION BLOCKED: live adapter has a pending transaction or tracked position; no state changed",
-                  flush=True)
+            pending = execution_state.get("pending")
+            tracked = execution_state.get("position")
+            pending_action = pending.get("action") if isinstance(pending, dict) else None
+            tracked_mint = tracked.get("mint") if isinstance(tracked, dict) else None
+            print("JUP RECONCILIATION BLOCKED: pending_transaction=", pending is not None,
+                  "pending_action=", pending_action,
+                  "tracked_position=", tracked is not None,
+                  "tracked_mint=", tracked_mint,
+                  "; no state changed", flush=True)
             return False
 
         # A legacy JUP record marked live is not safe to delete as paper. Preserve
