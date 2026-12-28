@@ -184,7 +184,7 @@ class RiskLedger:
         if isinstance(realized_pnl_usd, bool) or not math.isfinite(pnl):
             raise RiskLedgerError("Reconciled realized P&L must be finite")
         with self._locked():
-            data = self._read(self._today())
+            data = self._read(self._today(now))
             order = data["orders"].get(signal_id)
             if not order or order["status"] not in ("submitted",
                                                      "partially_filled", "filled"):
