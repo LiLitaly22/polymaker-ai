@@ -250,6 +250,12 @@ def _paper_exit(state, position, sell_lamports, reason):
 
 
 def scan_once():
+    from raydium_live import buy as live_buy, sell as live_sell, readiness as live_readiness
+
+    live_status = live_readiness()
+    if live_status.get("enabled") and not live_status.get("ready"):
+        print("RAYDIUM LIVE MODE BLOCKED:", live_status.get("reason", "preflight_failed"), flush=True)
+        return {"position_open": bool(_load_state().get("position")), "live_blocked": True}
     state = _load_state()
     position = state.get("position")
     if position:
@@ -265,12 +271,18 @@ def scan_once():
             if sell_lamports <= 0 or not sell.get("routePlan"):
                 print("RAYDIUM PAPER POSITION HELD: sell quote unavailable", flush=True)
                 return {"position_open": True, "exit": False, "reason": "no_sell_route"}
+            exit_reason = None
             if creator_sold:
-                _paper_exit(state, position, sell_lamports, "creator_sell")
-                return {"position_open": False, "exit": True, "reason": "creator_sell"}
-            if sell_lamports >= int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE):
-                _paper_exit(state, position, sell_lamports, "take_profit_50_percent")
-                return {"position_open": False, "exit": True, "reason": "take_profit_50_percent"}
+                exit_reason = "creator_sell"
+            elif sell_lamports >= int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE):
+                exit_reason = "take_profit_50_percent"
+            if exit_reason:
+                if position.get("live"):
+                    result = live_sell(position["mint"], "sell:" + position["mint"])
+                    print("RAYDIUM LIVE SELL CONFIRMED:", "reason=", exit_reason,
+                          "signature=", result["signature"], flush=True)
+                _paper_exit(state, position, sell_lamports, exit_reason)
+                return {"position_open": False, "exit": True, "reason": exit_reason}
             print("RAYDIUM PAPER POSITION OPEN:",
                   "symbol=", position.get("symbol", ""),
                   "sell_value_lamports=", sell_lamports,
@@ -311,6 +323,9 @@ def scan_once():
                       "symbol=", str(metadata.get("symbol") or "")[:24],
                       "reason=", result["reason"], flush=True)
                 continue
+            live_result = None
+            if live_status.get("enabled"):
+                live_result = live_buy(mint, "buy:" + mint)
             position = {
                 "mint": mint,
                 "pool_id": pool_id,
@@ -319,9 +334,15 @@ def scan_once():
                 "token_amount_raw": result["expected_token_amount"],
                 "entry_lamports": result["buy_amount_lamports"],
                 "opened_at": now,
+                "live": bool(live_result),
+                "live_token_amount_raw": live_result.get("token_amount_raw") if live_result else None,
+                "live_entry_signature": live_result.get("signature") if live_result else None,
             }
             state["position"] = position
             _save_state(state)
+            if live_result:
+                print("RAYDIUM LIVE BUY CONFIRMED:", "symbol=", position["symbol"],
+                      "signature=", live_result["signature"], flush=True)
             print("RAYDIUM PAPER ENTRY OPEN:",
                   "symbol=", position["symbol"],
                   "buy_lamports=", position["entry_lamports"],
@@ -334,7 +355,7 @@ def scan_once():
             return {"position_open": False, "entry": False, "reason": "entry_check_unavailable"}
     _save_state(state)
     print("RAYDIUM/JUPITER PAPER SCAN:", "launches=", len(launches),
-          "position_open=false", "live_execution=disabled", flush=True)
+          "position_open=false", "live_execution=" + ("enabled" if live_status.get("enabled") else "disabled"), flush=True)
     return {"position_open": False, "entry": False}
 
 
