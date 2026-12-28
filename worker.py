@@ -100,7 +100,8 @@ class HealthHandler(BaseHTTPRequestHandler):
             "live_orders_enabled": False,
             "raydium_jupiter": raydium_jupiter,
             "wallet_preflight": wallet_status,
-            "pumpfun_paper_enabled": bool(os.environ.get("PUMPPORTAL_API_KEY", "").strip()),
+            "pumpfun_paper_enabled": False,
+            "raydium_jupiter_monitor_enabled": True,
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -247,10 +248,9 @@ def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
-    log_live_state_diagnostics()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
+    print("RAYDIUM/JUPITER MODE: quote-only; live execution disabled", flush=True)
     start_monitor()
-    start_read_only_position_reconciliation()
     while True:
         started = time.monotonic()
         try:
