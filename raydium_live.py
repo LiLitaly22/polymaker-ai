@@ -280,8 +280,8 @@ def buy(mint, idempotency_key):
 def sell(mint, idempotency_key):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
-    if mint not in ESTABLISHED_MINTS:
-        raise LiveExecutionError("Token mint is not on the established-coin allowlist")
+    if not _is_tradable_mint(mint):
+        raise LiveExecutionError("Token mint is not permitted for this live strategy")
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
