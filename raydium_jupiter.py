@@ -250,7 +250,8 @@ def _paper_exit(state, position, sell_lamports, reason):
 
 
 def scan_once():
-    from raydium_live import buy as live_buy, sell as live_sell, readiness as live_readiness
+    from raydium_live import (buy as live_buy, sell as live_sell, readiness as live_readiness,
+                              get_position as get_live_position)
 
     live_status = live_readiness()
     if live_status.get("enabled") and not live_status.get("ready"):
@@ -258,6 +259,11 @@ def scan_once():
         return {"position_open": bool(_load_state().get("position")), "live_blocked": True}
     state = _load_state()
     position = state.get("position")
+    if live_status.get("enabled"):
+        live_position = get_live_position()
+        if live_position and (not position or position.get("mint") != live_position.get("mint")):
+            print("RAYDIUM LIVE/PAPER STATE MISMATCH: new trades halted for reconciliation", flush=True)
+            return {"position_open": True, "live_blocked": True, "reason": "state_mismatch"}
     if position:
         try:
             trades = fetch_trade_history(position["pool_id"])
