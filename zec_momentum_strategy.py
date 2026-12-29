@@ -7,7 +7,6 @@ funds, fee reserve, route, slippage, idempotency, and the exact mint.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 ZEC_SOL_MINT = "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
 MAX_TRADE_USD = 3.00
@@ -17,7 +16,15 @@ MIN_BUY_SELL_RATIO = 1.15
 MAX_CHASE_1M_PCT = 3.0
 MAX_PULLBACK_PCT = 4.0
 MIN_RECOVERY_FROM_LOW_PCT = 0.5
-MIN_NET_ROUND_TRIP_PCT = 0.25
+MIN_NET_ROUND_TRIP_PCT = 0.75
+MIN_15M_TREND_PCT = 0.20
+MIN_1H_TREND_PCT = 0.0
+MIN_VOLUME_EXPANSION = 1.20
+MAX_5M_VOLATILITY_PCT = 2.50
+MAX_QUOTE_AGE_SECONDS = 5.0
+MAX_PRICE_IMPACT_PCT = 0.50
+HARD_STOP_LOSS_PCT = 2.0
+TAKE_PROFIT_PCT = 2.0
 EXIT_REVERSAL_1M_PCT = -1.5
 EXIT_REVERSAL_5M_PCT = -2.5
 
@@ -37,6 +44,12 @@ class MarketSnapshot:
     route_buy_available: bool
     route_sell_available: bool
     developer_sold: bool = False
+    trend_15m_pct: Optional[float] = None
+    trend_1h_pct: Optional[float] = None
+    volume_expansion_5m: Optional[float] = None
+    volatility_5m_pct: Optional[float] = None
+    quote_age_seconds: Optional[float] = None
+    estimated_price_impact_pct: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +94,25 @@ def evaluate_entry(snapshot: MarketSnapshot, trade_usd: float = 3.0) -> Decision
         return Decision("HOLD", "volume_below_floor")
     if snapshot.round_trip_net_pnl_pct < MIN_NET_ROUND_TRIP_PCT:
         return Decision("HOLD", "fees_and_slippage_leave_no_edge")
+    required = (
+        snapshot.trend_15m_pct, snapshot.trend_1h_pct,
+        snapshot.volume_expansion_5m, snapshot.volatility_5m_pct,
+        snapshot.quote_age_seconds, snapshot.estimated_price_impact_pct,
+    )
+    if any(v is None for v in required):
+        return Decision("HOLD", "missing_confirmation_data")
+    if not all(float(v) == float(v) and abs(float(v)) < float("inf") for v in required):
+        return Decision("HOLD", "invalid_confirmation_data")
+    if snapshot.trend_15m_pct < MIN_15M_TREND_PCT or snapshot.trend_1h_pct <= MIN_1H_TREND_PCT:
+        return Decision("HOLD", "higher_timeframe_trend_not_confirmed")
+    if snapshot.volume_expansion_5m < MIN_VOLUME_EXPANSION:
+        return Decision("HOLD", "volume_not_expanding")
+    if snapshot.volatility_5m_pct > MAX_5M_VOLATILITY_PCT:
+        return Decision("HOLD", "volatility_too_high")
+    if snapshot.quote_age_seconds > MAX_QUOTE_AGE_SECONDS:
+        return Decision("HOLD", "quote_too_old")
+    if snapshot.estimated_price_impact_pct > MAX_PRICE_IMPACT_PCT:
+        return Decision("HOLD", "price_impact_too_high")
     if snapshot.developer_sold:
         return Decision("HOLD", "developer_sell_detected")
     if snapshot.change_1m_pct > MAX_CHASE_1M_PCT:
@@ -104,6 +136,11 @@ def evaluate_position(snapshot: MarketSnapshot, entry_price_usd: float) -> Decis
         return Decision("HOLD", "invalid_position_or_market_data")
     if not snapshot.route_sell_available:
         return Decision("HOLD", "sell_route_unavailable")
+    pnl_pct = ((snapshot.price_usd / entry_price_usd) - 1.0) * 100.0
+    if pnl_pct <= -HARD_STOP_LOSS_PCT:
+        return Decision("SELL", "hard_stop_loss")
+    if pnl_pct >= TAKE_PROFIT_PCT:
+        return Decision("SELL", "take_profit")
     if snapshot.change_1m_pct <= EXIT_REVERSAL_1M_PCT and snapshot.change_5m_pct <= EXIT_REVERSAL_5M_PCT:
         return Decision("SELL", "momentum_reversal")
     return Decision("HOLD", "position_within_exit_rules")
