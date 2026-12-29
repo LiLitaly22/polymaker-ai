@@ -315,6 +315,7 @@ def scan_once():
             native_curve_used = False
             if sell_lamports <= 0 and (
                     not position.get("live")
+                    or position.get("live_venue") == "raydium_launchlab"
                     or os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"):
                 stage = "raydium_launchlab_curve_sell_quote"
                 from raydium_launchlab import quote_roundtrip
@@ -452,6 +453,7 @@ def scan_once():
                 "live": bool(live_result),
                 "live_token_amount_raw": live_result.get("token_amount_raw") if live_result else None,
                 "live_entry_signature": live_result.get("signature") if live_result else None,
+                "live_venue": live_result.get("venue") if live_result else None,
             }
             state["position"] = position
             _save_state(state)
