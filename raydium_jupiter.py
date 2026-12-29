@@ -148,11 +148,11 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
         buy = jupiter_quote(SOL_MINT, mint, buy_amount)
         token_amount = int(buy.get("outAmount", "0"))
         if token_amount <= 0 or not buy.get("routePlan"):
-            return {"sellable": False, "reason": "no_buy_route"}
+            raise LaunchLabError("Jupiter buy route unavailable")
         sell = jupiter_quote(mint, SOL_MINT, token_amount)
         sol_out = int(sell.get("outAmount", "0"))
         if sol_out <= 0 or not sell.get("routePlan"):
-            return {"sellable": False, "reason": "no_sell_route"}
+            raise LaunchLabError("Jupiter sell route unavailable")
         impact = _impact_percent(sell)
         if impact > MAX_PRICE_IMPACT_PCT:
             return {"sellable": False, "reason": "sell_price_impact_too_high"}
