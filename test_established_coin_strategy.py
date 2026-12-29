@@ -9,7 +9,7 @@ import established_coin_strategy as strategy
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
     def test_allowlist_contains_only_established_swap_tokens(self):
-        self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC"])
+        self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC", "PUMP"])
         self.assertNotIn(strategy.SOL_MINT, [c["mint"] for c in strategy.ESTABLISHED_COINS])
 
     def test_candidate_requires_two_way_route_and_low_impact(self):
@@ -37,6 +37,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": True, "ready": True}), \
                  patch.object(strategy, "get_live_position", return_value=None), \
+                 patch.object(strategy, "assess_candidate", return_value={"approved": True, "score": 80}), \
                  patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 10000000,
                      "roundtrip_loss_pct": 2.0, "price_proxy": 0.00001,
@@ -53,6 +54,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
                  patch.object(strategy, "_momentum_confirmed", return_value=True), \
+                 patch.object(strategy, "assess_candidate", return_value={"approved": True, "score": 80}), \
                  patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 1000000,
                      "roundtrip_loss_pct": 2.0, "price_proxy": 1.0,
