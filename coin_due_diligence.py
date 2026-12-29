@@ -110,14 +110,23 @@ def assess_candidate(coin, now_ms=None):
         normalized = _number(report.get("score_normalised"))
         if normalized is None or normalized > MAX_RUGCHECK_SCORE:
             raise DueDiligenceError("RugCheck risk score missing or above limit")
-        if report.get("mintAuthority") is not None or report.get("freezeAuthority") is not None:
+        token_info = report.get("token")
+        if not isinstance(token_info, dict):
+            raise DueDiligenceError("RugCheck mint authority data missing")
+        if token_info.get("mintAuthority") is not None or token_info.get("freezeAuthority") is not None:
             raise DueDiligenceError("Mint or freeze authority remains enabled")
-        if report.get("graphInsidersDetected") is True:
+        insider_count = _number(report.get("graphInsidersDetected"), 0)
+        if insider_count is None or insider_count > 0:
             raise DueDiligenceError("RugCheck detected insider network")
         top10 = _top10_share(report)
         if top10 is None or top10 > MAX_TOP10_SHARE_PCT:
             raise DueDiligenceError("Top-holder concentration missing or above 45%")
-        lp_locked = _number(report.get("lpLockedPct"))
+        markets = report.get("markets")
+        lp_values = [_number(((market.get("lp") or {}).get("lpLockedPct")))
+                     for market in markets if isinstance(market, dict)
+                     and isinstance(market.get("lp"), dict)] if isinstance(markets, list) else []
+        lp_values = [value for value in lp_values if value is not None]
+        lp_locked = max(lp_values) if lp_values else None
         if lp_locked is None or lp_locked < MIN_LP_LOCKED_PCT:
             raise DueDiligenceError("LP lock data missing or below 50%")
         risks = report.get("risks")
