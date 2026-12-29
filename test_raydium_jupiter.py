@@ -234,8 +234,7 @@ class RaydiumJupiterTests(unittest.TestCase):
             self._write_position(path, int(time.time()) - 30)
             import raydium_live
             with patch.dict(os.environ, {"RAYDIUM_PAPER_STATE_PATH": path}), \
-                 patch.object(raydium_live, "_sol_usd", return_value=150.0), \
-                 patch.object(raydium_jupiter, "fetch_trade_history", return_value=[]), \
+                     patch.object(raydium_jupiter, "fetch_trade_history", return_value=[]), \
                  patch.object(raydium_jupiter, "jupiter_quote", return_value={
                      "outAmount": "0", "routePlan": [],
                  }), patch.object(raydium_jupiter, "fetch_latest_launches") as launches:
