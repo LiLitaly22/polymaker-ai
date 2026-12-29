@@ -233,7 +233,7 @@ def launchlab_live_enabled():
     return enabled and confirmation == "I_UNDERSTAND_REAL_MONEY"
 
 
-def _run_launchlab_trade(action, mint, pool_id, amount, sol_price_usd=None):
+def _run_launchlab_trade(action, mint, pool_id, amount):
     from pathlib import Path
     helper = Path(__file__).with_name("raydium_launchlab_trade.mjs")
     payload = {"action": action, "mint": mint, "poolId": pool_id}
@@ -241,8 +241,6 @@ def _run_launchlab_trade(action, mint, pool_id, amount, sol_price_usd=None):
         payload["amountLamports"] = str(int(amount))
     else:
         payload["sellAmountRaw"] = str(int(amount))
-    if sol_price_usd is not None:
-        payload["solPriceUsd"] = str(float(sol_price_usd))
     try:
         completed = subprocess.run(
             [os.environ.get("NODE_BINARY", "node"), str(helper)],
@@ -294,7 +292,9 @@ def launchlab_buy(mint, pool_id, idempotency_key):
             raise LiveExecutionError("Daily 0.10 SOL buy cap reached")
         from raydium_launchlab import quote_roundtrip
         balance_before = _token_balance_raw(address, mint)
-        quote = quote_roundtrip(mint, pool_id, buy_lamports, sol_price_usd=sol_price)
+        quote = quote_roundtrip(mint, pool_id, buy_lamports)
+        if quote.get("quoteMint") != SOL_MINT:
+            raise LiveExecutionError("Native live LaunchLab buys require SOL-quoted pools")
         expected_sol = int(quote["sellOutLamports"])
         if expected_sol <= 0 or expected_sol < int(buy_lamports * 0.85):
             raise LiveExecutionError("LaunchLab round-trip loss exceeds 15%; buy blocked")
@@ -307,7 +307,7 @@ def launchlab_buy(mint, pool_id, idempotency_key):
         # Any exception after this point leaves the pending lock in place. Never retry
         # a transaction whose submission outcome is uncertain.
         try:
-            result = _run_launchlab_trade("buy", mint, pool_id, buy_lamports, sol_price_usd=sol_price)
+            result = _run_launchlab_trade("buy", mint, pool_id, buy_lamports)
         except LivePreSubmitError:
             state = _state(allow_pending=True)
             state["pending"] = None
@@ -361,11 +361,12 @@ def launchlab_sell(mint, pool_id, idempotency_key):
             raise LiveExecutionError("Tracked LaunchLab token balance is missing or lower than expected")
         expected_remaining = wallet_balance - amount
         from raydium_launchlab import quote_roundtrip
-        sol_price = _sol_usd()
         quote = quote_roundtrip(
             mint, pool_id, int(round(float(position["entry_sol"]) * LAMPORTS)),
-            amount, sol_price_usd=sol_price,
+            amount,
         )
+        if quote.get("quoteMint") != SOL_MINT:
+            raise LiveExecutionError("Native live LaunchLab sells require SOL-quoted pools")
         if int(quote["sellOutLamports"]) <= 0:
             raise LiveExecutionError("LaunchLab full-position sell quote unavailable")
         state["pending"] = {
@@ -375,7 +376,7 @@ def launchlab_sell(mint, pool_id, idempotency_key):
         }
         _save(state)
         try:
-            result = _run_launchlab_trade("sell", mint, pool_id, amount, sol_price_usd=sol_price)
+            result = _run_launchlab_trade("sell", mint, pool_id, amount)
         except LivePreSubmitError:
             state = _state(allow_pending=True)
             state["pending"] = None
