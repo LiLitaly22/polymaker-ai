@@ -11,6 +11,7 @@ const input = await new Promise((resolve, reject) => {
   process.stdin.on("end", () => { try { resolve(JSON.parse(data)); } catch (e) { reject(e); } });
 });
 const output = value => process.stdout.write(JSON.stringify(value));
+let submissionStarted = false;
 
 try {
   if (!["buy", "sell"].includes(input.action)) throw new Error("Unsupported LaunchLab action");
@@ -57,6 +58,8 @@ try {
       poolInfo, configInfo: poolInfo.configInfo, platformFeeRate: platformInfo.feeRate,
       buyAmount: amount, slippage: new BN(500), txVersion: TxVersion.V0,
     });
+    submissionStarted = true;
+    submissionStarted = true;
     const result = await execute({ sendAndConfirm: true });
     if (!result?.txId) throw new Error("LaunchLab buy was not confirmed");
     output({ ok: true, action: "buy", signature: result.txId, expectedTokenOutRaw: expectedTokens.toString(), sdkExpectedTokenOut: String(extInfo?.decimalOutAmount ?? "") });
@@ -76,6 +79,6 @@ try {
     output({ ok: true, action: "sell", signature: result.txId, expectedSolOutLamports: sellQuote.amountB.toString() });
   }
 } catch (error) {
-  output({ ok: false, error: String(error?.message || "LaunchLab trade failed").slice(0, 240) });
+  output({ ok: false, submitted: submissionStarted, error: String(error?.message || "LaunchLab trade failed").slice(0, 240) });
   process.exitCode = 2;
 }
