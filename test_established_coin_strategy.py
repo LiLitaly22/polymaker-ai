@@ -84,7 +84,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             self.assertIsNone(saved["position"])
             self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_30_percent")
 
-    def test_three_consecutive_losses_pause_new_entries_for_one_hour(self):
+    def test_three_consecutive_losses_pause_new_entries_for_15_minutes(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
             state = {
@@ -108,7 +108,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                 closed = strategy.scan_once()
             self.assertEqual(closed["reason"], "stop_loss_15_percent")
             saved = json.load(open(path, encoding="utf-8"))
-            self.assertEqual(saved["cooldown_until"], 1000 + strategy.LOSS_COOLDOWN_SECONDS)
+            self.assertEqual(saved["cooldown_until"], 1000 + 15 * 60)
 
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \\
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \\
