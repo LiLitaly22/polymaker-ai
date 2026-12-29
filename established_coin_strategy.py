@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 
 import raydium_live as live_adapter
+from coin_due_diligence import assess_candidate
 from raydium_live import (
     readiness as live_readiness,
     buy as live_buy,
@@ -41,6 +42,7 @@ SCAN_INTERVAL_SECONDS = 15
 # Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
 ESTABLISHED_COINS = (
     {"symbol": "cbBTC", "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"},
+    {"symbol": "PUMP", "mint": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"},
 )
 
 _SESSION = requests.Session()
@@ -292,6 +294,16 @@ def scan_once():
     ordered = candidates[start:] + candidates[:start]
     for offset, coin in enumerate(ordered):
         try:
+            diligence = assess_candidate(coin)
+            if not diligence.get("approved"):
+                print("ESTABLISHED COIN DUE DILIGENCE REJECTED:", coin["symbol"],
+                      "reason=", diligence.get("reason", "unknown"), flush=True)
+                continue
+            print("ESTABLISHED COIN DUE DILIGENCE PASSED:", coin["symbol"],
+                  "score=", diligence.get("score"),
+                  "liquidity_usd=", diligence.get("liquidity_usd"),
+                  "volume_24h_usd=", diligence.get("volume_24h_usd"),
+                  "top10_share_pct=", diligence.get("top10_share_pct"), flush=True)
             screened = _screen_coin(coin)
             if not screened:
                 continue
@@ -332,7 +344,7 @@ def scan_once():
                   "reason=", type(exc).__name__, str(exc)[:120], flush=True)
     state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
     _save_state(state)
-    print("BITCOIN SCAN: no qualifying cbBTC route", flush=True)
+    print("ESTABLISHED COIN SCAN: no candidate passed due diligence, routing, and momentum", flush=True)
     return {"position_open": False, "entry": False}
 
 
