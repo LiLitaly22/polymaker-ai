@@ -20,8 +20,8 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             result = strategy._screen_coin(strategy.ESTABLISHED_COINS[0])
         self.assertIsNotNone(result)
         self.assertEqual(quote.call_count, 3)
-        self.assertEqual(quote.call_args_list[1].args[2], 2_000_000)
-        self.assertAlmostEqual(result["price_proxy"], 0.00001)
+        self.assertEqual(quote.call_args_list[1].args[2], 5_000_000)
+        self.assertAlmostEqual(result["price_proxy"], 0.000005)
 
     def test_candidate_rejected_when_sell_route_missing(self):
         with patch.object(strategy, "_quote", side_effect=[
@@ -76,13 +76,47 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
                  patch.object(strategy, "_quote", return_value={
-                     "outAmount": "1001000", "routePlan": [{}],
+                     "outAmount": "1300000", "routePlan": [{}],
                  }):
                 result = strategy.scan_once()
-            self.assertEqual(result["reason"], "take_profit_0_1_percent")
+            self.assertEqual(result["reason"], "take_profit_30_percent")
             saved = json.load(open(path, encoding="utf-8"))
             self.assertIsNone(saved["position"])
-            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_0_1_percent")
+            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_30_percent")
+
+    def test_three_consecutive_losses_pause_new_entries_for_15_minutes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            state = {
+                "position": {"symbol": "cbBTC", "mint": strategy.ESTABLISHED_COINS[0]["mint"],
+                             "token_amount_raw": 1000, "entry_lamports": 1000000,
+                             "live": False},
+                "cursor": 0,
+                "history": [
+                    {"pnl_lamports": -10000},
+                    {"pnl_lamports": -20000},
+                ],
+            }
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(state, f)
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy.time, "time", return_value=1000), \
+                 patch.object(strategy, "_quote", return_value={
+                     "outAmount": "850000", "routePlan": [{}],
+                 }):
+                closed = strategy.scan_once()
+            self.assertEqual(closed["reason"], "stop_loss_15_percent")
+            saved = json.load(open(path, encoding="utf-8"))
+            self.assertEqual(saved["cooldown_until"], 1000 + 15 * 60)
+
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy.time, "time", return_value=1000), \
+                 patch.object(strategy, "_screen_coin") as screen:
+                paused = strategy.scan_once()
+            self.assertEqual(paused["reason"], "loss_streak_cooldown")
+            screen.assert_not_called()
 
 
 if __name__ == "__main__":
