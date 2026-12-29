@@ -36,6 +36,12 @@ def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None, al
         raise LaunchLabQuoteError("Invalid LaunchLab quote amount")
     if buy_amount <= 0 or sell_amount < 0:
         raise LaunchLabQuoteError("LaunchLab quote amounts must be positive")
+    try:
+        sol_price_key = round(float(sol_price_usd), 6) if sol_price_usd is not None else None
+    except (TypeError, ValueError):
+        raise LaunchLabQuoteError("Invalid SOL/USD price for LaunchLab quote")
+    if sol_price_key is not None and sol_price_key <= 0:
+        raise LaunchLabQuoteError("Invalid SOL/USD price for LaunchLab quote")
     payload = {
         "mint": mint,
         "poolId": pool_id,
@@ -43,12 +49,6 @@ def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None, al
         "sellAmountRaw": str(sell_amount) if sell_amount else None,
         "solPriceUsd": str(sol_price_key) if sol_price_key is not None else None,
     }
-    try:
-        sol_price_key = round(float(sol_price_usd), 6) if sol_price_usd is not None else None
-    except (TypeError, ValueError):
-        raise LaunchLabQuoteError("Invalid SOL/USD price for LaunchLab quote")
-    if sol_price_key is not None and sol_price_key <= 0:
-        raise LaunchLabQuoteError("Invalid SOL/USD price for LaunchLab quote")
     cache_key = (mint, pool_id, buy_amount, sell_amount, sol_price_key)
     now = time.monotonic()
     with _LOCK:
