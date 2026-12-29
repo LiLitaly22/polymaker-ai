@@ -78,7 +78,10 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
             stderr="",
         )
         raydium_launchlab._CACHE.clear()
-        with patch.dict("os.environ", {"SOLANA_RPC_URL": "https://primary.example"}, clear=True), \
+        with patch.dict("os.environ", {
+            "SOLANA_RPC_URL": "https://primary.example",
+            "SOLANA_RPC_FALLBACK_URL": "https://primary.example",
+        }, clear=True), \
              patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
              patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
              patch.object(raydium_launchlab, "_FAILURES", 0), \
