@@ -13,15 +13,19 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         self.assertNotIn(strategy.SOL_MINT, [c["mint"] for c in strategy.ESTABLISHED_COINS])
 
     def test_candidate_requires_two_way_route_and_low_impact(self):
+        sol_usd = {"outAmount": "100000000", "routePlan": [{}]}
         buy = {"outAmount": "100000", "routePlan": [{}]}
-        sell = {"outAmount": "900000", "routePlan": [{}], "priceImpactPct": "0.001"}
-        with patch.object(strategy, "_quote", side_effect=[buy, sell]) as quote:
+        sell = {"outAmount": "9000000", "routePlan": [{}], "priceImpactPct": "0.001"}
+        with patch.object(strategy, "_quote", side_effect=[sol_usd, buy, sell]) as quote:
             result = strategy._screen_coin(strategy.ESTABLISHED_COINS[0])
         self.assertIsNotNone(result)
-        self.assertEqual(quote.call_count, 2)
+        self.assertEqual(quote.call_count, 3)
+        self.assertEqual(quote.call_args_list[1].args[2], 10_000_000)
+        self.assertAlmostEqual(result["price_proxy"], 0.001)
 
     def test_candidate_rejected_when_sell_route_missing(self):
         with patch.object(strategy, "_quote", side_effect=[
+            {"outAmount": "100000000", "routePlan": [{}]},
             {"outAmount": "100000", "routePlan": [{}]},
             {"outAmount": "0", "routePlan": []},
         ]):
