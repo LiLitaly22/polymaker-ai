@@ -180,7 +180,7 @@ class RaydiumJupiterTests(unittest.TestCase):
             self.assertEqual(result["reason"], "take_profit_1_percent")
             state = json.loads(open(path, encoding="utf-8").read())
             self.assertIsNone(state["position"])
-            self.assertEqual(state["history"][-1]["exit_reason"], "take_profit_50_percent")
+            self.assertEqual(state["history"][-1]["exit_reason"], "take_profit_1_percent")
 
     def test_open_position_blocks_new_entries_when_sell_quote_missing(self):
         with tempfile.TemporaryDirectory() as folder:
