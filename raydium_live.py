@@ -441,7 +441,7 @@ def sell(mint, idempotency_key, pool_id=None):
     if mint not in ESTABLISHED_MINTS:
         if not pool_id:
             raise LiveExecutionError("LaunchLab pool id is required for native live execution")
-        return launchlab_buy(mint, pool_id, idempotency_key)
+        return launchlab_sell(mint, pool_id, idempotency_key)
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
