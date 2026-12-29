@@ -124,5 +124,82 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
         self.assertEqual(raydium_live.SOL_FEE_RESERVE, 0.02)
 
 
+    def test_transaction_accounting_uses_actual_wallet_delta_and_fee(self):
+        tx = {
+            "slot": 123, "blockTime": 456,
+            "transaction": {"message": {"accountKeys": ["wallet", "token"]}},
+            "meta": {
+                "err": None, "fee": 5000,
+                "preBalances": [1_000_000_000, 0],
+                "postBalances": [799_995_000, 1],
+                "preTokenBalances": [],
+                "postTokenBalances": [{
+                    "owner": "wallet", "mint": "mint",
+                    "uiTokenAmount": {"amount": "2500"},
+                }],
+            },
+        }
+        with patch.object(raydium_live, "_rpc", return_value=tx):
+            row = raydium_live._transaction_accounting("sig", "wallet", "mint", "buy")
+        self.assertEqual(row["wallet_sol_delta_lamports"], -200_005_000)
+        self.assertEqual(row["network_fee_lamports"], 5000)
+        self.assertEqual(row["token_delta_raw"], "2500")
+        self.assertEqual(row["net_cashflow_lamports"], -200_005_000)
+
+    def test_sell_accounting_records_net_proceeds_after_fee(self):
+        tx = {
+            "transaction": {"message": {"accountKeys": ["wallet"]}},
+            "meta": {
+                "err": None, "fee": 7000,
+                "preBalances": [700_000_000], "postBalances": [899_993_000],
+                "preTokenBalances": [{
+                    "owner": "wallet", "mint": "mint",
+                    "uiTokenAmount": {"amount": "500"},
+                }],
+                "postTokenBalances": [],
+            },
+        }
+        with patch.object(raydium_live, "_rpc", return_value=tx):
+            row = raydium_live._transaction_accounting("sell-sig", "wallet", "mint", "sell")
+        self.assertEqual(row["wallet_sol_delta_lamports"], 199_993_000)
+        self.assertEqual(row["network_fee_lamports"], 7000)
+        self.assertEqual(row["token_delta_raw"], "-500")
+
+    def test_missing_transaction_metadata_fails_closed(self):
+        with patch.object(raydium_live, "_rpc", return_value=None):
+            with self.assertRaisesRegex(raydium_live.LiveExecutionError, "metadata unavailable"):
+                raydium_live._transaction_accounting("sig", "wallet", "mint", "buy")
+
+    def test_failed_transaction_is_not_counted_as_trade(self):
+        tx = {
+            "transaction": {"message": {"accountKeys": ["wallet"]}},
+            "meta": {"err": {"InstructionError": [0, "Custom"]}, "fee": 5000,
+                     "preBalances": [100], "postBalances": [95],
+                     "preTokenBalances": [], "postTokenBalances": []},
+        }
+        with patch.object(raydium_live, "_rpc", return_value=tx):
+            with self.assertRaisesRegex(raydium_live.LiveExecutionError, "on-chain failure"):
+                raydium_live._transaction_accounting("failed", "wallet", "mint", "buy")
+
+    def test_round_trip_profit_uses_net_wallet_cashflows_without_double_counting_fee(self):
+        state = {"position": {"mint": "mint"}}
+        buy_row = {
+            "signature": "buy", "side": "buy", "net_cashflow_lamports": -200_005_000,
+            "wallet_sol_delta_lamports": -200_005_000, "network_fee_lamports": 5000,
+        }
+        sell_row = {
+            "signature": "sell", "side": "sell", "net_cashflow_lamports": 240_000_000,
+            "wallet_sol_delta_lamports": 240_000_000, "network_fee_lamports": 7000,
+        }
+        state["transaction_ledger"] = [buy_row]
+        state["position"].update({
+            "entry_net_cashflow_lamports": buy_row["net_cashflow_lamports"],
+            "entry_network_fee_lamports": buy_row["network_fee_lamports"],
+        })
+        with patch.object(raydium_live, "_transaction_accounting", return_value=sell_row):
+            raydium_live.record_confirmed_transaction(state, "sell", "wallet", "mint", "sell")
+        self.assertEqual(state["position"]["net_profit_lamports"], 39_995_000)
+
+
 if __name__ == "__main__":
     unittest.main()
