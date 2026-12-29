@@ -38,6 +38,12 @@ class ZecMomentumStrategyTests(unittest.TestCase):
         self.assertEqual(evaluate_entry(good_snapshot(quote_age_seconds=6)).reason,
                          "quote_too_old")
 
+    def test_rejects_negative_quote_age_and_impact(self):
+        self.assertEqual(evaluate_entry(good_snapshot(quote_age_seconds=-1)).reason,
+                         "invalid_confirmation_data")
+        self.assertEqual(evaluate_entry(good_snapshot(estimated_price_impact_pct=-0.1)).reason,
+                         "invalid_confirmation_data")
+
     def test_rejects_high_price_impact(self):
         self.assertEqual(evaluate_entry(good_snapshot(estimated_price_impact_pct=0.8)).reason,
                          "price_impact_too_high")
@@ -74,24 +80,30 @@ class ZecMomentumStrategyTests(unittest.TestCase):
         self.assertEqual(evaluate_entry(good_snapshot(), 3.01).reason,
                          "trade_size_outside_cap")
 
-    def test_developer_sell_exits_position(self):
-        self.assertEqual(evaluate_position(good_snapshot(developer_sold=True), 40).action,
-                         "SELL")
+    def test_developer_sell_exits_position_even_without_route(self):
+        self.assertEqual(evaluate_position(
+            good_snapshot(developer_sold=True, route_sell_available=False), 40).action,
+            "SELL")
 
     def test_reversal_exits_position(self):
         snap = good_snapshot(change_1m_pct=-2.0, change_5m_pct=-3.0)
-        self.assertEqual(evaluate_position(snap, 40).reason, "momentum_reversal")
+        self.assertEqual(evaluate_position(snap, 40, net_return_pct=-0.4).reason,
+                         "momentum_reversal")
 
-    def test_hard_stop_loss(self):
-        self.assertEqual(evaluate_position(good_snapshot(price_usd=39.0), 40).reason,
-                         "hard_stop_loss")
+    def test_stop_and_target_use_net_return_not_price_proxy(self):
+        snap = good_snapshot(price_usd=39.9)
+        self.assertEqual(evaluate_position(snap, 40, net_return_pct=-2.1).reason,
+                         "hard_stop_loss_net")
+        self.assertEqual(evaluate_position(snap, 40, net_return_pct=2.1).reason,
+                         "take_profit_net")
 
-    def test_take_profit(self):
-        self.assertEqual(evaluate_position(good_snapshot(price_usd=41.0), 40).reason,
-                         "take_profit")
+    def test_holds_when_net_return_is_missing(self):
+        self.assertEqual(evaluate_position(good_snapshot(), 40).reason,
+                         "net_return_unavailable")
 
     def test_holds_without_reversal(self):
-        self.assertEqual(evaluate_position(good_snapshot(), 40).action, "HOLD")
+        self.assertEqual(evaluate_position(good_snapshot(), 40, net_return_pct=0.2).action,
+                         "HOLD")
 
 
 if __name__ == "__main__":
