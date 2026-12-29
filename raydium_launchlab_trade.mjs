@@ -56,6 +56,7 @@ try {
       programId: LAUNCHPAD_PROGRAM, mintA, mintAProgram: new PublicKey(mintInfo.programId),
       mintB: poolInfo.mintB, mintBProgram: new PublicKey(mintBInfo.programId),
       poolInfo, configInfo: poolInfo.configInfo, platformFeeRate: platformInfo.feeRate,
+      transferFeeConfigB: feeB,
       buyAmount: amount, slippage: new BN(500), txVersion: TxVersion.V0,
     });
     submissionStarted = true;
@@ -72,6 +73,7 @@ try {
       programId: LAUNCHPAD_PROGRAM, mintA, mintAProgram: new PublicKey(mintInfo.programId),
       mintB: poolInfo.mintB, mintBProgram: new PublicKey(mintBInfo.programId),
       poolInfo, configInfo: poolInfo.configInfo, platformFeeRate: platformInfo.feeRate,
+      transferFeeConfigB: feeB,
       sellAmount: amount, slippage: new BN(500), txVersion: TxVersion.V0,
     });
     const result = await execute({ sendAndConfirm: true });
