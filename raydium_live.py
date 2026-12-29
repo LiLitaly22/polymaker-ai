@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import subprocess
 import threading
 import time
 from datetime import datetime, timezone
@@ -220,11 +221,166 @@ def readiness():
     return result
 
 
-def buy(mint, idempotency_key):
+
+def launchlab_live_enabled():
+    return os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"
+
+
+def _run_launchlab_trade(action, mint, pool_id, amount):
+    from pathlib import Path
+    helper = Path(__file__).with_name("raydium_launchlab_trade.mjs")
+    payload = {"action": action, "mint": mint, "poolId": pool_id}
+    if action == "buy":
+        payload["amountLamports"] = str(int(amount))
+    else:
+        payload["sellAmountRaw"] = str(int(amount))
+    try:
+        completed = subprocess.run(
+            [os.environ.get("NODE_BINARY", "node"), str(helper)],
+            input=json.dumps(payload), capture_output=True, text=True,
+            timeout=90, check=False, env=os.environ.copy(),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LiveExecutionError(
+            "LaunchLab transaction outcome may be ambiguous; pending lock retained"
+        ) from exc
+    try:
+        result = json.loads(completed.stdout)
+    except (TypeError, ValueError) as exc:
+        raise LiveExecutionError(
+            "LaunchLab transaction response unreadable; pending lock retained"
+        ) from exc
+    if completed.returncode != 0 or not isinstance(result, dict) or result.get("ok") is not True:
+        reason = result.get("error", "LaunchLab transaction failed") if isinstance(result, dict) else "LaunchLab transaction failed"
+        raise LiveExecutionError(str(reason)[:200])
+    if not result.get("signature"):
+        raise LiveExecutionError("LaunchLab returned no transaction signature; pending lock retained")
+    return result
+
+
+def launchlab_buy(mint, pool_id, idempotency_key):
+    if not _enabled() or not launchlab_live_enabled():
+        raise LiveExecutionError("Native LaunchLab live execution is disabled")
+    if not _is_tradable_mint(mint):
+        raise LiveExecutionError("Token mint is not permitted for LaunchLab live execution")
+    with LOCK:
+        signer = _wallet_keypair()
+        address = str(signer.pubkey())
+        state = _state()
+        if state.get("position") is not None:
+            raise LiveExecutionError("A live position is already open")
+        if idempotency_key in state["completed"]:
+            raise LiveExecutionError("Duplicate LaunchLab live buy blocked")
+        today = datetime.now(timezone.utc).date().isoformat()
+        if state["day"] != today:
+            state.update({"day": today, "spent_sol": 0.0})
+        sol_price = _sol_usd()
+        buy_lamports = int((MAX_TRADE_USD / sol_price) * LAMPORTS)
+        buy_sol = buy_lamports / LAMPORTS
+        if _wallet_sol(address) < buy_sol + SOL_FEE_RESERVE:
+            raise LiveExecutionError("Wallet balance would breach the 0.02 SOL fee reserve")
+        if float(state["spent_sol"]) + buy_sol > MAX_DAILY_SPEND_SOL:
+            raise LiveExecutionError("Daily 0.10 SOL buy cap reached")
+        from raydium_launchlab import quote_roundtrip
+        quote = quote_roundtrip(mint, pool_id, buy_lamports)
+        expected_sol = int(quote["sellOutLamports"])
+        if expected_sol <= 0 or expected_sol < int(buy_lamports * 0.85):
+            raise LiveExecutionError("LaunchLab round-trip loss exceeds 15%; buy blocked")
+        state["pending"] = {
+            "id": idempotency_key, "action": "launchlab_buy", "mint": mint,
+            "pool_id": pool_id, "amount_raw": str(buy_lamports),
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _save(state)
+        # Any exception after this point leaves the pending lock in place. Never retry
+        # a transaction whose submission outcome is uncertain.
+        result = _run_launchlab_trade("buy", mint, pool_id, buy_lamports)
+        signature = result["signature"]
+        balance_raw = _token_balance_raw(address, mint)
+        if balance_raw <= 0:
+            state = _state(allow_pending=True)
+            state["pending"] = {
+                "id": idempotency_key, "action": "launchlab_buy_balance_unverified",
+                "mint": mint, "pool_id": pool_id, "signature": signature,
+            }
+            _save(state)
+            raise LiveExecutionError("LaunchLab buy confirmed but token balance is unverified")
+        state = _state(allow_pending=True)
+        state["pending"] = None
+        state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
+        state["position"] = {
+            "mint": mint, "pool_id": pool_id, "token_amount_raw": str(balance_raw),
+            "entry_sol": buy_sol, "entry_signature": signature,
+            "opened_at": datetime.now(timezone.utc).isoformat(),
+            "venue": "raydium_launchlab",
+        }
+        state["completed"].append(idempotency_key)
+        state["completed"] = state["completed"][-1000:]
+        _save(state)
+        return {"status": "confirmed", "signature": signature,
+                "token_amount_raw": str(balance_raw), "entry_sol": buy_sol}
+
+
+def launchlab_sell(mint, pool_id, idempotency_key):
+    if not _enabled() or not launchlab_live_enabled():
+        raise LiveExecutionError("Native LaunchLab live execution is disabled")
+    if not _is_tradable_mint(mint):
+        raise LiveExecutionError("Token mint is not permitted for LaunchLab live execution")
+    with LOCK:
+        signer = _wallet_keypair()
+        address = str(signer.pubkey())
+        state = _state()
+        position = state.get("position")
+        if not position or position.get("mint") != mint:
+            raise LiveExecutionError("No matching LaunchLab live position to sell")
+        if position.get("pool_id") != pool_id:
+            raise LiveExecutionError("LaunchLab pool id does not match the tracked position")
+        if idempotency_key in state["completed"]:
+            raise LiveExecutionError("Duplicate LaunchLab live sell blocked")
+        amount = _token_balance_raw(address, mint)
+        if amount <= 0:
+            raise LiveExecutionError("Live LaunchLab token balance is zero; reconcile before selling")
+        from raydium_launchlab import quote_roundtrip
+        quote = quote_roundtrip(mint, pool_id, int(round(float(position["entry_sol"]) * LAMPORTS)), amount)
+        if int(quote["sellOutLamports"]) <= 0:
+            raise LiveExecutionError("LaunchLab full-position sell quote unavailable")
+        state["pending"] = {
+            "id": idempotency_key, "action": "launchlab_sell", "mint": mint,
+            "pool_id": pool_id, "amount_raw": str(amount),
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        }
+        _save(state)
+        result = _run_launchlab_trade("sell", mint, pool_id, amount)
+        signature = result["signature"]
+        remaining = _token_balance_raw(address, mint)
+        if remaining != 0:
+            state = _state(allow_pending=True)
+            state["pending"] = {
+                "id": idempotency_key, "action": "launchlab_sell_balance_nonzero",
+                "mint": mint, "pool_id": pool_id, "signature": signature,
+                "remaining_raw": str(remaining),
+            }
+            _save(state)
+            raise LiveExecutionError("LaunchLab sell confirmed but tokens remain; trading halted")
+        state = _state(allow_pending=True)
+        state["pending"] = None
+        state["position"] = None
+        state["completed"].append(idempotency_key)
+        state["completed"] = state["completed"][-1000:]
+        state["last_exit_signature"] = signature
+        _save(state)
+        return {"status": "confirmed", "signature": signature}
+
+
+def buy(mint, idempotency_key, pool_id=None):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
     if not _is_tradable_mint(mint):
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
+    if mint not in ESTABLISHED_MINTS:
+        if not pool_id:
+            raise LiveExecutionError("LaunchLab pool id is required for native live execution")
+        return launchlab_buy(mint, pool_id, idempotency_key)
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
@@ -277,11 +433,15 @@ def buy(mint, idempotency_key):
                 "token_amount_raw": str(balance_raw), "entry_sol": buy_sol}
 
 
-def sell(mint, idempotency_key):
+def sell(mint, idempotency_key, pool_id=None):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
     if not _is_tradable_mint(mint):
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
+    if mint not in ESTABLISHED_MINTS:
+        if not pool_id:
+            raise LiveExecutionError("LaunchLab pool id is required for native live execution")
+        return launchlab_buy(mint, pool_id, idempotency_key)
     with LOCK:
         signer = _wallet_keypair()
         address = str(signer.pubkey())
