@@ -23,8 +23,6 @@ function throttleRpc(connection) {
   return connection;
 }
 
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-
 const input = await new Promise((resolve, reject) => {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -60,16 +58,18 @@ try {
   const mintBInfo = await raydium.token.getTokenInfo(poolInfo.mintB);
   const quoteMint = String(poolInfo.mintB);
   const quoteDecimals = Number(mintBInfo.decimals);
-  const solPriceUsd = Number(input.solPriceUsd || 0);
+  if (input.action === "metadata") {
+    output({ ok: true, quoteMint, quoteSymbol: String(mintBInfo.symbol || ""),
+      quoteDecimals, venue: "raydium_launchlab_bonding_curve" });
+    process.exit(0);
+  }
   let buyAmountRaw;
-  if (quoteMint === NATIVE_MINT.toBase58()) {
+  if (input.buyAmountQuoteRaw) {
+    buyAmountRaw = new BN(String(input.buyAmountQuoteRaw));
+  } else if (quoteMint === NATIVE_MINT.toBase58() && input.buyAmountLamports) {
     buyAmountRaw = new BN(String(input.buyAmountLamports));
-  } else if (quoteMint === USDC_MINT && quoteDecimals === 6 && solPriceUsd > 0) {
-    const usdValue = Number(input.buyAmountLamports) / 1e9 * solPriceUsd;
-    buyAmountRaw = new BN(String(Math.max(1, Math.floor(usdValue * 1e6))));
   } else {
-    throw new Error("Unsupported LaunchLab quote mint " + quoteMint +
-      " (symbol " + String(mintBInfo.symbol || "unknown") + ")");
+    throw new Error("LaunchLab quote token amount is required for " + quoteMint);
   }
   const epochInfo = await connection.getEpochInfo();
   const slot = await connection.getSlot();
@@ -94,10 +94,7 @@ try {
     ? new BN(String(input.sellAmountRaw)) : buyOut;
   const sell = Curve.sellExactIn({ ...common, amountA: sellAmount });
   const sellOut = sell.amountB;
-  const sellOutLamports = quoteMint === NATIVE_MINT.toBase58()
-    ? sellOut
-    : new BN(String(Math.max(0, Math.floor(Number(sellOut.toString()) / 1e6 / solPriceUsd * 1e9))));
-  if (buyOut.lte(new BN(0)) || sellOut.lte(new BN(0)) || sellOutLamports.lte(new BN(0))) {
+  if (buyOut.lte(new BN(0)) || sellOut.lte(new BN(0))) {
     throw new Error("LaunchLab returned a zero buy or sell quote");
   }
   output({
@@ -113,7 +110,7 @@ try {
     buyOutRaw: buyOut.toString(),
     sellAmountRaw: sellAmount.toString(),
     sellOutQuoteRaw: sellOut.toString(),
-    sellOutLamports: sellOutLamports.toString(),
+    sellOutLamports: quoteMint === NATIVE_MINT.toBase58() ? sellOut.toString() : null,
     slot,
     poolStatus: String(poolInfo.status),
   });
