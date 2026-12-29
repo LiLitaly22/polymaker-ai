@@ -76,10 +76,10 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
                  patch.object(strategy, "_quote", return_value={
-                     "outAmount": "1001000", "routePlan": [{}],
+                     "outAmount": "1300000", "routePlan": [{}],
                  }):
                 result = strategy.scan_once()
-            self.assertEqual(result["reason"], "take_profit_0_1_percent")
+            self.assertEqual(result["reason"], "take_profit_30_percent")
             saved = json.load(open(path, encoding="utf-8"))
             self.assertIsNone(saved["position"])
             self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_0_1_percent")
