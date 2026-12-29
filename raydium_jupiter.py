@@ -195,6 +195,8 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None, allow_stale=
                 "expected_sell_lamports": sell_lamports,
                 "roundtrip_loss_pct": roundtrip_loss,
                 "execution_route": "raydium_launchlab_quote_only",
+                "quote_mint": curve.get("quoteMint"),
+                "quote_symbol": curve.get("quoteSymbol"),
             }
         except Exception as error:
             safe_reason = " ".join(str(error).split())
@@ -437,6 +439,11 @@ def scan_once():
                         print("RAYDIUM LIVE ENTRY BLOCKED: native LaunchLab confirmation gate is not satisfied; no transaction sent", flush=True)
                         return {"position_open": False, "entry": False, "live_blocked": True,
                                 "reason": "launchlab_live_executor_disabled"}
+                    if result.get("quote_mint") != SOL_MINT:
+                        print("RAYDIUM LIVE ENTRY BLOCKED: live LaunchLab only supports SOL-quoted pools; no transaction sent",
+                              "quote_mint=", result.get("quote_mint"), flush=True)
+                        return {"position_open": False, "entry": False, "live_blocked": True,
+                                "reason": "launchlab_live_quote_mint_unsupported"}
                     live_result = live_buy(mint, "buy:" + mint, pool_id=pool_id)
                 else:
                     live_result = live_buy(mint, "buy:" + mint)
