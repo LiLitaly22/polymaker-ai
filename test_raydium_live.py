@@ -74,6 +74,18 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
         self.assertEqual(result["signature"], "native-sell-signature")
         native_sell.assert_called_once_with("A" * 32, "P" * 32, "sell:test")
 
+    def test_native_launchlab_sell_remains_available_when_entry_switch_is_off(self):
+        with patch.dict(os.environ, {
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "false",
+        }, clear=True), \
+             patch.object(raydium_live, "launchlab_sell", return_value={
+                 "status": "confirmed", "signature": "native-exit-signature",
+             }) as native_sell:
+            result = raydium_live.sell("A" * 32, "sell:test", pool_id="P" * 32)
+        self.assertEqual(result["signature"], "native-exit-signature")
+        native_sell.assert_called_once_with("A" * 32, "P" * 32, "sell:test")
+
     def test_native_launchlab_execution_requires_separate_enable_flag(self):
         with patch.dict(os.environ, {
             "RAYDIUM_LIVE_TRADING_ENABLED": "true",
