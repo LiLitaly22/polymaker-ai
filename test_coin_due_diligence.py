@@ -7,19 +7,19 @@ import coin_due_diligence as dd
 class DueDiligenceTests(unittest.TestCase):
     def test_rejects_missing_market_data(self):
         with patch.object(dd, "_get_json", return_value=[]):
-            result = dd.assess_candidate({"mint": "mint"}, now_ms=2_000_000_000_000)
+            result = dd.assess_candidate({"mint": "missing-market"}, now_ms=2_000_000_000_000)
         self.assertFalse(result["approved"])
 
     def test_rejects_old_market_pair_with_negative_momentum(self):
         pair = {
-            "chainId": "solana", "baseToken": {"address": "mint"},
+            "chainId": "solana", "baseToken": {"address": "negative-momentum"},
             "pairCreatedAt": 1_700_000_000_000,
             "liquidity": {"usd": 3_000_000}, "volume": {"h24": 4_000_000},
             "txns": {"h1": {"buys": 100, "sells": 50}},
             "priceChange": {"m5": -0.2, "h1": 1.0},
         }
         with patch.object(dd, "_get_json", return_value=[pair]):
-            result = dd.assess_candidate({"mint": "mint"}, now_ms=2_000_000_000_000)
+            result = dd.assess_candidate({"mint": "negative-momentum"}, now_ms=2_000_000_000_000)
         self.assertFalse(result["approved"])
         self.assertIn("momentum", result["reason"])
 
