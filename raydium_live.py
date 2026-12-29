@@ -25,6 +25,7 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 # The only tradable Solana asset is Coinbase Wrapped BTC (cbBTC).
 ESTABLISHED_MINTS = frozenset({
     "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+    "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
 })
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 LAMPORTS = 1_000_000_000
