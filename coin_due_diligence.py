@@ -118,8 +118,10 @@ def assess_candidate(coin, now_ms=None):
             raise DueDiligenceError("RugCheck mint authority data missing")
         if token_info.get("mintAuthority") is not None or token_info.get("freezeAuthority") is not None:
             raise DueDiligenceError("Mint or freeze authority remains enabled")
-        insider_count = _number(report.get("graphInsidersDetected"), 0)
-        if insider_count is None or insider_count > 0:
+        insider_count = _number(report.get("graphInsidersDetected"))
+        if insider_count is None:
+            raise DueDiligenceError("RugCheck insider-network data missing")
+        if insider_count > 0:
             raise DueDiligenceError("RugCheck detected insider network")
         top10 = _top10_share(report)
         if top10 is None or top10 > MAX_TOP10_SHARE_PCT:
