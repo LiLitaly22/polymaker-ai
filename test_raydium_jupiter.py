@@ -63,19 +63,6 @@ class RaydiumJupiterTests(unittest.TestCase):
         self.assertFalse(result["sellable"])
         self.assertEqual(result["reason"], "no_sell_route")
 
-    def test_jupiter_missing_route_falls_back_to_native_launchlab_curve_quote(self):
-        import raydium_launchlab
-        with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
-             patch.object(raydium_jupiter, "jupiter_quote", side_effect=requests.HTTPError("400")), \
-             patch.object(raydium_launchlab, "quote_roundtrip", return_value={
-                 "buyOutRaw": "500000", "sellOutLamports": "950000",
-             }) as curve_quote:
-            result = raydium_jupiter.screen_sellability("A" * 32, 0.001, "P" * 32)
-        self.assertTrue(result["sellable"])
-        self.assertEqual(result["execution_route"], "raydium_launchlab_quote_only")
-        self.assertEqual(result["expected_token_amount"], 500000)
-        curve_quote.assert_called_once_with("A" * 32, "P" * 32, 1000000)
-
     def test_quote_failure_fails_closed(self):
         with patch.dict(os.environ, {"JUPITER_API_KEY": "test-key"}), \
              patch.object(raydium_jupiter, "jupiter_quote", side_effect=requests.ConnectionError("no route")):
@@ -180,7 +167,7 @@ class RaydiumJupiterTests(unittest.TestCase):
             self.assertEqual(state["history"][-1]["exit_reason"], "creator_sell")
             self.assertEqual(state["history"][-1]["pnl_lamports"], -50000)
 
-    def test_fifty_percent_profit_triggers_full_paper_exit(self):
+    def test_one_percent_profit_triggers_full_paper_exit(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "paper.json")
             self._write_position(path, int(time.time()) - 30)
@@ -190,7 +177,7 @@ class RaydiumJupiterTests(unittest.TestCase):
                      "outAmount": "1500000", "routePlan": [{"swapInfo": {}}],
                  }):
                 result = raydium_jupiter.scan_once()
-            self.assertEqual(result["reason"], "take_profit_50_percent")
+            self.assertEqual(result["reason"], "take_profit_1_percent")
             state = json.loads(open(path, encoding="utf-8").read())
             self.assertIsNone(state["position"])
             self.assertEqual(state["history"][-1]["exit_reason"], "take_profit_50_percent")

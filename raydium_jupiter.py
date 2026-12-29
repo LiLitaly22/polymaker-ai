@@ -312,18 +312,12 @@ def scan_once():
             if sell_lamports <= 0 and not position.get("live"):
                 stage = "raydium_launchlab_curve_sell_quote"
                 from raydium_launchlab import quote_roundtrip
-                try:
-                    curve = quote_roundtrip(
-                        position["mint"], position["pool_id"],
-                        int(position["entry_lamports"]),
-                        int(position["token_amount_raw"]),
-                    )
-                    sell_lamports = int(curve["sellOutLamports"])
-                except Exception as curve_error:
-                    print("RAYDIUM LAUNCHLAB POSITION QUOTE FAILED CLOSED:",
-                          "error=", type(curve_error).__name__, flush=True)
-                    return {"position_open": True, "exit": False,
-                            "reason": "launchlab_sell_quote_unavailable"}
+                curve = quote_roundtrip(
+                    position["mint"], position["pool_id"],
+                    int(position["entry_lamports"]),
+                    int(position["token_amount_raw"]),
+                )
+                sell_lamports = int(curve["sellOutLamports"])
             if sell_lamports <= 0:
                 print("RAYDIUM POSITION HELD: no verified sell quote; position preserved", flush=True)
                 return {"position_open": True, "exit": False, "reason": "no_sell_route"}
