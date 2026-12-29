@@ -1,9 +1,9 @@
-"""Fail-closed live execution adapter for Raydium LaunchLab tokens via Jupiter Swap V2.
+"""Fail-closed Solana live execution for Jupiter routes and native Raydium LaunchLab.
 
-No orders are sent unless RAYDIUM_LIVE_TRADING_ENABLED=true and the dedicated
-wallet, HTTPS RPC, and Jupiter API key validate. Uses the Jupiter /order + /execute
-flow and Solders local signing. Never retries an ambiguous transaction.
+Native LaunchLab orders require both RAYDIUM_LIVE_TRADING_ENABLED=true and
+RAYDIUM_LAUNCHLAB_LIVE_ENABLED=true. Ambiguous submissions retain a pending lock.
 """
+
 from __future__ import annotations
 
 import base64
