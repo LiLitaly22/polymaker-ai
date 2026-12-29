@@ -1,0 +1,109 @@
+"""Fail-closed ZEC momentum decision rules.
+
+This module only evaluates supplied market snapshots. It never signs, submits,
+or retries a transaction. A live executor must independently revalidate wallet
+funds, fee reserve, route, slippage, idempotency, and the exact mint.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+ZEC_SOL_MINT = "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+MAX_TRADE_USD = 3.00
+MIN_LIQUIDITY_USD = 100_000.0
+MIN_5M_VOLUME_USD = 10_000.0
+MIN_BUY_SELL_RATIO = 1.15
+MAX_CHASE_1M_PCT = 3.0
+MAX_PULLBACK_PCT = 4.0
+MIN_RECOVERY_FROM_LOW_PCT = 0.5
+MIN_NET_ROUND_TRIP_PCT = 0.25
+EXIT_REVERSAL_1M_PCT = -1.5
+EXIT_REVERSAL_5M_PCT = -2.5
+
+
+@dataclass(frozen=True)
+class MarketSnapshot:
+    mint: str
+    price_usd: float
+    change_1m_pct: float
+    change_5m_pct: float
+    buy_sell_ratio_5m: float
+    volume_5m_usd: float
+    liquidity_usd: float
+    pullback_from_recent_high_pct: float
+    recovery_from_recent_low_pct: float
+    round_trip_net_pnl_pct: float
+    route_buy_available: bool
+    route_sell_available: bool
+    developer_sold: bool = False
+
+
+@dataclass(frozen=True)
+class Decision:
+    action: str
+    reason: str
+    trade_usd: float = 0.0
+
+
+def _finite_nonnegative(value: float) -> bool:
+    try:
+        return float(value) >= 0 and float(value) < float("inf")
+    except (TypeError, ValueError):
+        return False
+
+
+def evaluate_entry(snapshot: MarketSnapshot, trade_usd: float = 3.0) -> Decision:
+    """Enter only after a modest pullback and renewed buying pressure."""
+    if snapshot.mint != ZEC_SOL_MINT:
+        return Decision("HOLD", "mint_not_allowlisted")
+    if not (0.5 <= float(trade_usd) <= MAX_TRADE_USD):
+        return Decision("HOLD", "trade_size_outside_cap")
+    numeric = (
+        snapshot.price_usd, snapshot.change_1m_pct, snapshot.change_5m_pct,
+        snapshot.buy_sell_ratio_5m, snapshot.volume_5m_usd,
+        snapshot.liquidity_usd, snapshot.pullback_from_recent_high_pct,
+        snapshot.recovery_from_recent_low_pct, snapshot.round_trip_net_pnl_pct,
+    )
+    if not all(_finite_nonnegative(v) for v in (
+        snapshot.price_usd, snapshot.buy_sell_ratio_5m, snapshot.volume_5m_usd,
+        snapshot.liquidity_usd, snapshot.pullback_from_recent_high_pct,
+        snapshot.recovery_from_recent_low_pct,
+    )) or not all(float(v) == float(v) and abs(float(v)) < float("inf")
+                  for v in (snapshot.change_1m_pct, snapshot.change_5m_pct,
+                            snapshot.round_trip_net_pnl_pct)):
+        return Decision("HOLD", "invalid_market_data")
+    if not snapshot.route_buy_available or not snapshot.route_sell_available:
+        return Decision("HOLD", "two_way_route_unavailable")
+    if snapshot.liquidity_usd < MIN_LIQUIDITY_USD:
+        return Decision("HOLD", "liquidity_below_floor")
+    if snapshot.volume_5m_usd < MIN_5M_VOLUME_USD:
+        return Decision("HOLD", "volume_below_floor")
+    if snapshot.round_trip_net_pnl_pct < MIN_NET_ROUND_TRIP_PCT:
+        return Decision("HOLD", "fees_and_slippage_leave_no_edge")
+    if snapshot.developer_sold:
+        return Decision("HOLD", "developer_sell_detected")
+    if snapshot.change_1m_pct > MAX_CHASE_1M_PCT:
+        return Decision("HOLD", "avoid_chasing_spike")
+    if snapshot.change_5m_pct <= 0 or snapshot.buy_sell_ratio_5m < MIN_BUY_SELL_RATIO:
+        return Decision("HOLD", "buying_pressure_not_confirmed")
+    if not (0 < snapshot.pullback_from_recent_high_pct <= MAX_PULLBACK_PCT):
+        return Decision("HOLD", "no_qualifying_pullback")
+    if snapshot.recovery_from_recent_low_pct < MIN_RECOVERY_FROM_LOW_PCT:
+        return Decision("HOLD", "pullback_not_recovering")
+    return Decision("BUY", "pullback_recovery_with_buying_pressure", round(float(trade_usd), 2))
+
+
+def evaluate_position(snapshot: MarketSnapshot, entry_price_usd: float) -> Decision:
+    """Exit immediately on developer selling, or on a confirmed momentum reversal."""
+    if snapshot.mint != ZEC_SOL_MINT:
+        return Decision("HOLD", "mint_not_allowlisted")
+    if snapshot.developer_sold:
+        return Decision("SELL", "developer_wallet_sell")
+    if not _finite_nonnegative(snapshot.price_usd) or not _finite_nonnegative(entry_price_usd) or entry_price_usd <= 0:
+        return Decision("HOLD", "invalid_position_or_market_data")
+    if not snapshot.route_sell_available:
+        return Decision("HOLD", "sell_route_unavailable")
+    if snapshot.change_1m_pct <= EXIT_REVERSAL_1M_PCT and snapshot.change_5m_pct <= EXIT_REVERSAL_5M_PCT:
+        return Decision("SELL", "momentum_reversal")
+    return Decision("HOLD", "position_within_exit_rules")
