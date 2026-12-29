@@ -75,7 +75,11 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
             stdout=json.dumps({"ok": False, "error": "curve unavailable"}),
             stderr="private diagnostic data",
         )
-        with patch.object(raydium_launchlab.subprocess, "run", return_value=completed):
+        raydium_launchlab._CACHE.clear()
+        with patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+             patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
+             patch.object(raydium_launchlab, "_FAILURES", 0), \
+             patch.object(raydium_launchlab.subprocess, "run", return_value=completed):
             with self.assertRaisesRegex(raydium_launchlab.LaunchLabQuoteError, "curve unavailable"):
                 raydium_launchlab.quote_roundtrip("A" * 32, "P" * 32, 1000000)
 
