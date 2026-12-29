@@ -28,14 +28,14 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDC_UNITS = 1_000_000
-PAPER_BUY_USD = 0.20
-TAKE_PROFIT_MULTIPLE = 1.001
+PAPER_BUY_USD = 0.50
+TAKE_PROFIT_MULTIPLE = 1.50
 STOP_LOSS_MULTIPLE = 0.85
 MOMENTUM_SAMPLES_REQUIRED = 2
 MOMENTUM_SAMPLE_SPACING_SECONDS = 5
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
-SCAN_INTERVAL_SECONDS = 15
+SCAN_INTERVAL_SECONDS = 5
 
 # Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
 # Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
@@ -258,7 +258,7 @@ def scan_once():
                 return {"position_open": True, "exit": False, "reason": "sell_quote_unavailable"}
             target = int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE)
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
-            exit_reason = ("take_profit_0_1_percent" if value >= target else
+            exit_reason = ("take_profit_50_percent" if value >= target else
                            "stop_loss_15_percent" if value <= stop else None)
             if exit_reason:
                 if position.get("live"):
@@ -325,7 +325,7 @@ def scan_once():
                       "signature=", live_result["signature"], flush=True)
             else:
                 print("ESTABLISHED COIN PAPER ENTRY:", coin["symbol"],
-                      "exit_rule=0.10_percent_profit", flush=True)
+                      "exit_rule=50_percent_profit", flush=True)
             return {"position_open": True, "entry": True, "symbol": coin["symbol"]}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, LiveExecutionError) as exc:
             print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin["symbol"],
@@ -337,7 +337,7 @@ def scan_once():
 
 
 def _run():
-    interval = max(15, min(int(os.environ.get(
+    interval = max(5, min(int(os.environ.get(
         "ESTABLISHED_COIN_SCAN_INTERVAL_SECONDS", SCAN_INTERVAL_SECONDS
     )), 300))
     while not _STOP.is_set():
