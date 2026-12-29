@@ -37,7 +37,7 @@ MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 5
 LOSS_STREAK_LIMIT = 3
-LOSS_COOLDOWN_SECONDS = 60 * 60
+LOSS_COOLDOWN_SECONDS = 15 * 60
 
 # Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
 # Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
