@@ -99,9 +99,9 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             }
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(state, f)
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \\
-                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \\
-                 patch.object(strategy.time, "time", return_value=1000), \\
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy.time, "time", return_value=1000), \
                  patch.object(strategy, "_quote", return_value={
                      "outAmount": "850000", "routePlan": [{}],
                  }):
@@ -110,9 +110,9 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             saved = json.load(open(path, encoding="utf-8"))
             self.assertEqual(saved["cooldown_until"], 1000 + 15 * 60)
 
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \\
-                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \\
-                 patch.object(strategy.time, "time", return_value=1000), \\
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy.time, "time", return_value=1000), \
                  patch.object(strategy, "_screen_coin") as screen:
                 paused = strategy.scan_once()
             self.assertEqual(paused["reason"], "loss_streak_cooldown")
