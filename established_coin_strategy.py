@@ -25,7 +25,9 @@ from raydium_live import (
 JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order"
 SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
-PAPER_BUY_SOL = 0.001
+USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+USDC_UNITS = 1_000_000
+PAPER_BUY_USD = 1.00
 TAKE_PROFIT_MULTIPLE = 1.01
 STOP_LOSS_MULTIPLE = 0.85
 MOMENTUM_SAMPLES_REQUIRED = 2
@@ -123,23 +125,47 @@ def _save_state(state):
 
 
 def _screen_coin(coin):
-    amount = int(PAPER_BUY_SOL * LAMPORTS_PER_SOL)
+    # Screen at the same USD notional as the live adapter's $1 trade cap.
+    # The old fixed 0.001 SOL screen could be far smaller than the actual order
+    # and fail to find a route even when the intended $1 order was routable.
+    sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
+    sol_usd_units = int(sol_usd_quote.get("outAmount", "0"))
+    if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
+        print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
+              "reason=sol_usd_route_unavailable", flush=True)
+        return None
+    sol_price_usd = sol_usd_units / USDC_UNITS
+    amount = int((PAPER_BUY_USD / sol_price_usd) * LAMPORTS_PER_SOL)
+    if amount <= 0:
+        print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
+              "reason=invalid_usd_sized_amount", flush=True)
+        return None
     buy_quote = _quote(SOL_MINT, coin["mint"], amount)
     token_out = int(buy_quote.get("outAmount", "0"))
     if token_out <= 0 or not buy_quote.get("routePlan"):
+        print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
+              "reason=buy_route_unavailable", "amount_lamports=", amount, flush=True)
         return None
     sell_quote = _quote(coin["mint"], SOL_MINT, token_out)
     sol_out = int(sell_quote.get("outAmount", "0"))
     if sol_out <= 0 or not sell_quote.get("routePlan"):
+        print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
+              "reason=sell_route_unavailable", flush=True)
         return None
-    if _impact_pct(sell_quote) > MAX_PRICE_IMPACT_PCT:
+    impact_pct = _impact_pct(sell_quote)
+    if impact_pct > MAX_PRICE_IMPACT_PCT:
+        print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
+              "reason=price_impact", "impact_pct=", round(impact_pct, 3), flush=True)
         return None
     loss_pct = max(0.0, (1.0 - sol_out / amount) * 100.0)
     if loss_pct > MAX_ROUNDTRIP_LOSS_PCT:
+        print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
+              "reason=roundtrip_loss", "loss_pct=", round(loss_pct, 3), flush=True)
         return None
+    # USD/token avoids false momentum signals caused by SOL/USD moving.
+    price_proxy = ((amount / LAMPORTS_PER_SOL) * sol_price_usd) / token_out
     return {"token_amount_raw": token_out, "entry_lamports": amount,
-            "roundtrip_loss_pct": loss_pct,
-            "price_proxy": amount / token_out}
+            "roundtrip_loss_pct": loss_pct, "price_proxy": price_proxy}
 
 
 
@@ -154,8 +180,8 @@ def _momentum_confirmed(state, mint, price_proxy):
     _save_state(state)
     if len(samples) < MOMENTUM_SAMPLES_REQUIRED:
         return False
-    # price_proxy is SOL input divided by token output, so it falls as the
-    # token's quoted price rises. Confirm upward momentum using a lower proxy.
+    # price_proxy is USD per token, so it falls as the token price rises.
+    # Confirm upward momentum using a lower proxy.
     return all(float(samples[i]["price"]) < float(samples[i - 1]["price"])
                for i in range(1, len(samples)))
 
@@ -302,7 +328,7 @@ def scan_once():
             return {"position_open": True, "entry": True, "symbol": coin["symbol"]}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
             print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin["symbol"],
-                  "reason=", type(exc).__name__, flush=True)
+                  "reason=", type(exc).__name__, str(exc)[:120], flush=True)
     state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
     _save_state(state)
     print("BITCOIN SCAN: no qualifying cbBTC route", flush=True)
