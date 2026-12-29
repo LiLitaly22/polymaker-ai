@@ -16,7 +16,7 @@ from Bot import scan_markets
 from paper_trader import process_opportunities
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
-from raydium_jupiter import start_monitor
+
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
@@ -475,13 +475,13 @@ def run_forever():
     close_bonk_position_once()
     close_jup_position_once()
     reconcile_stale_jup_paper_position_once()
-    monitor_thread = start_monitor()
-    print("RAYDIUM LAUNCHLAB + JUPITER MONITOR STARTED:", bool(monitor_thread), flush=True)
-    # The LaunchLab monitor owns its own scan loop. Do not run the legacy
-    # Polymarket read-only paper scanner from this process.
+    monitor_thread = established_strategy.start_monitor()
+    print("ESTABLISHED COIN JUPITER MONITOR STARTED:", bool(monitor_thread), flush=True)
+    # The established-coin monitor owns its own scan loop. New-launch discovery
+    # is deliberately not started by this production worker.
     while True:
         if monitor_thread is not None and not monitor_thread.is_alive():
-            print("RAYDIUM MONITOR THREAD STOPPED; restarting monitor", flush=True)
+            print("ESTABLISHED COIN MONITOR THREAD STOPPED; restarting monitor", flush=True)
             monitor_thread = start_monitor()
         time.sleep(30)
 
