@@ -1,12 +1,12 @@
 """Fail-closed ZEC momentum decision rules.
 
-This module only evaluates supplied market snapshots. It never signs, submits,
-or retries a transaction. A live executor must independently revalidate wallet
-funds, fee reserve, route, slippage, idempotency, and the exact mint.
+Decision-only: no wallet access, signing, transaction submission, or retry.
+The executor must revalidate every condition immediately before execution.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 ZEC_SOL_MINT = "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
 MAX_TRADE_USD = 3.00
@@ -59,33 +59,36 @@ class Decision:
     trade_usd: float = 0.0
 
 
-def _finite_nonnegative(value: float) -> bool:
+def _finite(value: float) -> bool:
     try:
-        return float(value) >= 0 and float(value) < float("inf")
+        number = float(value)
+        return number == number and abs(number) < float("inf")
     except (TypeError, ValueError):
         return False
 
 
+def _finite_nonnegative(value: float) -> bool:
+    return _finite(value) and float(value) >= 0
+
+
 def evaluate_entry(snapshot: MarketSnapshot, trade_usd: float = 3.0) -> Decision:
-    """Enter only after a modest pullback and renewed buying pressure."""
+    """Enter only after a pullback, recovery, and independently confirmed edge."""
     if snapshot.mint != ZEC_SOL_MINT:
         return Decision("HOLD", "mint_not_allowlisted")
-    if not (0.5 <= float(trade_usd) <= MAX_TRADE_USD):
+    if not _finite(trade_usd) or not (0.5 <= float(trade_usd) <= MAX_TRADE_USD):
         return Decision("HOLD", "trade_size_outside_cap")
-    numeric = (
-        snapshot.price_usd, snapshot.change_1m_pct, snapshot.change_5m_pct,
-        snapshot.buy_sell_ratio_5m, snapshot.volume_5m_usd,
-        snapshot.liquidity_usd, snapshot.pullback_from_recent_high_pct,
-        snapshot.recovery_from_recent_low_pct, snapshot.round_trip_net_pnl_pct,
-    )
-    if not all(_finite_nonnegative(v) for v in (
+
+    nonnegative = (
         snapshot.price_usd, snapshot.buy_sell_ratio_5m, snapshot.volume_5m_usd,
         snapshot.liquidity_usd, snapshot.pullback_from_recent_high_pct,
         snapshot.recovery_from_recent_low_pct,
-    )) or not all(float(v) == float(v) and abs(float(v)) < float("inf")
-                  for v in (snapshot.change_1m_pct, snapshot.change_5m_pct,
-                            snapshot.round_trip_net_pnl_pct)):
+    )
+    signed = (snapshot.change_1m_pct, snapshot.change_5m_pct,
+              snapshot.round_trip_net_pnl_pct)
+    if not all(_finite_nonnegative(v) for v in nonnegative) or not all(_finite(v) for v in signed):
         return Decision("HOLD", "invalid_market_data")
+    if not isinstance(snapshot.route_buy_available, bool) or not isinstance(snapshot.route_sell_available, bool):
+        return Decision("HOLD", "invalid_route_data")
     if not snapshot.route_buy_available or not snapshot.route_sell_available:
         return Decision("HOLD", "two_way_route_unavailable")
     if snapshot.liquidity_usd < MIN_LIQUIDITY_USD:
@@ -94,6 +97,7 @@ def evaluate_entry(snapshot: MarketSnapshot, trade_usd: float = 3.0) -> Decision
         return Decision("HOLD", "volume_below_floor")
     if snapshot.round_trip_net_pnl_pct < MIN_NET_ROUND_TRIP_PCT:
         return Decision("HOLD", "fees_and_slippage_leave_no_edge")
+
     required = (
         snapshot.trend_15m_pct, snapshot.trend_1h_pct,
         snapshot.volume_expansion_5m, snapshot.volatility_5m_pct,
@@ -101,7 +105,12 @@ def evaluate_entry(snapshot: MarketSnapshot, trade_usd: float = 3.0) -> Decision
     )
     if any(v is None for v in required):
         return Decision("HOLD", "missing_confirmation_data")
-    if not all(float(v) == float(v) and abs(float(v)) < float("inf") for v in required):
+    if not all(_finite(v) for v in required):
+        return Decision("HOLD", "invalid_confirmation_data")
+    if not all(_finite_nonnegative(v) for v in (
+        snapshot.volume_expansion_5m, snapshot.volatility_5m_pct,
+        snapshot.quote_age_seconds, snapshot.estimated_price_impact_pct,
+    )):
         return Decision("HOLD", "invalid_confirmation_data")
     if snapshot.trend_15m_pct < MIN_15M_TREND_PCT or snapshot.trend_1h_pct <= MIN_1H_TREND_PCT:
         return Decision("HOLD", "higher_timeframe_trend_not_confirmed")
@@ -126,21 +135,26 @@ def evaluate_entry(snapshot: MarketSnapshot, trade_usd: float = 3.0) -> Decision
     return Decision("BUY", "pullback_recovery_with_buying_pressure", round(float(trade_usd), 2))
 
 
-def evaluate_position(snapshot: MarketSnapshot, entry_price_usd: float) -> Decision:
-    """Exit immediately on developer selling, or on a confirmed momentum reversal."""
+def evaluate_position(
+    snapshot: MarketSnapshot,
+    entry_price_usd: float,
+    net_return_pct: Optional[float] = None,
+) -> Decision:
+    """Use fee-inclusive net return; never silently substitute price-only P&L."""
     if snapshot.mint != ZEC_SOL_MINT:
         return Decision("HOLD", "mint_not_allowlisted")
     if snapshot.developer_sold:
         return Decision("SELL", "developer_wallet_sell")
-    if not _finite_nonnegative(snapshot.price_usd) or not _finite_nonnegative(entry_price_usd) or entry_price_usd <= 0:
+    if not _finite_nonnegative(snapshot.price_usd) or not _finite(entry_price_usd) or entry_price_usd <= 0:
         return Decision("HOLD", "invalid_position_or_market_data")
-    if not snapshot.route_sell_available:
-        return Decision("HOLD", "sell_route_unavailable")
-    pnl_pct = ((snapshot.price_usd / entry_price_usd) - 1.0) * 100.0
-    if pnl_pct <= -HARD_STOP_LOSS_PCT:
-        return Decision("SELL", "hard_stop_loss")
-    if pnl_pct >= TAKE_PROFIT_PCT:
-        return Decision("SELL", "take_profit")
-    if snapshot.change_1m_pct <= EXIT_REVERSAL_1M_PCT and snapshot.change_5m_pct <= EXIT_REVERSAL_5M_PCT:
+    if net_return_pct is None or not _finite(net_return_pct):
+        return Decision("HOLD", "net_return_unavailable")
+    if float(net_return_pct) <= -HARD_STOP_LOSS_PCT:
+        return Decision("SELL", "hard_stop_loss_net")
+    if float(net_return_pct) >= TAKE_PROFIT_PCT:
+        return Decision("SELL", "take_profit_net")
+    if (_finite(snapshot.change_1m_pct) and _finite(snapshot.change_5m_pct)
+            and snapshot.change_1m_pct <= EXIT_REVERSAL_1M_PCT
+            and snapshot.change_5m_pct <= EXIT_REVERSAL_5M_PCT):
         return Decision("SELL", "momentum_reversal")
     return Decision("HOLD", "position_within_exit_rules")
