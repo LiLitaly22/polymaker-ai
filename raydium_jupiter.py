@@ -137,7 +137,7 @@ def _impact_percent(quote):
     return abs(float(quote.get("priceImpactPct", "0"))) * 100.0
 
 
-def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None):
+def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None, allow_stale=True):
     """Require buy and sell quotes; use Raydium curve math when Jupiter has no route."""
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         return {"sellable": False, "reason": "invalid_mint"}
@@ -179,7 +179,7 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None):
             return {"sellable": False, "reason": fallback_reason}
         try:
             from raydium_launchlab import quote_roundtrip
-            curve = quote_roundtrip(mint, pool_id, buy_amount)
+            curve = quote_roundtrip(mint, pool_id, buy_amount, allow_stale=allow_stale)
             token_amount = int(curve["buyOutRaw"])
             sell_lamports = int(curve["sellOutLamports"])
             roundtrip_loss = max(0.0, (1.0 - sell_lamports / buy_amount) * 100.0)
@@ -282,7 +282,8 @@ def _paper_exit(state, position, sell_lamports, reason):
 
 def scan_once():
     from raydium_live import (buy as live_buy, sell as live_sell, readiness as live_readiness,
-                              get_position as get_live_position)
+                              get_position as get_live_position,
+                              launchlab_live_enabled)
 
     live_status = live_readiness()
     if live_status.get("enabled") and not live_status.get("ready"):
@@ -324,6 +325,7 @@ def scan_once():
                         position["mint"], position["pool_id"],
                         int(position["entry_lamports"]),
                         int(position["token_amount_raw"]),
+                        allow_stale=not position.get("live"),
                     )
                     sell_lamports = int(curve["sellOutLamports"])
                     native_curve_used = True
@@ -419,7 +421,7 @@ def scan_once():
                 state["seen_mints"].append(mint)
                 continue
             buy_sol = float(os.environ.get("RAYDIUM_PAPER_BUY_SOL", str(DEFAULT_BUY_SOL)))
-            result = screen_sellability(mint, buy_sol, pool_id)
+            result = screen_sellability(mint, buy_sol, pool_id, allow_stale=not launchlab_live_enabled())
             state["seen_mints"].append(mint)
             state["seen_mints"] = state["seen_mints"][-1000:]
             if not result["sellable"]:
@@ -431,8 +433,8 @@ def scan_once():
             live_result = None
             if live_status.get("enabled"):
                 if result.get("execution_route") == "raydium_launchlab_quote_only":
-                    if os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() != "true":
-                        print("RAYDIUM LIVE ENTRY BLOCKED: native LaunchLab live switch is off; no transaction sent", flush=True)
+                    if not launchlab_live_enabled():
+                        print("RAYDIUM LIVE ENTRY BLOCKED: native LaunchLab confirmation gate is not satisfied; no transaction sent", flush=True)
                         return {"position_open": False, "entry": False, "live_blocked": True,
                                 "reason": "launchlab_live_executor_disabled"}
                     live_result = live_buy(mint, "buy:" + mint, pool_id=pool_id)

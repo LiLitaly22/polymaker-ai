@@ -139,7 +139,10 @@ class RaydiumJupiterTests(unittest.TestCase):
 
     def test_native_launchlab_live_entry_uses_pool_id_when_separate_flag_enabled(self):
         import raydium_live
-        with patch.dict(os.environ, {"RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true"}), \
+        with patch.dict(os.environ, {
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_CONFIRMATION": "I_UNDERSTAND_REAL_MONEY",
+        }), \
              patch.object(raydium_live, "readiness", return_value={"enabled": True, "ready": True}), \
              patch.object(raydium_live, "get_position", return_value=None), \
              patch.object(raydium_jupiter, "fetch_latest_launches", return_value=[{

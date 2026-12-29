@@ -5,6 +5,24 @@ import {
   Raydium, LAUNCHPAD_PROGRAM, PlatformConfig, Curve, toTransferFeeConfig,
 } from "@raydium-io/raydium-sdk-v2";
 
+function throttleRpc(connection) {
+  const original = connection._rpcRequest.bind(connection);
+  const intervalMs = Math.max(250, Number(process.env.RAYDIUM_RPC_MIN_INTERVAL_MS || 400));
+  let queue = Promise.resolve();
+  let lastCall = 0;
+  connection._rpcRequest = (method, args) => {
+    const task = queue.then(async () => {
+      const wait = intervalMs - (Date.now() - lastCall);
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      lastCall = Date.now();
+      return original(method, args);
+    });
+    queue = task.catch(() => {});
+    return task;
+  };
+  return connection;
+}
+
 const input = await new Promise((resolve, reject) => {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -23,7 +41,7 @@ try {
   if (!rpcUrl.startsWith("https://")) throw new Error("HTTPS RPC is required");
   const mintA = new PublicKey(input.mint);
   const poolId = new PublicKey(input.poolId);
-  const connection = new Connection(rpcUrl, "confirmed");
+  const connection = throttleRpc(new Connection(rpcUrl, "confirmed"));
   const raydium = await Raydium.load({
     owner: new PublicKey("11111111111111111111111111111111"),
     connection,
