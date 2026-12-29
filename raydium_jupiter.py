@@ -137,21 +137,24 @@ def _impact_percent(quote):
     return abs(float(quote.get("priceImpactPct", "0"))) * 100.0
 
 
-def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
+def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None):
     """Require a buy quote and a reverse sell quote for the quoted token amount."""
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         return {"sellable": False, "reason": "invalid_mint"}
     if isinstance(buy_sol, bool) or not isinstance(buy_sol, (int, float)) or buy_sol <= 0:
         return {"sellable": False, "reason": "invalid_buy_size"}
     buy_amount = int(round(float(buy_sol) * LAMPORTS_PER_SOL))
+    fallback_reason = "quote_unavailable"
     try:
         buy = jupiter_quote(SOL_MINT, mint, buy_amount)
         token_amount = int(buy.get("outAmount", "0"))
         if token_amount <= 0 or not buy.get("routePlan"):
+            fallback_reason = "no_buy_route"
             raise LaunchLabError("Jupiter buy route unavailable")
         sell = jupiter_quote(mint, SOL_MINT, token_amount)
         sol_out = int(sell.get("outAmount", "0"))
         if sol_out <= 0 or not sell.get("routePlan"):
+            fallback_reason = "no_sell_route"
             raise LaunchLabError("Jupiter sell route unavailable")
         impact = _impact_percent(sell)
         if impact > MAX_PRICE_IMPACT_PCT:
