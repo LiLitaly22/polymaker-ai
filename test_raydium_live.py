@@ -50,6 +50,52 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
         }, clear=True):
             self.assertEqual(str(raydium_live._wallet_keypair().pubkey()), str(key.pubkey()))
 
+    def test_native_launchlab_buy_uses_sdk_executor_only_when_enabled(self):
+        with patch.dict(os.environ, {
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+        }, clear=True), \
+             patch.object(raydium_live, "launchlab_buy", return_value={
+                 "status": "confirmed", "signature": "native-buy-signature",
+             }) as native_buy:
+            result = raydium_live.buy("A" * 32, "buy:test", pool_id="P" * 32)
+        self.assertEqual(result["signature"], "native-buy-signature")
+        native_buy.assert_called_once_with("A" * 32, "P" * 32, "buy:test")
+
+    def test_native_launchlab_sell_uses_sdk_executor_only_when_enabled(self):
+        with patch.dict(os.environ, {
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+        }, clear=True), \
+             patch.object(raydium_live, "launchlab_sell", return_value={
+                 "status": "confirmed", "signature": "native-sell-signature",
+             }) as native_sell:
+            result = raydium_live.sell("A" * 32, "sell:test", pool_id="P" * 32)
+        self.assertEqual(result["signature"], "native-sell-signature")
+        native_sell.assert_called_once_with("A" * 32, "P" * 32, "sell:test")
+
+    def test_native_launchlab_sell_remains_available_when_entry_switch_is_off(self):
+        with patch.dict(os.environ, {
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "false",
+        }, clear=True), \
+             patch.object(raydium_live, "launchlab_sell", return_value={
+                 "status": "confirmed", "signature": "native-exit-signature",
+             }) as native_sell:
+            result = raydium_live.sell("A" * 32, "sell:test", pool_id="P" * 32)
+        self.assertEqual(result["signature"], "native-exit-signature")
+        native_sell.assert_called_once_with("A" * 32, "P" * 32, "sell:test")
+
+    def test_native_launchlab_execution_requires_separate_enable_flag(self):
+        with patch.dict(os.environ, {
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "false",
+        }, clear=True), \
+             patch.object(raydium_live, "launchlab_buy") as native_buy:
+            with self.assertRaisesRegex(raydium_live.LiveExecutionError, "not permitted"):
+                raydium_live.buy("A" * 32, "buy:test", pool_id="P" * 32)
+        native_buy.assert_not_called()
+
     def test_pending_transaction_blocks_future_live_trading(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "live.json")

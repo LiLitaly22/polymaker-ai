@@ -11,5 +11,5 @@ COPY --from=raydium-sdk /sdk/node_modules ./node_modules
 COPY Requirements.txt ./Requirements.txt
 RUN python -m pip install --no-cache-dir -r Requirements.txt
 COPY . .
-RUN node --check /app/raydium_launchlab_quote.mjs && node --input-type=module -e 'import { Raydium, LAUNCHPAD_PROGRAM, PlatformConfig, Curve, toTransferFeeConfig } from "@raydium-io/raydium-sdk-v2"; if (!Raydium || !LAUNCHPAD_PROGRAM || !PlatformConfig || !Curve || !toTransferFeeConfig) process.exit(1)'
+RUN node --check /app/raydium_launchlab_quote.mjs && node --check /app/raydium_launchlab_trade.mjs && node --input-type=module -e 'import { Raydium, LAUNCHPAD_PROGRAM, PlatformConfig, Curve, TxVersion, toTransferFeeConfig } from "@raydium-io/raydium-sdk-v2"; import bs58 from "bs58"; if (!Raydium || !LAUNCHPAD_PROGRAM || !PlatformConfig || !Curve || !TxVersion || !toTransferFeeConfig || !bs58) process.exit(1)'
 CMD ["python", "worker.py"]

@@ -1,9 +1,9 @@
-"""Raydium LaunchLab discovery and Jupiter quote-only paper strategy.
+"""Raydium LaunchLab discovery with Jupiter and native curve quote/execution paths.
 
-This adapter does not sign or submit transactions. It discovers recent LaunchLab
-launches, requires a two-way Jupiter quote before recording a paper entry, and
-paper-exits on a creator sell or a 1% mark-up in the quoted full-position value.
+The native live path is separately gated by RAYDIUM_LAUNCHLAB_LIVE_ENABLED and
+uses the fail-closed transaction adapter in raydium_live.py.
 """
+
 from __future__ import annotations
 
 import json
@@ -197,8 +197,11 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None):
                 "execution_route": "raydium_launchlab_quote_only",
             }
         except Exception as error:
+            safe_reason = " ".join(str(error).split())
+            safe_reason = "".join(ch for ch in safe_reason if ch.isprintable())[:120]
             print("RAYDIUM LAUNCHLAB CURVE QUOTE UNAVAILABLE:",
-                  "error=", type(error).__name__, flush=True)
+                  "error=", type(error).__name__,
+                  "reason=", safe_reason, flush=True)
             return {"sellable": False, "reason": "quote_unavailable"}
 
 
@@ -268,7 +271,7 @@ def _paper_exit(state, position, sell_lamports, reason):
         "pnl_lamports": pnl,
         "exit_reason": reason,
         "closed_at": int(time.time()),
-        "mode": "paper",
+        "mode": "live" if position.get("live") else "paper",
     })
     state["history"] = state["history"][-500:]
     state["position"] = None
@@ -309,7 +312,11 @@ def scan_once():
                     sell_lamports = int(sell.get("outAmount", "0"))
             except (requests.RequestException, LaunchLabError, ValueError, TypeError):
                 sell_lamports = 0
-            if sell_lamports <= 0 and not position.get("live"):
+            native_curve_used = False
+            if sell_lamports <= 0 and (
+                    not position.get("live")
+                    or position.get("live_venue") == "raydium_launchlab"
+                    or os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"):
                 stage = "raydium_launchlab_curve_sell_quote"
                 from raydium_launchlab import quote_roundtrip
                 try:
@@ -319,9 +326,13 @@ def scan_once():
                         int(position["token_amount_raw"]),
                     )
                     sell_lamports = int(curve["sellOutLamports"])
+                    native_curve_used = True
                 except Exception as curve_error:
+                    safe_reason = " ".join(str(curve_error).split())
+                    safe_reason = "".join(ch for ch in safe_reason if ch.isprintable())[:120]
                     print("RAYDIUM LAUNCHLAB POSITION QUOTE FAILED CLOSED:",
-                          "error=", type(curve_error).__name__, flush=True)
+                          "error=", type(curve_error).__name__,
+                          "reason=", safe_reason, flush=True)
                     return {"position_open": True, "exit": False,
                             "reason": "launchlab_sell_quote_unavailable"}
             if sell_lamports <= 0:
@@ -334,7 +345,13 @@ def scan_once():
                 exit_reason = "take_profit_1_percent"
             if exit_reason:
                 if position.get("live"):
-                    result = live_sell(position["mint"], "sell:" + position["mint"])
+                    if native_curve_used:
+                        result = live_sell(
+                            position["mint"], "sell:" + position["mint"],
+                            pool_id=position["pool_id"],
+                        )
+                    else:
+                        result = live_sell(position["mint"], "sell:" + position["mint"])
                     print("RAYDIUM LIVE SELL CONFIRMED:", "reason=", exit_reason,
                           "signature=", result["signature"], flush=True)
                 _paper_exit(state, position, sell_lamports, exit_reason)
@@ -414,10 +431,13 @@ def scan_once():
             live_result = None
             if live_status.get("enabled"):
                 if result.get("execution_route") == "raydium_launchlab_quote_only":
-                    print("RAYDIUM LIVE ENTRY BLOCKED: LaunchLab curve has quote-only support; no transaction sent", flush=True)
-                    return {"position_open": False, "entry": False, "live_blocked": True,
-                            "reason": "launchlab_live_executor_not_enabled"}
-                live_result = live_buy(mint, "buy:" + mint)
+                    if os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() != "true":
+                        print("RAYDIUM LIVE ENTRY BLOCKED: native LaunchLab live switch is off; no transaction sent", flush=True)
+                        return {"position_open": False, "entry": False, "live_blocked": True,
+                                "reason": "launchlab_live_executor_disabled"}
+                    live_result = live_buy(mint, "buy:" + mint, pool_id=pool_id)
+                else:
+                    live_result = live_buy(mint, "buy:" + mint)
             entry_lamports = (int(round(float(live_result["entry_sol"]) * LAMPORTS_PER_SOL))
                               if live_result else result["buy_amount_lamports"])
             token_amount_raw = (int(live_result["token_amount_raw"])
@@ -433,6 +453,7 @@ def scan_once():
                 "live": bool(live_result),
                 "live_token_amount_raw": live_result.get("token_amount_raw") if live_result else None,
                 "live_entry_signature": live_result.get("signature") if live_result else None,
+                "live_venue": live_result.get("venue") if live_result else None,
             }
             state["position"] = position
             _save_state(state)
