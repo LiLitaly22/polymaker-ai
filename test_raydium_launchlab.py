@@ -28,6 +28,41 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
         self.assertNotIn("privateKey", payload)
         self.assertNotIn("action", payload)
 
+    def test_successful_curve_quote_is_cached_to_reduce_rpc_pressure(self):
+        response = {
+            "ok": True, "venue": "raydium_launchlab_bonding_curve",
+            "buyOutRaw": "12345", "sellOutLamports": "900000",
+        }
+        completed = subprocess.CompletedProcess(
+            args=["node"], returncode=0, stdout=json.dumps(response), stderr=""
+        )
+        raydium_launchlab._CACHE.clear()
+        with patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+             patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
+             patch.object(raydium_launchlab, "_FAILURES", 0), \
+             patch.object(raydium_launchlab.subprocess, "run", return_value=completed) as run:
+            first = raydium_launchlab.quote_roundtrip("A" * 32, "P" * 32, 1000000)
+            second = raydium_launchlab.quote_roundtrip("A" * 32, "P" * 32, 1000000)
+        self.assertEqual(first, second)
+        run.assert_called_once()
+
+    def test_rpc_429_enters_cooldown_instead_of_repeatedly_calling_provider(self):
+        completed = subprocess.CompletedProcess(
+            args=["node"], returncode=2,
+            stdout=json.dumps({"ok": False, "error": "429 Too Many Requests"}),
+            stderr="",
+        )
+        raydium_launchlab._CACHE.clear()
+        with patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+             patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
+             patch.object(raydium_launchlab, "_FAILURES", 0), \
+             patch.object(raydium_launchlab.subprocess, "run", return_value=completed) as run:
+            with self.assertRaisesRegex(raydium_launchlab.LaunchLabQuoteError, "429"):
+                raydium_launchlab.quote_roundtrip("B" * 32, "Q" * 32, 1000000)
+            with self.assertRaisesRegex(raydium_launchlab.LaunchLabQuoteError, "cooldown"):
+                raydium_launchlab.quote_roundtrip("B" * 32, "Q" * 32, 1000000)
+        run.assert_called_once()
+
     def test_invalid_amount_is_rejected_before_subprocess(self):
         with patch.object(raydium_launchlab.subprocess, "run") as run:
             with self.assertRaises(raydium_launchlab.LaunchLabQuoteError):
