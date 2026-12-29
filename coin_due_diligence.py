@@ -105,8 +105,11 @@ def assess_candidate(coin, now_ms=None):
             raise DueDiligenceError("Short-term momentum is not positive")
 
         report = _get_json(RUGCHECK_REPORT_URL.format(mint=mint))
-        if not isinstance(report, dict):
-            raise DueDiligenceError("RugCheck report missing")
+        if not isinstance(report, dict) or report.get("mint") != mint:
+            raise DueDiligenceError("RugCheck report missing or mint mismatch")
+        total_holders = _number(report.get("totalHolders"))
+        if total_holders is None or total_holders < 1000:
+            raise DueDiligenceError("Holder count missing or below 1,000")
         normalized = _number(report.get("score_normalised"))
         if normalized is None or normalized > MAX_RUGCHECK_SCORE:
             raise DueDiligenceError("RugCheck risk score missing or above limit")
@@ -148,7 +151,8 @@ def assess_candidate(coin, now_ms=None):
             "liquidity_usd": liquidity, "volume_24h_usd": volume,
             "buys_1h": int(buys), "sells_1h": int(sells),
             "price_change_5m_pct": change5m, "price_change_1h_pct": change1h,
-            "rugcheck_score": normalized, "top10_share_pct": round(top10, 2),
+            "rugcheck_score": normalized, "total_holders": int(total_holders),
+            "top10_share_pct": round(top10, 2),
             "lp_locked_pct": lp_locked, "pair_address": pair.get("pairAddress"),
         }
     except (requests.RequestException, ValueError, TypeError, KeyError, DueDiligenceError) as exc:
