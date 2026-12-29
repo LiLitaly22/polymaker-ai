@@ -54,6 +54,7 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "RAYDIUM_LIVE_TRADING_ENABLED": "true",
             "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_CONFIRMATION": "I_UNDERSTAND_REAL_MONEY",
         }, clear=True), \
              patch.object(raydium_live, "launchlab_buy", return_value={
                  "status": "confirmed", "signature": "native-buy-signature",
@@ -73,6 +74,18 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
             result = raydium_live.sell("A" * 32, "sell:test", pool_id="P" * 32)
         self.assertEqual(result["signature"], "native-sell-signature")
         native_sell.assert_called_once_with("A" * 32, "P" * 32, "sell:test")
+
+    def test_native_launchlab_live_requires_exact_confirmation_phrase(self):
+        with patch.dict(os.environ, {
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_CONFIRMATION": "true",
+        }, clear=True):
+            self.assertFalse(raydium_live.launchlab_live_enabled())
+        with patch.dict(os.environ, {
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_CONFIRMATION": "I_UNDERSTAND_REAL_MONEY",
+        }, clear=True):
+            self.assertTrue(raydium_live.launchlab_live_enabled())
 
     def test_native_launchlab_sell_remains_available_when_entry_switch_is_off(self):
         with patch.dict(os.environ, {

@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 
@@ -11,7 +13,18 @@ class LaunchLabQuoteError(RuntimeError):
     pass
 
 
-def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None):
+_CACHE = {}
+_LOCK = threading.Lock()
+_LAST_CALL = 0.0
+_COOLDOWN_UNTIL = 0.0
+_FAILURES = 0
+_CACHE_TTL_SECONDS = 12.0
+_STALE_TTL_SECONDS = 45.0
+_MIN_CALL_INTERVAL_SECONDS = 10.0
+
+
+def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None, allow_stale=False):
+    global _LAST_CALL, _COOLDOWN_UNTIL, _FAILURES
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         raise LaunchLabQuoteError("Invalid LaunchLab mint")
     if not isinstance(pool_id, str) or not 32 <= len(pool_id) <= 44:
@@ -29,6 +42,22 @@ def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None):
         "buyAmountLamports": str(buy_amount),
         "sellAmountRaw": str(sell_amount) if sell_amount else None,
     }
+    cache_key = (mint, pool_id, buy_amount, sell_amount)
+    now = time.monotonic()
+    with _LOCK:
+        cached = _CACHE.get(cache_key)
+        cache_age = now - cached[0] if cached else float("inf")
+        if cached and cache_age <= _CACHE_TTL_SECONDS:
+            return cached[1]
+        if now < _COOLDOWN_UNTIL:
+            if allow_stale and cached and cache_age <= _STALE_TTL_SECONDS:
+                return cached[1]
+            raise LaunchLabQuoteError("LaunchLab RPC cooldown active after provider rate limit")
+        if now - _LAST_CALL < _MIN_CALL_INTERVAL_SECONDS:
+            if allow_stale and cached and cache_age <= _STALE_TTL_SECONDS:
+                return cached[1]
+            raise LaunchLabQuoteError("LaunchLab quote request throttled locally")
+        _LAST_CALL = now
     helper = Path(__file__).with_name("raydium_launchlab_quote.mjs")
     try:
         result = subprocess.run(
@@ -48,5 +77,18 @@ def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None):
         raise LaunchLabQuoteError("LaunchLab SDK returned an unreadable response") from error
     if result.returncode != 0 or not isinstance(response, dict) or response.get("ok") is not True:
         reason = response.get("error", "LaunchLab quote failed") if isinstance(response, dict) else "LaunchLab quote failed"
-        raise LaunchLabQuoteError(str(reason)[:240])
+        reason = str(reason)[:240]
+        with _LOCK:
+            if "429" in reason or "-32029" in reason or "rate limit" in reason.lower():
+                _FAILURES += 1
+                cooldown = min(300.0, 15.0 * (2 ** min(_FAILURES - 1, 4)))
+                _COOLDOWN_UNTIL = max(_COOLDOWN_UNTIL, time.monotonic() + cooldown)
+                cached = _CACHE.get(cache_key)
+                if allow_stale and cached and time.monotonic() - cached[0] <= _STALE_TTL_SECONDS:
+                    return cached[1]
+        raise LaunchLabQuoteError(reason)
+    with _LOCK:
+        _CACHE[cache_key] = (time.monotonic(), response)
+        _FAILURES = 0
+        _COOLDOWN_UNTIL = 0.0
     return response

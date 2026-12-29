@@ -228,7 +228,9 @@ def readiness():
 
 
 def launchlab_live_enabled():
-    return os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"
+    enabled = os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"
+    confirmation = os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_CONFIRMATION", "").strip()
+    return enabled and confirmation == "I_UNDERSTAND_REAL_MONEY"
 
 
 def _run_launchlab_trade(action, mint, pool_id, amount):
