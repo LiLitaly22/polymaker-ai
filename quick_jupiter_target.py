@@ -1,4 +1,4 @@
-""""Read-only Jupiter token intake and fee-aware round-trip quote preflight."""
+"""Read-only Jupiter token intake and fee-aware round-trip quote preflight."""
 from __future__ import annotations
 
 import math
