@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import established_coin_strategy as strategy
+import established_coin_strategy as strategy  # exercised on isolated verification branch
 
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
