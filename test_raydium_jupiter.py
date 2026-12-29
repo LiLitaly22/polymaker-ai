@@ -154,7 +154,8 @@ class RaydiumJupiterTests(unittest.TestCase):
              patch.object(raydium_live, "buy", return_value={
                  "entry_sol": 0.01, "token_amount_raw": "9876",
                  "signature": "native-buy-signature",
-             }) as live_buy:
+             }) as live_buy, \
+             patch.object(raydium_jupiter, "_save_state"):
             result = raydium_jupiter.scan_once()
         self.assertTrue(result["entry"])
         live_buy.assert_called_once_with("B" * 32, "buy:" + "B" * 32, pool_id="P" * 32)
