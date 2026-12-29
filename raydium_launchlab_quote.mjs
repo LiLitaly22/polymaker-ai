@@ -23,6 +23,25 @@ function throttleRpc(connection) {
   return connection;
 }
 
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+
+async function jupiterQuote(inputMint, outputMint, amountRaw) {
+  const url = new URL("https://api.jup.ag/swap/v1/quote");
+  url.searchParams.set("inputMint", inputMint);
+  url.searchParams.set("outputMint", outputMint);
+  url.searchParams.set("amount", String(amountRaw));
+  url.searchParams.set("slippageBps", "100");
+  const headers = {};
+  if (process.env.JUPITER_API_KEY) headers["x-api-key"] = process.env.JUPITER_API_KEY;
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
+  let body = {};
+  try { body = await response.json(); } catch {}
+  if (!response.ok || !body.outAmount || !Array.isArray(body.routePlan) || body.routePlan.length === 0) {
+    throw new Error("Jupiter quote unavailable for LaunchLab quote-token conversion (HTTP " + response.status + ")");
+  }
+  return new BN(String(body.outAmount));
+}
+
 const input = await new Promise((resolve, reject) => {
   let data = "";
   process.stdin.setEncoding("utf8");
@@ -63,14 +82,9 @@ try {
       quoteDecimals, venue: "raydium_launchlab_bonding_curve" });
     process.exit(0);
   }
-  let buyAmountRaw;
-  if (input.buyAmountQuoteRaw) {
-    buyAmountRaw = new BN(String(input.buyAmountQuoteRaw));
-  } else if (quoteMint === NATIVE_MINT.toBase58() && input.buyAmountLamports) {
-    buyAmountRaw = new BN(String(input.buyAmountLamports));
-  } else {
-    throw new Error("LaunchLab quote token amount is required for " + quoteMint);
-  }
+  const buyAmountRaw = quoteMint === NATIVE_MINT.toBase58()
+    ? new BN(String(input.buyAmountLamports))
+    : await jupiterQuote(SOL_MINT, quoteMint, input.buyAmountLamports);
   const epochInfo = await connection.getEpochInfo();
   const slot = await connection.getSlot();
   const feeA = mintInfo.extensions?.feeConfig
@@ -94,7 +108,10 @@ try {
     ? new BN(String(input.sellAmountRaw)) : buyOut;
   const sell = Curve.sellExactIn({ ...common, amountA: sellAmount });
   const sellOut = sell.amountB;
-  if (buyOut.lte(new BN(0)) || sellOut.lte(new BN(0))) {
+  const sellOutLamports = quoteMint === NATIVE_MINT.toBase58()
+    ? sellOut
+    : await jupiterQuote(quoteMint, SOL_MINT, sellOut.toString());
+  if (buyOut.lte(new BN(0)) || sellOut.lte(new BN(0)) || sellOutLamports.lte(new BN(0))) {
     throw new Error("LaunchLab returned a zero buy or sell quote");
   }
   output({
@@ -110,7 +127,7 @@ try {
     buyOutRaw: buyOut.toString(),
     sellAmountRaw: sellAmount.toString(),
     sellOutQuoteRaw: sellOut.toString(),
-    sellOutLamports: quoteMint === NATIVE_MINT.toBase58() ? sellOut.toString() : null,
+    sellOutLamports: sellOutLamports.toString(),
     slot,
     poolStatus: String(poolInfo.status),
   });
