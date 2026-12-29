@@ -411,14 +411,17 @@ def launchlab_buy(mint, pool_id, idempotency_key):
             _save(state)
             raise LiveExecutionError("LaunchLab buy confirmed but token balance is unverified")
         state = _state(allow_pending=True)
-        state["pending"] = None
+        state["pending"]["signature"] = signature
         state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
         state["position"] = {
             "mint": mint, "pool_id": pool_id, "token_amount_raw": str(balance_raw),
             "entry_sol": buy_sol, "entry_signature": signature,
             "opened_at": datetime.now(timezone.utc).isoformat(),
-            "venue": "raydium_launchlab",
+            "venue": "raydium_launchlab", "accounting_status": "pending",
         }
+        _save(state)
+        record_confirmed_transaction(state, signature, address, mint, "buy")
+        state["pending"] = None
         state["completed"].append(idempotency_key)
         state["completed"] = state["completed"][-1000:]
         _save(state)
@@ -479,6 +482,9 @@ def launchlab_sell(mint, pool_id, idempotency_key):
             _save(state)
             raise LiveExecutionError("LaunchLab sell confirmed but tokens remain; trading halted")
         state = _state(allow_pending=True)
+        state["pending"]["signature"] = signature
+        _save(state)
+        record_confirmed_transaction(state, signature, address, mint, "sell")
         state["pending"] = None
         state["position"] = None
         state["completed"].append(idempotency_key)
@@ -537,11 +543,14 @@ def buy(mint, idempotency_key, pool_id=None):
             _save(state)
             raise LiveExecutionError("Buy confirmed but token balance is unverified; trading halted")
         state = _state(allow_pending=True)
-        state["pending"] = None
         state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
         state["position"] = {"mint": mint, "token_amount_raw": str(balance_raw),
                              "entry_sol": buy_sol, "entry_signature": result["signature"],
-                             "opened_at": datetime.now(timezone.utc).isoformat()}
+                             "opened_at": datetime.now(timezone.utc).isoformat(),
+                             "accounting_status": "pending"}
+        _save(state)
+        record_confirmed_transaction(state, result["signature"], address, mint, "buy")
+        state["pending"] = None
         state["completed"].append(idempotency_key)
         state["completed"] = state["completed"][-1000:]
         _save(state)
@@ -585,6 +594,7 @@ def sell(mint, idempotency_key, pool_id=None):
             _save(state)
             raise LiveExecutionError("Sell confirmed but tokens remain; trading halted")
         state = _state(allow_pending=True)
+        record_confirmed_transaction(state, result["signature"], address, mint, "sell")
         state["pending"] = None
         state["position"] = None
         state["completed"].append(idempotency_key)
