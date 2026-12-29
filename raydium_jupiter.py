@@ -282,7 +282,8 @@ def _paper_exit(state, position, sell_lamports, reason):
 
 def scan_once():
     from raydium_live import (buy as live_buy, sell as live_sell, readiness as live_readiness,
-                              get_position as get_live_position)
+                              get_position as get_live_position,
+                              launchlab_live_enabled)
 
     live_status = live_readiness()
     if live_status.get("enabled") and not live_status.get("ready"):
@@ -431,8 +432,8 @@ def scan_once():
             live_result = None
             if live_status.get("enabled"):
                 if result.get("execution_route") == "raydium_launchlab_quote_only":
-                    if os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() != "true":
-                        print("RAYDIUM LIVE ENTRY BLOCKED: native LaunchLab live switch is off; no transaction sent", flush=True)
+                    if not launchlab_live_enabled():
+                        print("RAYDIUM LIVE ENTRY BLOCKED: native LaunchLab confirmation gate is not satisfied; no transaction sent", flush=True)
                         return {"position_open": False, "entry": False, "live_blocked": True,
                                 "reason": "launchlab_live_executor_disabled"}
                     live_result = live_buy(mint, "buy:" + mint, pool_id=pool_id)
