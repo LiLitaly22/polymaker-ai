@@ -40,6 +40,11 @@ class LiveExecutionError(RuntimeError):
     pass
 
 
+class LivePreSubmitError(LiveExecutionError):
+    """Known failure before the SDK began broadcasting a transaction."""
+    pass
+
+
 def _enabled():
     return os.environ.get("RAYDIUM_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
@@ -252,6 +257,8 @@ def _run_launchlab_trade(action, mint, pool_id, amount):
         ) from exc
     if completed.returncode != 0 or not isinstance(result, dict) or result.get("ok") is not True:
         reason = result.get("error", "LaunchLab transaction failed") if isinstance(result, dict) else "LaunchLab transaction failed"
+        if isinstance(result, dict) and result.get("submitted") is False:
+            raise LivePreSubmitError(str(reason)[:200])
         raise LiveExecutionError(str(reason)[:200])
     if not result.get("signature"):
         raise LiveExecutionError("LaunchLab returned no transaction signature; pending lock retained")
@@ -295,7 +302,13 @@ def launchlab_buy(mint, pool_id, idempotency_key):
         _save(state)
         # Any exception after this point leaves the pending lock in place. Never retry
         # a transaction whose submission outcome is uncertain.
-        result = _run_launchlab_trade("buy", mint, pool_id, buy_lamports)
+        try:
+            result = _run_launchlab_trade("buy", mint, pool_id, buy_lamports)
+        except LivePreSubmitError:
+            state = _state(allow_pending=True)
+            state["pending"] = None
+            _save(state)
+            raise
         signature = result["signature"]
         balance_after = _token_balance_raw(address, mint)
         balance_raw = balance_after - balance_before
@@ -354,7 +367,13 @@ def launchlab_sell(mint, pool_id, idempotency_key):
             "started_at": datetime.now(timezone.utc).isoformat(),
         }
         _save(state)
-        result = _run_launchlab_trade("sell", mint, pool_id, amount)
+        try:
+            result = _run_launchlab_trade("sell", mint, pool_id, amount)
+        except LivePreSubmitError:
+            state = _state(allow_pending=True)
+            state["pending"] = None
+            _save(state)
+            raise
         signature = result["signature"]
         remaining = _token_balance_raw(address, mint)
         if remaining != expected_remaining:
