@@ -1,8 +1,7 @@
-"""Established-coin-only Jupiter strategy.
+"""Established-coin Jupiter strategy with one explicit temporary candidate.
 
-Only the explicitly listed, long-established Solana tokens are candidates.
-SOL is the quote/fee asset, not a SOL-to-SOL swap candidate. No launch feed,
-creator tracking, or automatic token discovery is used by this strategy.
+Only explicitly listed tokens are candidates. SOL is the quote/fee asset,
+not a SOL-to-SOL swap candidate. No automatic token discovery is used.
 """
 from __future__ import annotations
 
@@ -37,10 +36,11 @@ MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 15
 
-# Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
-# Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
+# SOL is only the quote/fee asset. The second entry is a temporary, explicit
+# candidate requested by the user; remove it to return to cbBTC-only scanning.
 ESTABLISHED_COINS = (
     {"symbol": "cbBTC", "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"},
+    {"symbol": "LiveUntil2027", "mint": "8LfGm2V7n27JRxdNuJsWoWJxHCwtDGZUxU3SU1wpump"},
 )
 
 _SESSION = requests.Session()
@@ -286,7 +286,7 @@ def scan_once():
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
-    # Strict BTC-only mode: no dynamic token discovery or non-BTC paper candidates.
+    # Explicit allowlist only: no dynamic token discovery or unlisted candidates.
     candidates = list(ESTABLISHED_COINS)
     start = state["cursor"] % len(candidates)
     ordered = candidates[start:] + candidates[:start]
@@ -332,7 +332,7 @@ def scan_once():
                   "reason=", type(exc).__name__, str(exc)[:120], flush=True)
     state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
     _save_state(state)
-    print("BITCOIN SCAN: no qualifying cbBTC route", flush=True)
+    print("ALLOWLIST SCAN: no qualifying token route", flush=True)
     return {"position_open": False, "entry": False}
 
 
