@@ -138,9 +138,10 @@ class RaydiumJupiterTests(unittest.TestCase):
             self.assertEqual(state["position"]["live_entry_signature"], "live-buy-signature")
 
     def test_native_launchlab_live_entry_uses_pool_id_when_separate_flag_enabled(self):
+        import raydium_live
         with patch.dict(os.environ, {"RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true"}), \
-             patch.object(raydium_jupiter, "live_readiness", return_value={"enabled": True, "ready": True}), \
-             patch.object(raydium_jupiter, "get_live_position", return_value=None), \
+             patch.object(raydium_live, "readiness", return_value={"enabled": True, "ready": True}), \
+             patch.object(raydium_live, "get_position", return_value=None), \
              patch.object(raydium_jupiter, "fetch_latest_launches", return_value=[{
                  "mint": "B" * 32, "creator": "creator-wallet", "poolId": "P" * 32,
                  "symbol": "LIVE", "createAt": int(time.time()),
@@ -150,7 +151,7 @@ class RaydiumJupiterTests(unittest.TestCase):
                  "buy_amount_lamports": 1000000,
                  "execution_route": "raydium_launchlab_quote_only",
              }), \
-             patch.object(raydium_jupiter, "live_buy", return_value={
+             patch.object(raydium_live, "buy", return_value={
                  "entry_sol": 0.01, "token_amount_raw": "9876",
                  "signature": "native-buy-signature",
              }) as live_buy:
@@ -159,9 +160,10 @@ class RaydiumJupiterTests(unittest.TestCase):
         live_buy.assert_called_once_with("B" * 32, "buy:" + "B" * 32, pool_id="P" * 32)
 
     def test_native_launchlab_live_entry_stays_blocked_when_separate_flag_off(self):
+        import raydium_live
         with patch.dict(os.environ, {"RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "false"}), \
-             patch.object(raydium_jupiter, "live_readiness", return_value={"enabled": True, "ready": True}), \
-             patch.object(raydium_jupiter, "get_live_position", return_value=None), \
+             patch.object(raydium_live, "readiness", return_value={"enabled": True, "ready": True}), \
+             patch.object(raydium_live, "get_position", return_value=None), \
              patch.object(raydium_jupiter, "fetch_latest_launches", return_value=[{
                  "mint": "C" * 32, "creator": "creator-wallet", "poolId": "Q" * 32,
                  "symbol": "BLOCK", "createAt": int(time.time()),
@@ -171,7 +173,7 @@ class RaydiumJupiterTests(unittest.TestCase):
                  "buy_amount_lamports": 1000000,
                  "execution_route": "raydium_launchlab_quote_only",
              }), \
-             patch.object(raydium_jupiter, "live_buy") as live_buy:
+             patch.object(raydium_live, "buy") as live_buy:
             result = raydium_jupiter.scan_once()
         self.assertTrue(result["live_blocked"])
         self.assertEqual(result["reason"], "launchlab_live_executor_disabled")
