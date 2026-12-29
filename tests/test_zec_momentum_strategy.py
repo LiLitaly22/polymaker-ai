@@ -12,6 +12,9 @@ def good_snapshot(**overrides):
         liquidity_usd=500000, pullback_from_recent_high_pct=1.8,
         recovery_from_recent_low_pct=0.8, round_trip_net_pnl_pct=0.7,
         route_buy_available=True, route_sell_available=True, developer_sold=False,
+        trend_15m_pct=0.6, trend_1h_pct=1.4, volume_expansion_5m=1.5,
+        volatility_5m_pct=1.2, quote_age_seconds=1.0,
+        estimated_price_impact_pct=0.1,
     )
     values.update(overrides)
     return MarketSnapshot(**values)
@@ -22,6 +25,26 @@ class ZecMomentumStrategyTests(unittest.TestCase):
         result = evaluate_entry(good_snapshot())
         self.assertEqual(result.action, "BUY")
         self.assertEqual(result.trade_usd, 3.0)
+
+    def test_rejects_missing_confirmation_data(self):
+        self.assertEqual(evaluate_entry(good_snapshot(trend_1h_pct=None)).reason,
+                         "missing_confirmation_data")
+
+    def test_rejects_downtrend_on_higher_timeframe(self):
+        self.assertEqual(evaluate_entry(good_snapshot(trend_1h_pct=-0.2)).reason,
+                         "higher_timeframe_trend_not_confirmed")
+
+    def test_rejects_stale_quote(self):
+        self.assertEqual(evaluate_entry(good_snapshot(quote_age_seconds=6)).reason,
+                         "quote_too_old")
+
+    def test_rejects_high_price_impact(self):
+        self.assertEqual(evaluate_entry(good_snapshot(estimated_price_impact_pct=0.8)).reason,
+                         "price_impact_too_high")
+
+    def test_rejects_excessive_volatility(self):
+        self.assertEqual(evaluate_entry(good_snapshot(volatility_5m_pct=3.0)).reason,
+                         "volatility_too_high")
 
     def test_rejects_wrong_mint(self):
         self.assertEqual(evaluate_entry(good_snapshot(mint="So11111111111111111111111111111111111111112")).reason,
@@ -58,6 +81,14 @@ class ZecMomentumStrategyTests(unittest.TestCase):
     def test_reversal_exits_position(self):
         snap = good_snapshot(change_1m_pct=-2.0, change_5m_pct=-3.0)
         self.assertEqual(evaluate_position(snap, 40).reason, "momentum_reversal")
+
+    def test_hard_stop_loss(self):
+        self.assertEqual(evaluate_position(good_snapshot(price_usd=39.0), 40).reason,
+                         "hard_stop_loss")
+
+    def test_take_profit(self):
+        self.assertEqual(evaluate_position(good_snapshot(price_usd=41.0), 40).reason,
+                         "take_profit")
 
     def test_holds_without_reversal(self):
         self.assertEqual(evaluate_position(good_snapshot(), 40).action, "HOLD")
