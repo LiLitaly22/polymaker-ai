@@ -22,9 +22,11 @@ from solders.transaction import VersionedTransaction
 ORDER_URL = "https://api.jup.ag/swap/v2/order"
 EXECUTE_URL = "https://api.jup.ag/swap/v2/execute"
 SOL_MINT = "So11111111111111111111111111111111111111112"
-# The only tradable Solana asset is Coinbase Wrapped BTC (cbBTC).
+# Explicit Jupiter allowlist: cbBTC plus one temporary user-requested token.
+# Remove the temporary mint to restore the prior cbBTC-only policy.
 ESTABLISHED_MINTS = frozenset({
     "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+    "8LfGm2V7n27JRxdNuJsWoWJxHCwtDGZUxU3SU1wpump",
 })
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 LAMPORTS = 1_000_000_000
