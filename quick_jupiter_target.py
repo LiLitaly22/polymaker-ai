@@ -1,4 +1,4 @@
-"""Read-only Jupiter token intake and fee-aware round-trip quote preflight."""
+""""Read-only Jupiter token intake and fee-aware round-trip quote preflight."""
 from __future__ import annotations
 
 import math
@@ -92,7 +92,11 @@ def _order(input_mint: str, output_mint: str, amount: int, session=requests):
     if (not isinstance(payload, dict) or payload.get("errorCode")
             or payload.get("errorMessage")):
         raise QuickTargetError("Jupiter did not return a valid swap quote")
-    if int(payload.get("outAmount", "0")) <= 0:
+    try:
+        out_amount = int(payload.get("outAmount", "0"))
+    except (TypeError, ValueError):
+        raise QuickTargetError("Jupiter quote has an invalid output amount")
+    if out_amount <= 0:
         raise QuickTargetError("Jupiter quote has no output amount")
     if not isinstance(payload.get("routePlan"), list) or not payload["routePlan"]:
         raise QuickTargetError("Jupiter quote has no executable route")
@@ -108,13 +112,19 @@ def _lamport_costs(order: dict[str, Any]) -> int:
 
 def _impact_pct(order: dict[str, Any]) -> float:
     # Jupiter's priceImpact is expressed in percentage points.
-    return abs(_number(abs(order.get("priceImpact", 0)), "price impact"))
+    value = order.get("priceImpact")
+    if value is None:
+        raise QuickTargetError("Jupiter quote is missing valid price impact")
+    return _number(abs(_number(value, "price impact")), "price impact")
 
 
 def round_trip_quote(mint: str, trade_usd: float = 3.0, session=requests):
     """Quote SOL -> token -> SOL; no wallet, signing, or transaction submission."""
     mint = validate_mint(mint)
-    trade_usd = float(trade_usd)
+    try:
+        trade_usd = float(trade_usd)
+    except (TypeError, ValueError):
+        raise QuickTargetError("ZEC trade size must be a valid number")
     if not math.isfinite(trade_usd) or not (0.5 <= trade_usd <= 3.0):
         raise QuickTargetError("ZEC preflight supports $0.50-$3.00 only")
 
