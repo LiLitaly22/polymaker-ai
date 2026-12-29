@@ -24,6 +24,7 @@ _MIN_CALL_INTERVAL_SECONDS = 10.0
 
 
 def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None, allow_stale=False):
+    global _LAST_CALL, _COOLDOWN_UNTIL, _FAILURES
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         raise LaunchLabQuoteError("Invalid LaunchLab mint")
     if not isinstance(pool_id, str) or not 32 <= len(pool_id) <= 44:
