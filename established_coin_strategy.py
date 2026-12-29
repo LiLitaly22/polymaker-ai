@@ -36,6 +36,8 @@ MOMENTUM_SAMPLE_SPACING_SECONDS = 5
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 5
+LOSS_STREAK_LIMIT = 3
+LOSS_COOLDOWN_SECONDS = 60 * 60
 
 # Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
 # Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
@@ -101,7 +103,7 @@ def _load_state():
     try:
         state = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return {"position": None, "cursor": 0, "history": [], "momentum": {}}
+        return {"position": None, "cursor": 0, "history": [], "momentum": {}, "cooldown_until": 0}
     except (OSError, ValueError) as exc:
         raise EstablishedStrategyError("Established-coin state unreadable; halted") from exc
     if not isinstance(state, dict):
@@ -110,6 +112,7 @@ def _load_state():
     state.setdefault("cursor", 0)
     state.setdefault("history", [])
     state.setdefault("momentum", {})
+    state.setdefault("cooldown_until", 0)
     if not isinstance(state["history"], list) or not isinstance(state["cursor"], int):
         raise EstablishedStrategyError("Established-coin state structure invalid; halted")
     if state["position"] is not None and not isinstance(state["position"], dict):
@@ -276,6 +279,17 @@ def scan_once():
                 })
                 state["history"] = state["history"][-500:]
                 state["position"] = None
+                recent_losses = 0
+                for closed_trade in reversed(state["history"]):
+                    if int(closed_trade.get("pnl_lamports", 0)) < 0:
+                        recent_losses += 1
+                    else:
+                        break
+                if recent_losses >= LOSS_STREAK_LIMIT:
+                    state["cooldown_until"] = int(time.time()) + LOSS_COOLDOWN_SECONDS
+                    print("ESTABLISHED COIN LOSS BRAKE:",
+                          "consecutive_losses=", recent_losses,
+                          "pause_seconds=", LOSS_COOLDOWN_SECONDS, flush=True)
                 _save_state(state)
                 return {"position_open": False, "exit": True,
                         "reason": exit_reason, "pnl_lamports": pnl}
@@ -285,6 +299,16 @@ def scan_once():
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
+
+    cooldown_until = int(state.get("cooldown_until", 0) or 0)
+    now = int(time.time())
+    if cooldown_until > now:
+        return {"position_open": False, "entry": False,
+                "reason": "loss_streak_cooldown",
+                "cooldown_remaining_seconds": cooldown_until - now}
+    if cooldown_until:
+        state["cooldown_until"] = 0
+        _save_state(state)
 
     # Strict BTC-only mode: no dynamic token discovery or non-BTC paper candidates.
     candidates = list(ESTABLISHED_COINS)
