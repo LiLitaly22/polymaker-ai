@@ -179,7 +179,15 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None, allow_stale=
             return {"sellable": False, "reason": fallback_reason}
         try:
             from raydium_launchlab import quote_roundtrip
-            curve = quote_roundtrip(mint, pool_id, buy_amount, allow_stale=allow_stale)
+            try:
+                from raydium_live import _sol_usd
+                sol_price_usd = _sol_usd()
+            except Exception:
+                sol_price_usd = None
+            curve = quote_roundtrip(
+                mint, pool_id, buy_amount,
+                allow_stale=allow_stale, sol_price_usd=sol_price_usd,
+            )
             token_amount = int(curve["buyOutRaw"])
             sell_lamports = int(curve["sellOutLamports"])
             roundtrip_loss = max(0.0, (1.0 - sell_lamports / buy_amount) * 100.0)
@@ -321,11 +329,17 @@ def scan_once():
                 stage = "raydium_launchlab_curve_sell_quote"
                 from raydium_launchlab import quote_roundtrip
                 try:
+                    from raydium_live import _sol_usd
+                    sol_price_usd = _sol_usd()
+                except Exception:
+                    sol_price_usd = None
+                try:
                     curve = quote_roundtrip(
                         position["mint"], position["pool_id"],
                         int(position["entry_lamports"]),
                         int(position["token_amount_raw"]),
                         allow_stale=not position.get("live"),
+                        sol_price_usd=sol_price_usd,
                     )
                     sell_lamports = int(curve["sellOutLamports"])
                     native_curve_used = True
