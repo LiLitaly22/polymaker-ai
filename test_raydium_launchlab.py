@@ -7,6 +7,7 @@ import raydium_launchlab
 
 
 class LaunchLabQuoteAdapterTests(unittest.TestCase):
+    # Read-only quote adapter regression coverage; no transaction signing.
     def test_quote_helper_passes_only_read_only_amounts_to_sdk_process(self):
         response = {
             "ok": True,
