@@ -59,15 +59,12 @@ def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None, al
             raise LaunchLabQuoteError("LaunchLab quote request throttled locally")
         _LAST_CALL = now
     helper = Path(__file__).with_name("raydium_launchlab_quote.mjs")
+    command = [os.environ.get("NODE_BINARY", "node"), str(helper)]
+    primary_env = os.environ.copy()
     try:
         result = subprocess.run(
-            [os.environ.get("NODE_BINARY", "node"), str(helper)],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            timeout=30,
-            check=False,
-            env=os.environ.copy(),
+            command, input=json.dumps(payload), capture_output=True,
+            text=True, timeout=30, check=False, env=primary_env,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise LaunchLabQuoteError("LaunchLab SDK quote helper unavailable") from error
@@ -75,6 +72,35 @@ def quote_roundtrip(mint, pool_id, buy_amount_lamports, sell_amount_raw=None, al
         response = json.loads(result.stdout)
     except (TypeError, ValueError) as error:
         raise LaunchLabQuoteError("LaunchLab SDK returned an unreadable response") from error
+    primary_reason = ""
+    if isinstance(response, dict):
+        primary_reason = str(response.get("error", ""))
+    if result.returncode != 0 and (
+            "429" in primary_reason or "-32029" in primary_reason
+            or "rate limit" in primary_reason.lower()):
+        fallback_rpc = (
+            os.environ.get("SOLANA_RPC_FALLBACK_URL", "").strip()
+            or "https://api.mainnet-beta.solana.com"
+        )
+        primary_rpc = primary_env.get("SOLANA_RPC_URL", "").strip()
+        if fallback_rpc and fallback_rpc != primary_rpc:
+            fallback_env = primary_env.copy()
+            fallback_env["SOLANA_RPC_URL"] = fallback_rpc
+            try:
+                fallback_result = subprocess.run(
+                    command, input=json.dumps(payload), capture_output=True,
+                    text=True, timeout=30, check=False, env=fallback_env,
+                )
+                fallback_response = json.loads(fallback_result.stdout)
+                if fallback_result.returncode == 0 and isinstance(fallback_response, dict) and fallback_response.get("ok") is True:
+                    response = fallback_response
+                    response["rpcFallbackUsed"] = True
+                    result = fallback_result
+                else:
+                    response = fallback_response
+                    result = fallback_result
+            except (OSError, subprocess.TimeoutExpired, TypeError, ValueError):
+                pass
     if result.returncode != 0 or not isinstance(response, dict) or response.get("ok") is not True:
         reason = response.get("error", "LaunchLab quote failed") if isinstance(response, dict) else "LaunchLab quote failed"
         reason = str(reason)[:240]

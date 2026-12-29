@@ -37,7 +37,11 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
             args=["node"], returncode=0, stdout=json.dumps(response), stderr=""
         )
         raydium_launchlab._CACHE.clear()
-        with patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+        with patch.dict("os.environ", {
+            "SOLANA_RPC_URL": "https://primary.example",
+            "SOLANA_RPC_FALLBACK_URL": "https://primary.example",
+        }, clear=True), \
+             patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
              patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
              patch.object(raydium_launchlab, "_FAILURES", 0), \
              patch.object(raydium_launchlab.subprocess, "run", return_value=completed) as run:
@@ -53,7 +57,11 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
             stderr="",
         )
         raydium_launchlab._CACHE.clear()
-        with patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+        with patch.dict("os.environ", {
+            "SOLANA_RPC_URL": "https://primary.example",
+            "SOLANA_RPC_FALLBACK_URL": "https://primary.example",
+        }, clear=True), \
+             patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
              patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
              patch.object(raydium_launchlab, "_FAILURES", 0), \
              patch.object(raydium_launchlab.subprocess, "run", return_value=completed) as run:
@@ -62,6 +70,32 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
             with self.assertRaisesRegex(raydium_launchlab.LaunchLabQuoteError, "cooldown"):
                 raydium_launchlab.quote_roundtrip("B" * 32, "Q" * 32, 1000000)
         run.assert_called_once()
+
+    def test_primary_rpc_429_retries_read_only_quote_on_public_fallback(self):
+        failed = subprocess.CompletedProcess(
+            args=["node"], returncode=2,
+            stdout=json.dumps({"ok": False, "error": "429 Too Many Requests"}),
+            stderr="",
+        )
+        succeeded = subprocess.CompletedProcess(
+            args=["node"], returncode=0,
+            stdout=json.dumps({
+                "ok": True, "venue": "raydium_launchlab_bonding_curve",
+                "buyOutRaw": "12345", "sellOutLamports": "900000",
+            }),
+            stderr="",
+        )
+        raydium_launchlab._CACHE.clear()
+        with patch.dict("os.environ", {"SOLANA_RPC_URL": "https://primary.example"}, clear=True), \
+             patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+             patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
+             patch.object(raydium_launchlab, "_FAILURES", 0), \
+             patch.object(raydium_launchlab.subprocess, "run", side_effect=[failed, succeeded]) as run:
+            result = raydium_launchlab.quote_roundtrip("C" * 32, "R" * 32, 1000000)
+        self.assertTrue(result["rpcFallbackUsed"])
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args_list[1].kwargs["env"]["SOLANA_RPC_URL"],
+                         "https://api.mainnet-beta.solana.com")
 
     def test_invalid_amount_is_rejected_before_subprocess(self):
         with patch.object(raydium_launchlab.subprocess, "run") as run:
