@@ -282,6 +282,7 @@ def launchlab_buy(mint, pool_id, idempotency_key):
         if float(state["spent_sol"]) + buy_sol > MAX_DAILY_SPEND_SOL:
             raise LiveExecutionError("Daily 0.10 SOL buy cap reached")
         from raydium_launchlab import quote_roundtrip
+        balance_before = _token_balance_raw(address, mint)
         quote = quote_roundtrip(mint, pool_id, buy_lamports)
         expected_sol = int(quote["sellOutLamports"])
         if expected_sol <= 0 or expected_sol < int(buy_lamports * 0.85):
@@ -296,7 +297,8 @@ def launchlab_buy(mint, pool_id, idempotency_key):
         # a transaction whose submission outcome is uncertain.
         result = _run_launchlab_trade("buy", mint, pool_id, buy_lamports)
         signature = result["signature"]
-        balance_raw = _token_balance_raw(address, mint)
+        balance_after = _token_balance_raw(address, mint)
+        balance_raw = balance_after - balance_before
         if balance_raw <= 0:
             state = _state(allow_pending=True)
             state["pending"] = {
@@ -337,9 +339,11 @@ def launchlab_sell(mint, pool_id, idempotency_key):
             raise LiveExecutionError("LaunchLab pool id does not match the tracked position")
         if idempotency_key in state["completed"]:
             raise LiveExecutionError("Duplicate LaunchLab live sell blocked")
-        amount = _token_balance_raw(address, mint)
-        if amount <= 0:
-            raise LiveExecutionError("Live LaunchLab token balance is zero; reconcile before selling")
+        wallet_balance = _token_balance_raw(address, mint)
+        amount = int(position.get("token_amount_raw", "0"))
+        if amount <= 0 or wallet_balance < amount:
+            raise LiveExecutionError("Tracked LaunchLab token balance is missing or lower than expected")
+        expected_remaining = wallet_balance - amount
         from raydium_launchlab import quote_roundtrip
         quote = quote_roundtrip(mint, pool_id, int(round(float(position["entry_sol"]) * LAMPORTS)), amount)
         if int(quote["sellOutLamports"]) <= 0:
@@ -353,7 +357,7 @@ def launchlab_sell(mint, pool_id, idempotency_key):
         result = _run_launchlab_trade("sell", mint, pool_id, amount)
         signature = result["signature"]
         remaining = _token_balance_raw(address, mint)
-        if remaining != 0:
+        if remaining != expected_remaining:
             state = _state(allow_pending=True)
             state["pending"] = {
                 "id": idempotency_key, "action": "launchlab_sell_balance_nonzero",
