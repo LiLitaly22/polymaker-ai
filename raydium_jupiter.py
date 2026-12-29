@@ -1,9 +1,9 @@
-"""Raydium LaunchLab discovery and Jupiter quote-only paper strategy.
+"""Raydium LaunchLab discovery with Jupiter and native curve quote/execution paths.
 
-This adapter does not sign or submit transactions. It discovers recent LaunchLab
-launches, requires a two-way Jupiter quote before recording a paper entry, and
-paper-exits on a creator sell or a 1% mark-up in the quoted full-position value.
+The native live path is separately gated by RAYDIUM_LAUNCHLAB_LIVE_ENABLED and
+uses the fail-closed transaction adapter in raydium_live.py.
 """
+
 from __future__ import annotations
 
 import json
@@ -197,8 +197,11 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None):
                 "execution_route": "raydium_launchlab_quote_only",
             }
         except Exception as error:
+            safe_reason = " ".join(str(error).split())
+            safe_reason = "".join(ch for ch in safe_reason if ch.isprintable())[:120]
             print("RAYDIUM LAUNCHLAB CURVE QUOTE UNAVAILABLE:",
-                  "error=", type(error).__name__, flush=True)
+                  "error=", type(error).__name__,
+                  "reason=", safe_reason, flush=True)
             return {"sellable": False, "reason": "quote_unavailable"}
 
 
@@ -268,7 +271,7 @@ def _paper_exit(state, position, sell_lamports, reason):
         "pnl_lamports": pnl,
         "exit_reason": reason,
         "closed_at": int(time.time()),
-        "mode": "paper",
+        "mode": "live" if position.get("live") else "paper",
     })
     state["history"] = state["history"][-500:]
     state["position"] = None
@@ -324,8 +327,11 @@ def scan_once():
                     sell_lamports = int(curve["sellOutLamports"])
                     native_curve_used = True
                 except Exception as curve_error:
+                    safe_reason = " ".join(str(curve_error).split())
+                    safe_reason = "".join(ch for ch in safe_reason if ch.isprintable())[:120]
                     print("RAYDIUM LAUNCHLAB POSITION QUOTE FAILED CLOSED:",
-                          "error=", type(curve_error).__name__, flush=True)
+                          "error=", type(curve_error).__name__,
+                          "reason=", safe_reason, flush=True)
                     return {"position_open": True, "exit": False,
                             "reason": "launchlab_sell_quote_unavailable"}
             if sell_lamports <= 0:
