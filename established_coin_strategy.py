@@ -20,6 +20,7 @@ from raydium_live import (
     buy as live_buy,
     sell as live_sell,
     get_position as get_live_position,
+    LiveExecutionError,
 )
 
 JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order"
@@ -326,7 +327,7 @@ def scan_once():
                 print("ESTABLISHED COIN PAPER ENTRY:", coin["symbol"],
                       "exit_rule=1_percent_profit", flush=True)
             return {"position_open": True, "entry": True, "symbol": coin["symbol"]}
-        except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
+        except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, LiveExecutionError) as exc:
             print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin["symbol"],
                   "reason=", type(exc).__name__, str(exc)[:120], flush=True)
     state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
@@ -344,7 +345,7 @@ def _run():
         try:
             scan_once()
         except Exception as exc:
-            print("ESTABLISHED COIN SCAN ERROR:", type(exc).__name__, flush=True)
+            print("ESTABLISHED COIN SCAN ERROR:", type(exc).__name__, str(exc)[:180], flush=True)
         _STOP.wait(max(1, interval - (time.monotonic() - started)))
 
 
