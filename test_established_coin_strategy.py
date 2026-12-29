@@ -82,7 +82,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             self.assertEqual(result["reason"], "take_profit_30_percent")
             saved = json.load(open(path, encoding="utf-8"))
             self.assertIsNone(saved["position"])
-            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_0_1_percent")
+            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_30_percent")
 
 
 if __name__ == "__main__":
