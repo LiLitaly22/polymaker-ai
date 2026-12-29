@@ -31,6 +31,22 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         ]):
             self.assertIsNone(strategy._screen_coin(strategy.ESTABLISHED_COINS[0]))
 
+    def test_live_execution_error_is_logged_as_candidate_skip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": True, "ready": True}), \
+                 patch.object(strategy, "get_live_position", return_value=None), \
+                 patch.object(strategy, "_screen_coin", return_value={
+                     "token_amount_raw": 1000, "entry_lamports": 10000000,
+                     "roundtrip_loss_pct": 2.0, "price_proxy": 0.00001,
+                 }), \
+                 patch.object(strategy, "_momentum_confirmed", return_value=True), \
+                 patch.object(strategy, "live_buy", side_effect=strategy.LiveExecutionError("wallet reserve check failed")):
+                result = strategy.scan_once()
+            self.assertFalse(result["entry"])
+            self.assertFalse(result["position_open"])
+
     def test_paper_entry_uses_only_allowlist(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
