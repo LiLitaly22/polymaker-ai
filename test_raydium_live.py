@@ -199,6 +199,9 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
         with patch.object(raydium_live, "_transaction_accounting", return_value=sell_row):
             raydium_live.record_confirmed_transaction(state, "sell", "wallet", "mint", "sell")
         self.assertEqual(state["position"]["net_profit_lamports"], 39_995_000)
+        self.assertEqual(state["realized_trades"][-1]["net_profit_lamports"], 39_995_000)
+        self.assertEqual(state["realized_trades"][-1]["buy_network_fee_lamports"], 5000)
+        self.assertEqual(state["realized_trades"][-1]["sell_network_fee_lamports"], 7000)
 
 
 if __name__ == "__main__":
