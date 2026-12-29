@@ -1,0 +1,35 @@
+import unittest
+from unittest.mock import patch
+
+import coin_due_diligence as dd
+
+
+class DueDiligenceTests(unittest.TestCase):
+    def test_rejects_missing_market_data(self):
+        with patch.object(dd, "_get_json", return_value=[]):
+            result = dd.assess_candidate({"mint": "mint"}, now_ms=2_000_000_000_000)
+        self.assertFalse(result["approved"])
+
+    def test_rejects_old_market_pair_with_negative_momentum(self):
+        pair = {
+            "chainId": "solana", "baseToken": {"address": "mint"},
+            "pairCreatedAt": 1_700_000_000_000,
+            "liquidity": {"usd": 3_000_000}, "volume": {"h24": 4_000_000},
+            "txns": {"h1": {"buys": 100, "sells": 50}},
+            "priceChange": {"m5": -0.2, "h1": 1.0},
+        }
+        with patch.object(dd, "_get_json", return_value=[pair]):
+            result = dd.assess_candidate({"mint": "mint"}, now_ms=2_000_000_000_000)
+        self.assertFalse(result["approved"])
+        self.assertIn("momentum", result["reason"])
+
+    def test_top10_share_requires_ten_complete_holders(self):
+        self.assertIsNone(dd._top10_share({"topHolders": [{"pct": 1}]}))
+
+    def test_top10_share_sums_percentages(self):
+        report = {"topHolders": [{"pct": 4.0} for _ in range(10)]}
+        self.assertEqual(dd._top10_share(report), 40.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
