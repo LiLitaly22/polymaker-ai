@@ -167,7 +167,7 @@ class RaydiumJupiterTests(unittest.TestCase):
             self.assertEqual(state["history"][-1]["exit_reason"], "creator_sell")
             self.assertEqual(state["history"][-1]["pnl_lamports"], -50000)
 
-    def test_fifty_percent_profit_triggers_full_paper_exit(self):
+    def test_one_percent_profit_triggers_full_paper_exit(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "paper.json")
             self._write_position(path, int(time.time()) - 30)
@@ -177,10 +177,10 @@ class RaydiumJupiterTests(unittest.TestCase):
                      "outAmount": "1500000", "routePlan": [{"swapInfo": {}}],
                  }):
                 result = raydium_jupiter.scan_once()
-            self.assertEqual(result["reason"], "take_profit_50_percent")
+            self.assertEqual(result["reason"], "take_profit_1_percent")
             state = json.loads(open(path, encoding="utf-8").read())
             self.assertIsNone(state["position"])
-            self.assertEqual(state["history"][-1]["exit_reason"], "take_profit_50_percent")
+            self.assertEqual(state["history"][-1]["exit_reason"], "take_profit_1_percent")
 
     def test_open_position_blocks_new_entries_when_sell_quote_missing(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -137,22 +137,25 @@ def _impact_percent(quote):
     return abs(float(quote.get("priceImpactPct", "0"))) * 100.0
 
 
-def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
-    """Require a buy quote and a reverse sell quote for the quoted token amount."""
+def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL, pool_id=None):
+    """Require buy and sell quotes; use Raydium curve math when Jupiter has no route."""
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         return {"sellable": False, "reason": "invalid_mint"}
     if isinstance(buy_sol, bool) or not isinstance(buy_sol, (int, float)) or buy_sol <= 0:
         return {"sellable": False, "reason": "invalid_buy_size"}
     buy_amount = int(round(float(buy_sol) * LAMPORTS_PER_SOL))
+    fallback_reason = "quote_unavailable"
     try:
         buy = jupiter_quote(SOL_MINT, mint, buy_amount)
         token_amount = int(buy.get("outAmount", "0"))
         if token_amount <= 0 or not buy.get("routePlan"):
-            return {"sellable": False, "reason": "no_buy_route"}
+            fallback_reason = "no_buy_route"
+            raise LaunchLabError("Jupiter buy route unavailable")
         sell = jupiter_quote(mint, SOL_MINT, token_amount)
         sol_out = int(sell.get("outAmount", "0"))
         if sol_out <= 0 or not sell.get("routePlan"):
-            return {"sellable": False, "reason": "no_sell_route"}
+            fallback_reason = "no_sell_route"
+            raise LaunchLabError("Jupiter sell route unavailable")
         impact = _impact_percent(sell)
         if impact > MAX_PRICE_IMPACT_PCT:
             return {"sellable": False, "reason": "sell_price_impact_too_high"}
@@ -169,9 +172,34 @@ def screen_sellability(mint, buy_sol=DEFAULT_BUY_SOL):
             "roundtrip_loss_pct": roundtrip_loss,
             "buy_router": buy.get("router"),
             "sell_router": sell.get("router"),
+            "execution_route": "jupiter",
         }
     except (requests.RequestException, ValueError, TypeError, KeyError, LaunchLabError):
-        return {"sellable": False, "reason": "quote_unavailable"}
+        if not pool_id:
+            return {"sellable": False, "reason": fallback_reason}
+        try:
+            from raydium_launchlab import quote_roundtrip
+            curve = quote_roundtrip(mint, pool_id, buy_amount)
+            token_amount = int(curve["buyOutRaw"])
+            sell_lamports = int(curve["sellOutLamports"])
+            roundtrip_loss = max(0.0, (1.0 - sell_lamports / buy_amount) * 100.0)
+            if token_amount <= 0 or sell_lamports <= 0:
+                return {"sellable": False, "reason": "no_launchlab_curve_route"}
+            if roundtrip_loss > MAX_ROUNDTRIP_LOSS_PCT:
+                return {"sellable": False, "reason": "roundtrip_loss_too_high"}
+            return {
+                "sellable": True,
+                "reason": "launchlab_curve_quote_available",
+                "buy_amount_lamports": buy_amount,
+                "expected_token_amount": token_amount,
+                "expected_sell_lamports": sell_lamports,
+                "roundtrip_loss_pct": roundtrip_loss,
+                "execution_route": "raydium_launchlab_quote_only",
+            }
+        except Exception as error:
+            print("RAYDIUM LAUNCHLAB CURVE QUOTE UNAVAILABLE:",
+                  "error=", type(error).__name__, flush=True)
+            return {"sellable": False, "reason": "quote_unavailable"}
 
 
 def _state_path():
@@ -272,12 +300,32 @@ def scan_once():
                 trades, position["creator"], int(position["opened_at"])
             )
             stage = "jupiter_sell_quote"
-            sell = jupiter_quote(
-                position["mint"], SOL_MINT, int(position["token_amount_raw"])
-            )
-            sell_lamports = int(sell.get("outAmount", "0"))
-            if sell_lamports <= 0 or not sell.get("routePlan"):
-                print("RAYDIUM PAPER POSITION HELD: sell quote unavailable", flush=True)
+            sell_lamports = 0
+            try:
+                sell = jupiter_quote(
+                    position["mint"], SOL_MINT, int(position["token_amount_raw"])
+                )
+                if sell.get("routePlan"):
+                    sell_lamports = int(sell.get("outAmount", "0"))
+            except (requests.RequestException, LaunchLabError, ValueError, TypeError):
+                sell_lamports = 0
+            if sell_lamports <= 0 and not position.get("live"):
+                stage = "raydium_launchlab_curve_sell_quote"
+                from raydium_launchlab import quote_roundtrip
+                try:
+                    curve = quote_roundtrip(
+                        position["mint"], position["pool_id"],
+                        int(position["entry_lamports"]),
+                        int(position["token_amount_raw"]),
+                    )
+                    sell_lamports = int(curve["sellOutLamports"])
+                except Exception as curve_error:
+                    print("RAYDIUM LAUNCHLAB POSITION QUOTE FAILED CLOSED:",
+                          "error=", type(curve_error).__name__, flush=True)
+                    return {"position_open": True, "exit": False,
+                            "reason": "launchlab_sell_quote_unavailable"}
+            if sell_lamports <= 0:
+                print("RAYDIUM POSITION HELD: no verified sell quote; position preserved", flush=True)
                 return {"position_open": True, "exit": False, "reason": "no_sell_route"}
             exit_reason = None
             if creator_sold:
@@ -354,7 +402,7 @@ def scan_once():
                 state["seen_mints"].append(mint)
                 continue
             buy_sol = float(os.environ.get("RAYDIUM_PAPER_BUY_SOL", str(DEFAULT_BUY_SOL)))
-            result = screen_sellability(mint, buy_sol)
+            result = screen_sellability(mint, buy_sol, pool_id)
             state["seen_mints"].append(mint)
             state["seen_mints"] = state["seen_mints"][-1000:]
             if not result["sellable"]:
@@ -365,6 +413,10 @@ def scan_once():
                 continue
             live_result = None
             if live_status.get("enabled"):
+                if result.get("execution_route") == "raydium_launchlab_quote_only":
+                    print("RAYDIUM LIVE ENTRY BLOCKED: LaunchLab curve has quote-only support; no transaction sent", flush=True)
+                    return {"position_open": False, "entry": False, "live_blocked": True,
+                            "reason": "launchlab_live_executor_not_enabled"}
                 live_result = live_buy(mint, "buy:" + mint)
             entry_lamports = (int(round(float(live_result["entry_sol"]) * LAMPORTS_PER_SOL))
                               if live_result else result["buy_amount_lamports"])

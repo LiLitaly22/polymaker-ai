@@ -9,7 +9,7 @@ import established_coin_strategy as strategy
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
     def test_allowlist_contains_only_established_swap_tokens(self):
-        self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["JUP", "BONK", "WIF"])
+        self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC"])
         self.assertNotIn(strategy.SOL_MINT, [c["mint"] for c in strategy.ESTABLISHED_COINS])
 
     def test_candidate_requires_two_way_route_and_low_impact(self):
@@ -46,7 +46,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
             state = {
-                "position": {"symbol": "JUP", "mint": strategy.ESTABLISHED_COINS[0]["mint"],
+                "position": {"symbol": "cbBTC", "mint": strategy.ESTABLISHED_COINS[0]["mint"],
                              "token_amount_raw": 1000, "entry_lamports": 1000000,
                              "live": False},
                 "cursor": 0, "history": [],
@@ -59,10 +59,10 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                      "outAmount": "1500000", "routePlan": [{}],
                  }):
                 result = strategy.scan_once()
-            self.assertEqual(result["reason"], "take_profit_50_percent")
+            self.assertEqual(result["reason"], "take_profit_1_percent")
             saved = json.load(open(path, encoding="utf-8"))
             self.assertIsNone(saved["position"])
-            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_50_percent")
+            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_1_percent")
 
 
 if __name__ == "__main__":
