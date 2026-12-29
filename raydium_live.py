@@ -247,10 +247,24 @@ def record_confirmed_transaction(state, signature, wallet_address, mint, side):
         if entry is None:
             position["accounting_status"] = "incomplete_entry_metadata"
         else:
+            net_profit = int(entry) + int(record["net_cashflow_lamports"])
             position["exit_net_cashflow_lamports"] = record["net_cashflow_lamports"]
             position["exit_network_fee_lamports"] = record["network_fee_lamports"]
-            position["net_profit_lamports"] = int(entry) + int(record["net_cashflow_lamports"])
+            position["net_profit_lamports"] = net_profit
             position["accounting_status"] = "confirmed"
+            realized = state.setdefault("realized_trades", [])
+            realized.append({
+                "mint": mint,
+                "buy_signature": position.get("entry_signature"),
+                "sell_signature": signature,
+                "buy_net_cashflow_lamports": int(entry),
+                "sell_net_cashflow_lamports": int(record["net_cashflow_lamports"]),
+                "buy_network_fee_lamports": int(position.get("entry_network_fee_lamports", 0)),
+                "sell_network_fee_lamports": int(record["network_fee_lamports"]),
+                "net_profit_lamports": net_profit,
+                "accounting_status": "confirmed",
+            })
+            state["realized_trades"] = realized[-5000:]
     return record
 
 def _execute_order(order, signer, idempotency_key, action, mint, amount_raw):
