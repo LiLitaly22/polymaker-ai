@@ -35,10 +35,20 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                  patch.object(strategy.time, "sleep") as sleep:
                 with self.assertRaises(strategy.requests.HTTPError):
                     strategy._quote(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
-                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 110.0)
+                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 130.0)
                 sleep.assert_not_called()
         finally:
             strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL = old_last, old_until
+
+    def test_safe_http_error_hint_classifies_jupiter_firewall_rate_limit(self):
+        response = Mock(status_code=429, text="Too many requests")
+        error = strategy.requests.HTTPError(response=response)
+        self.assertEqual(strategy._safe_http_error_hint(error), "firewall_rate_limit")
+
+    def test_safe_http_error_hint_classifies_api_gateway_limit(self):
+        response = Mock(status_code=429, text="[API Gateway] Too many requests")
+        error = strategy.requests.HTTPError(response=response)
+        self.assertEqual(strategy._safe_http_error_hint(error), "api_gateway_rate_limit")
 
     def test_allowlist_contains_only_established_swap_tokens(self):
         self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC"])
