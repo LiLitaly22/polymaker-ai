@@ -484,6 +484,10 @@ def live_readiness() -> dict:
     if not enabled:
         return {"enabled": False, "ready": False, "mode": "paper"}
     try:
+        if os.environ.get("RAYDIUM_LIVE_TRADING_ENABLED", "").strip().lower() == "true":
+            raise LiveTradingError("Raydium live execution is enabled; only one live strategy may use this wallet")
+        if os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true":
+            raise LiveTradingError("Raydium LaunchLab live execution is enabled; only one live strategy may use this wallet")
         _load_keypair()
         if not os.environ.get("SOLANA_RPC_URL", "").strip().startswith("https://"):
             raise LiveTradingError("Private HTTPS RPC is not configured")
@@ -493,5 +497,6 @@ def live_readiness() -> dict:
         if not (0 < trade_sol <= 0.05):
             raise LiveTradingError("Configured live buy amount is outside the safe range")
         return {"enabled": True, "ready": True, "mode": "live"}
-    except Exception:
-        return {"enabled": True, "ready": False, "mode": "blocked"}
+    except Exception as error:
+        return {"enabled": True, "ready": False, "mode": "blocked",
+                "reason": _safe_error_text(error)}
