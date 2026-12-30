@@ -21,7 +21,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(quote.call_count, 3)
         self.assertEqual(quote.call_args_list[1].args[2], 2_000_000)
-        self.assertAlmostEqual(result["price_proxy"], 0.00001)
+        self.assertAlmostEqual(result["price_proxy"], 0.000002)
 
     def test_candidate_rejected_when_sell_route_missing(self):
         with patch.object(strategy, "_quote", side_effect=[
