@@ -11,6 +11,8 @@ import math
 import os
 import threading
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import requests
@@ -41,6 +43,11 @@ MOMENTUM_SAMPLE_SPACING_SECONDS = 5
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 15
+DEXSCREENER_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
+FLOW_MAX_RESPONSE_AGE_SECONDS = 90
+FLOW_MIN_LIQUIDITY_USD = 100_000
+FLOW_MIN_M5_TRADES = 5
+FLOW_DOMINANCE_RATIO = 0.60
 
 # Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
 # Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
@@ -49,6 +56,7 @@ ESTABLISHED_COINS = (
 )
 
 _SESSION = requests.Session()
+_FLOW_SESSION = requests.Session()
 _LOCK = threading.RLock()
 _LAST_REQUEST = 0.0
 _STOP = threading.Event()
@@ -131,9 +139,9 @@ def _save_state(state):
 
 
 def _screen_coin(coin):
-    # Screen at the same USD notional as the live adapter's $1 trade cap.
+    # Screen at the same USD notional as the live adapter's $0.20 trade cap.
     # The old fixed 0.001 SOL screen could be far smaller than the actual order
-    # and fail to find a route even when the intended $1 order was routable.
+    # and fail to find a route even when the intended order was routable.
     sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
     sol_usd_units = int(sol_usd_quote.get("outAmount", "0"))
     if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
@@ -311,12 +319,105 @@ def _record_chart_price(state, mint, price, now=None):
     return samples
 
 
+def _trade_flow_signal(mint, now=None):
+    """Read fresh DEX Screener m5 buys/sells from the deepest cbBTC/USDC pool.
+
+    Counts are actual indexed swap transactions, not inferred from candle direction.
+    Missing, stale, malformed, illiquid, or low-activity data always returns HOLD.
+    """
+    try:
+        response = _FLOW_SESSION.get(
+            DEXSCREENER_TOKEN_PAIRS_URL.format(mint=mint), timeout=10
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list):
+            return {"signal": "HOLD", "reason": "invalid_market_flow_payload"}
+
+        # The API exposes rolling m5 counts but no per-count timestamp. Require a
+        # recent HTTP Date and account for intermediary cache Age when available.
+        date_header = response.headers.get("Date")
+        if not date_header:
+            return {"signal": "HOLD", "reason": "market_flow_timestamp_missing"}
+        server_time = parsedate_to_datetime(date_header)
+        if server_time.tzinfo is None:
+            server_time = server_time.replace(tzinfo=timezone.utc)
+        observed_now = (datetime.now(timezone.utc) if now is None
+                       else datetime.fromtimestamp(float(now), timezone.utc))
+        cache_age = float(response.headers.get("Age", "0") or 0)
+        response_age = (observed_now - server_time).total_seconds() + cache_age
+        if response_age < -5 or response_age > FLOW_MAX_RESPONSE_AGE_SECONDS:
+            return {"signal": "HOLD", "reason": "stale_market_flow_data",
+                    "response_age_seconds": round(response_age, 1)}
+
+        pools = []
+        for pair in payload:
+            if not isinstance(pair, dict) or pair.get("chainId") != "solana":
+                continue
+            base = (pair.get("baseToken") or {}).get("address")
+            quote = (pair.get("quoteToken") or {}).get("address")
+            # Pin the market to the cbBTC/USDC pair family; don't mix unrelated
+            # wrapped-BTC markets or infer buy/sell direction from price movement.
+            if {base, quote} != {mint, USDC_MINT}:
+                continue
+            liquidity = float((pair.get("liquidity") or {}).get("usd") or 0)
+            if liquidity < FLOW_MIN_LIQUIDITY_USD:
+                continue
+            m5 = (pair.get("txns") or {}).get("m5")
+            if not isinstance(m5, dict):
+                continue
+            raw_buys, raw_sells = m5.get("buys"), m5.get("sells")
+            if raw_buys is None or raw_sells is None:
+                continue
+            buys, sells = int(raw_buys), int(raw_sells)
+            if buys < 0 or sells < 0:
+                continue
+            # DEX Screener's buys/sells are relative to baseToken. Reverse the
+            # direction when cbBTC is the quote asset.
+            if base != mint:
+                buys, sells = sells, buys
+            pools.append({
+                "pair_address": pair.get("pairAddress"),
+                "liquidity_usd": liquidity, "buys": buys, "sells": sells,
+            })
+
+        if not pools:
+            return {"signal": "HOLD", "reason": "no_liquid_cbbtc_usdc_pool",
+                    "response_age_seconds": round(response_age, 1)}
+        pool = max(pools, key=lambda item: item["liquidity_usd"])
+        buys, sells = pool["buys"], pool["sells"]
+        total = buys + sells
+        buy_ratio = buys / total if total else 0.0
+        if total < FLOW_MIN_M5_TRADES:
+            signal, reason = "HOLD", "insufficient_recent_trade_count"
+        elif buys >= 3 and buy_ratio >= FLOW_DOMINANCE_RATIO:
+            signal, reason = "BUY", "buy_transactions_dominant"
+        elif sells >= 3 and (1.0 - buy_ratio) >= FLOW_DOMINANCE_RATIO:
+            signal, reason = "SELL", "sell_transactions_dominant"
+        else:
+            signal, reason = "HOLD", "no_clear_transaction_dominance"
+        return {
+            "signal": signal, "reason": reason,
+            "pair_address": pool["pair_address"],
+            "liquidity_usd": pool["liquidity_usd"],
+            "buys_m5": buys, "sells_m5": sells, "total_m5": total,
+            "buy_ratio": round(buy_ratio, 4),
+            "response_age_seconds": round(response_age, 1),
+        }
+    except (requests.RequestException, ValueError, TypeError, KeyError, OverflowError):
+        return {"signal": "HOLD", "reason": "market_flow_unavailable"}
+
+
 def _momentum_confirmed(state, mint, price_proxy):
     samples = _record_chart_price(state, mint, price_proxy)
+    chart_signal = _chart_pattern_signal([item["price"] for item in samples])
+    flow_signal = _trade_flow_signal(mint)
+    state.setdefault("trade_flow", {})[mint] = flow_signal
     _save_state(state)
-    signal = _chart_pattern_signal([item["price"] for item in samples])
-    print("CHART PATTERN ENTRY CHECK:", signal, flush=True)
-    return signal["signal"] == "BUY"
+    print("CHART PATTERN ENTRY CHECK:", chart_signal, flush=True)
+    print("ACTUAL MARKET BUY/SELL FLOW CHECK:", flow_signal, flush=True)
+    # Both independent signals must agree; missing/stale trade-flow data is HOLD.
+    return chart_signal["signal"] == "BUY" and flow_signal["signal"] == "BUY"
 
 def _clear_verified_stale_paper_position(state, position):
     """Clear only a paper record proven unrelated to any live wallet holding."""
@@ -398,14 +499,20 @@ def scan_once():
             chart_samples = _record_chart_price(state, position["mint"], token_price_usd)
             _save_state(state)
             chart_signal = _chart_pattern_signal([item["price"] for item in chart_samples])
+            flow_signal = _trade_flow_signal(position["mint"])
+            state.setdefault("trade_flow", {})[position["mint"]] = flow_signal
+            _save_state(state)
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
             emergency_exit = value <= stop
             profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
             exit_reason = ("emergency_stop_loss_15_percent" if emergency_exit else
                            "chart_pattern_reversal_net_profit" if (
-                               chart_signal["signal"] == "SELL" and profit_gate["eligible"]
+                               chart_signal["signal"] == "SELL"
+                               and flow_signal["signal"] == "SELL"
+                               and profit_gate["eligible"]
                            ) else None)
             if chart_signal["signal"] == "SELL" and not emergency_exit:
+                print("ACTUAL MARKET SELL FLOW CHECK:", flow_signal, flush=True)
                 print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
             if exit_reason:
                 gross_pnl = value - int(position["entry_lamports"])
@@ -438,7 +545,8 @@ def scan_once():
                 return {"position_open": False, "exit": True,
                         "reason": exit_reason, "pnl_lamports": pnl}
             print("ESTABLISHED COIN POSITION:", position["symbol"],
-                  "current_value_lamports=", value, "chart_signal=", chart_signal, "emergency_stop_lamports=", stop, flush=True)
+                  "current_value_lamports=", value, "chart_signal=", chart_signal,
+                  "market_flow=", flow_signal, "emergency_stop_lamports=", stop, flush=True)
             return {"position_open": True, "exit": False, "reason": "holding"}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
