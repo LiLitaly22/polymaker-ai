@@ -175,6 +175,50 @@ def _screen_coin(coin):
 
 
 
+def _chart_rhythm_features(prices, radius=2):
+    """Summarize recurring swing timing and size from sampled prices."""
+    clean = [float(p) for p in prices if isinstance(p, (int, float)) and p > 0]
+    if len(clean) < 12:
+        return {"phase": "building_rhythm", "swings": 0, "cycle_samples": None,
+                "dip_pct": None, "rally_pct": None, "regularity": None}
+    pivots = []
+    for i in range(radius, len(clean) - radius):
+        left, right = clean[i-radius:i], clean[i+1:i+radius+1]
+        if all(clean[i] < value for value in left + right):
+            pivots.append((i, "trough", clean[i]))
+        elif all(clean[i] > value for value in left + right):
+            pivots.append((i, "peak", clean[i]))
+    troughs = [item for item in pivots if item[1] == "trough"]
+    cycle_lengths = [troughs[i][0] - troughs[i-1][0] for i in range(1, len(troughs))]
+    cycle = sum(cycle_lengths) / len(cycle_lengths) if cycle_lengths else None
+    regularity = None
+    if len(cycle_lengths) >= 2 and cycle:
+        mad = sum(abs(value - cycle) for value in cycle_lengths) / len(cycle_lengths)
+        regularity = max(0.0, 1.0 - mad / cycle)
+    dip_values, rally_values = [], []
+    for previous, current in zip(pivots, pivots[1:]):
+        if previous[1] == "peak" and current[1] == "trough":
+            dip_values.append((previous[2] - current[2]) / previous[2] * 100.0)
+        elif previous[1] == "trough" and current[1] == "peak":
+            rally_values.append((current[2] - previous[2]) / previous[2] * 100.0)
+    last_pivot = pivots[-1] if pivots else None
+    phase = "forming_swing"
+    if last_pivot:
+        phase = "rebound_after_trough" if last_pivot[1] == "trough" else "pullback_after_peak"
+    if len(clean) >= 4 and phase == "forming_swing":
+        recent_change = math.log(clean[-1] / clean[-4])
+        phase = "rising_leg" if recent_change > 0 else "falling_leg" if recent_change < 0 else phase
+    return {
+        "phase": phase, "swings": len(pivots),
+        "cycle_samples": round(cycle, 2) if cycle is not None else None,
+        "cycle_seconds": round(cycle * MOMENTUM_SAMPLE_SPACING_SECONDS, 1) if cycle is not None else None,
+        "dip_pct": round(sum(dip_values) / len(dip_values), 3) if dip_values else None,
+        "rally_pct": round(sum(rally_values) / len(rally_values), 3) if rally_values else None,
+        "regularity": round(regularity, 3) if regularity is not None else None,
+        "samples_from_last_pivot": len(clean) - 1 - last_pivot[0] if last_pivot else None,
+    }
+
+
 def _chart_pattern_signal(prices, lookback=6, horizon=3, neighbors=5):
     """Classify the current chart by matching prior return-shape windows.
 
@@ -183,8 +227,10 @@ def _chart_pattern_signal(prices, lookback=6, horizon=3, neighbors=5):
     the decision. A short-term momentum check prevents buying a falling chart.
     """
     clean = [float(p) for p in prices if isinstance(p, (int, float)) and p > 0]
+    rhythm = _chart_rhythm_features(clean)
     if len(clean) < 30:
-        return {"signal": "HOLD", "reason": "building_chart_history", "matches": 0}
+        return {"signal": "HOLD", "reason": "building_chart_history", "matches": 0,
+                "rhythm": rhythm}
     returns = [math.log(clean[i] / clean[i - 1]) for i in range(1, len(clean))]
     current = returns[-lookback:]
     current_scale = max(sum(abs(x) for x in current) / len(current), 1e-9)
@@ -202,7 +248,8 @@ def _chart_pattern_signal(prices, lookback=6, horizon=3, neighbors=5):
     candidates.sort(key=lambda item: item[0])
     nearest = candidates[:neighbors]
     if len(nearest) < 3 or nearest[0][0] > 1.35:
-        return {"signal": "HOLD", "reason": "no_reliable_pattern_match", "matches": len(nearest)}
+        return {"signal": "HOLD", "reason": "no_reliable_pattern_match",
+                "matches": len(nearest), "rhythm": rhythm}
     outcomes = sorted(item[1] for item in nearest)
     median_forward = outcomes[len(outcomes) // 2]
     short_trend = sum(returns[-3:]) / 3
@@ -215,7 +262,8 @@ def _chart_pattern_signal(prices, lookback=6, horizon=3, neighbors=5):
         signal = "HOLD"
     return {"signal": signal, "reason": "historical_pattern_match",
             "matches": len(nearest), "median_forward_return": median_forward,
-            "short_trend": short_trend, "best_match_distance": nearest[0][0]}
+            "short_trend": short_trend, "best_match_distance": nearest[0][0],
+            "rhythm": rhythm}
 
 
 def _net_profit_gate(position, quoted_exit_lamports, live_mode):
