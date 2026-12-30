@@ -684,7 +684,7 @@ def scan_once():
                 return {"position_open": True, "exit": False, "reason": "sell_quote_unavailable"}
             # Convert the current sell quote to USD/token so entry and exit
             # chart samples use the same unit even when SOL/USD moves.
-            sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
+            sol_usd_quote = _sol_usd_quote()
             sol_usd_units = int(sol_usd_quote.get("outAmount", "0"))
             if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
                 return {"position_open": True, "exit": False, "reason": "sol_usd_quote_unavailable"}
