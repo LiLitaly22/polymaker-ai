@@ -478,7 +478,7 @@ def run_forever():
     bitquery_thread = bitquery_monitor.start()
     print("BITQUERY READ-ONLY MONITOR STARTED:", bool(bitquery_thread), flush=True)
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("BITCOIN ONLY: Coinbase cbBTC on Solana; adaptive historical chart-pattern entries/exits; live mode remains separately gated", flush=True)
+    print("ESTABLISHED SOLANA COINS: metrics-gated discovery; completed 1m/5m OHLCV signals; Jupiter execution safeguards active", flush=True)
     close_bonk_position_once()
     close_jup_position_once()
     reconcile_stale_jup_paper_position_once()
