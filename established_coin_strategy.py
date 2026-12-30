@@ -280,6 +280,12 @@ def _net_profit_gate(position, quoted_exit_lamports, live_mode):
         if live_mode:
             execution = live_adapter._state(allow_pending=True)
             live_position = execution.get("position")
+            if (isinstance(live_position, dict)
+                    and live_position.get("mint") == position.get("mint")
+                    and (live_position.get("accounting_status") != "confirmed"
+                         or live_position.get("entry_net_cashflow_lamports") is None)):
+                live_adapter.reconcile_entry_accounting(execution)
+                live_position = execution.get("position")
             if (not isinstance(live_position, dict)
                     or live_position.get("mint") != position.get("mint")
                     or live_position.get("accounting_status") != "confirmed"
