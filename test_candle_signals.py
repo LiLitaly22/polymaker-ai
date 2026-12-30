@@ -6,6 +6,9 @@ import candle_signals
 
 
 class CandleSignalTests(unittest.TestCase):
+    def setUp(self):
+        candle_signals.clear_cache()
+
     def response(self, rows):
         response = Mock()
         response.raise_for_status.return_value = None
