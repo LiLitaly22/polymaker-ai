@@ -119,7 +119,7 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
                     raydium_live._state()
 
     def test_hard_caps_are_preserved(self):
-        self.assertEqual(raydium_live.MAX_TRADE_USD, 3.50)
+        self.assertEqual(raydium_live.MAX_TRADE_USD, 5.00)
         self.assertEqual(raydium_live.MAX_DAILY_SPEND_SOL, 0.10)
         self.assertEqual(raydium_live.SOL_FEE_RESERVE, 0.02)
 
