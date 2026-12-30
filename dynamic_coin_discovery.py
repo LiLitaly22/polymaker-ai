@@ -1,65 +1,137 @@
-"""Read-only discovery of liquid Solana tokens using DexScreener public data.
+"""Broad, read-only discovery of established Solana tokens with active markets.
 
-Market-cap filtering uses DexScreener's marketCap field only (never FDV).
-Discovered tokens are paper candidates only; live execution remains allowlisted.
+Discovery is deliberately separate from trade authorization. A returned token is
+only a candidate: the strategy must still obtain real 1m/5m candles, pass its
+route/impact checks, and satisfy its execution safeguards. Live execution remains
+restricted to the separately reviewed live allowlist.
 """
 from __future__ import annotations
+
+import time
+from typing import Any
 
 import requests
 
 PROFILE_URL = "https://api.dexscreener.com/token-profiles/latest/v1"
-TOKENS_URL = "https://api.dexscreener.com/latest/dex/tokens/"
+BOOST_LATEST_URL = "https://api.dexscreener.com/token-boosts/latest/v1"
+BOOST_TOP_URL = "https://api.dexscreener.com/token-boosts/top/v1"
+TOKENS_URL = "https://api.dexscreener.com/tokens/v1/solana/"
 MIN_MARKET_CAP_USD = 500_000
 MIN_LIQUIDITY_USD = 100_000
 MIN_HOURLY_VOLUME_USD = 25_000
-MAX_CANDIDATES = 30
+MIN_POOL_AGE_SECONDS = 30 * 24 * 60 * 60
+MAX_CANDIDATES = 200
+MAX_MINTS_PER_REQUEST = 30
 TIMEOUT = 12
+_SESSION = requests.Session()
 
 
-def discover_candidates():
-    response = requests.get(PROFILE_URL, timeout=TIMEOUT)
-    response.raise_for_status()
-    profiles = response.json()
-    mints = []
-    seen = set()
-    for item in profiles if isinstance(profiles, list) else []:
-        mint = item.get("tokenAddress")
-        if item.get("chainId") == "solana" and isinstance(mint, str) and mint not in seen:
-            seen.add(mint)
-            mints.append(mint)
-        if len(mints) >= MAX_CANDIDATES:
-            break
-    if not mints:
-        return []
-
-    response = requests.get(TOKENS_URL + ",".join(mints), timeout=TIMEOUT)
+def _fetch_mints(url: str) -> list[str]:
+    response = _SESSION.get(url, timeout=TIMEOUT)
     response.raise_for_status()
     payload = response.json()
-    pairs = payload.get("pairs") if isinstance(payload, dict) else []
-    best = {}
-    for pair in pairs or []:
-        if pair.get("chainId") != "solana":
+    found: list[str] = []
+    seen: set[str] = set()
+    for item in payload if isinstance(payload, list) else []:
+        if not isinstance(item, dict) or item.get("chainId") != "solana":
             continue
-        base = pair.get("baseToken") or {}
-        mint = base.get("address")
-        if mint not in seen:
-            continue
-        market_cap = pair.get("marketCap")
-        liquidity = (pair.get("liquidity") or {}).get("usd") or 0
-        volume_1h = (pair.get("volume") or {}).get("h1") or 0
+        mint = item.get("tokenAddress")
+        if isinstance(mint, str) and mint and mint not in seen:
+            seen.add(mint)
+            found.append(mint)
+    return found
+
+
+def _chunks(items: list[str], size: int):
+    for offset in range(0, len(items), size):
+        yield items[offset:offset + size]
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
+def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
+    """Return up to 200 established, liquid Solana tokens ranked by 1h volume.
+
+    Candidate sources are merged by mint (not symbol), then independently
+    verified against Solana DEX pair data. A pool must be at least 30 days old,
+    have reported market cap >= $500k, liquidity >= $100k, and 1h volume >=
+    $25k. FDV is never substituted for market cap. Any unavailable source is
+    skipped; if every source fails, the function raises rather than returning
+    an apparently empty/healthy market.
+    """
+    now = time.time() if now is None else float(now)
+    source_errors: list[Exception] = []
+    mints: list[str] = []
+    seen: set[str] = set()
+    for url in (PROFILE_URL, BOOST_LATEST_URL, BOOST_TOP_URL):
         try:
-            market_cap, liquidity, volume_1h = float(market_cap), float(liquidity), float(volume_1h)
-        except (TypeError, ValueError):
+            for mint in _fetch_mints(url):
+                if mint not in seen:
+                    seen.add(mint)
+                    mints.append(mint)
+        except (requests.RequestException, ValueError) as exc:
+            source_errors.append(exc)
+
+    if not mints:
+        if source_errors:
+            raise requests.RequestException("All DexScreener discovery sources failed")
+        return []
+
+    best: dict[str, dict[str, Any]] = {}
+    for batch in _chunks(mints, MAX_MINTS_PER_REQUEST):
+        try:
+            response = _SESSION.get(TOKENS_URL + ",".join(batch), timeout=TIMEOUT)
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            source_errors.append(exc)
             continue
-        if market_cap < MIN_MARKET_CAP_USD or liquidity < MIN_LIQUIDITY_USD or volume_1h < MIN_HOURLY_VOLUME_USD:
-            continue
-        if mint not in best or liquidity > best[mint]["liquidity_usd"]:
-            best[mint] = {
+        pairs = payload.get("pairs") if isinstance(payload, dict) else payload
+        for pair in pairs or []:
+            if not isinstance(pair, dict) or pair.get("chainId") != "solana":
+                continue
+            base = pair.get("baseToken") or {}
+            mint = base.get("address")
+            if mint not in seen:
+                continue
+            market_cap = _number(pair.get("marketCap"))
+            liquidity = _number((pair.get("liquidity") or {}).get("usd"))
+            volume_1h = _number((pair.get("volume") or {}).get("h1"))
+            created_ms = _number(pair.get("pairCreatedAt"))
+            if None in (market_cap, liquidity, volume_1h, created_ms):
+                continue
+            pool_age = now - created_ms / 1000.0
+            if (pool_age < MIN_POOL_AGE_SECONDS
+                    or market_cap < MIN_MARKET_CAP_USD
+                    or liquidity < MIN_LIQUIDITY_USD
+                    or volume_1h < MIN_HOURLY_VOLUME_USD):
+                continue
+            candidate = {
                 "symbol": str(base.get("symbol") or mint[:8])[:16],
+                "name": str(base.get("name") or "")[:80],
                 "mint": mint,
                 "market_cap_usd": market_cap,
                 "liquidity_usd": liquidity,
                 "volume_1h_usd": volume_1h,
+                "pool_age_days": round(pool_age / 86400.0, 1),
+                "pair_address": pair.get("pairAddress"),
+                "dex_id": pair.get("dexId"),
                 "source": "dexscreener",
             }
-    return sorted(best.values(), key=lambda x: (x["volume_1h_usd"], x["liquidity_usd"]), reverse=True)
+            previous = best.get(mint)
+            if previous is None or liquidity > previous["liquidity_usd"]:
+                best[mint] = candidate
+
+    if not best and source_errors:
+        raise requests.RequestException("Solana pair verification failed")
+    return sorted(
+        best.values(),
+        key=lambda item: (item["volume_1h_usd"], item["liquidity_usd"]),
+        reverse=True,
+    )[:MAX_CANDIDATES]
