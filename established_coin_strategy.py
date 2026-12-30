@@ -46,6 +46,7 @@ MOMENTUM_SAMPLE_SPACING_SECONDS = 5
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 5
+MAX_MOVEMENT_CANDIDATES = 12
 DEXSCREENER_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
 FLOW_MAX_RESPONSE_AGE_SECONDS = 90
 FLOW_MIN_LIQUIDITY_USD = 100_000
@@ -528,7 +529,10 @@ def _rank_movement_candidates(candidates, state):
     """
     ranked = []
     diagnostics = []
-    for coin in candidates:
+    # Bound chart/flow API work per cycle; discovery is broader than this live
+    # scoring shortlist, and the shortlist is refreshed on every scan.
+    shortlist = list(candidates)[:MAX_MOVEMENT_CANDIDATES]
+    for coin in shortlist:
         mint = coin.get("mint")
         if not mint:
             continue
@@ -554,7 +558,10 @@ def _rank_movement_candidates(candidates, state):
                                 "score": None, "chart_confirmed": False,
                                 "reason": type(exc).__name__})
     ranked.sort(key=lambda row: row["movement"]["score"], reverse=True)
-    state["movement_ranking"] = diagnostics[:100]
+    state["movement_ranking"] = diagnostics[:MAX_MOVEMENT_CANDIDATES]
+    state["movement_ranking_meta"] = {"discovered": len(candidates),
+                                      "scored": len(shortlist),
+                                      "at": int(time.time())}
     if ranked:
         print("POLYMAKER MOVEMENT RANKING:", [
             {"symbol": row.get("symbol"), "score": row["movement"]["score"],
