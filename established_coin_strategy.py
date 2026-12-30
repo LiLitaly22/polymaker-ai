@@ -31,8 +31,8 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDC_UNITS = 1_000_000
-PAPER_BUY_USD = 0.20
-MIN_NET_PROFIT_PCT = 2.0
+PAPER_BUY_USD = 1.50
+MIN_NET_PROFIT_PCT = 0.10
 # Conservative allowance for the next Solana transaction's network/priority fee.
 # Swap/DEX route fees and price impact are already reflected in Jupiter outAmount.
 ESTIMATED_EXIT_NETWORK_FEE_LAMPORTS = 100_000
@@ -139,7 +139,7 @@ def _save_state(state):
 
 
 def _screen_coin(coin):
-    # Screen at the same USD notional as the live adapter's $0.20 trade cap.
+    # Screen at the same USD notional as the live adapter's $1.50 trade cap.
     # The old fixed 0.001 SOL screen could be far smaller than the actual order
     # and fail to find a route even when the intended order was routable.
     sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
