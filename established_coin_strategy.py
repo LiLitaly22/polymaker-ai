@@ -456,7 +456,12 @@ def _publish_dynamic_live_allowlist(candidates, now=None):
     verified = []
     for item in candidates:
         try:
-            if (float(item.get("pool_age_days", 0)) < 30 or float(item.get("market_cap_usd", 0)) < 500_000 or float(item.get("liquidity_usd", 0)) < 100_000 or float(item.get("volume_1h_usd", 0)) < 25_000 or not isinstance(item.get("pair_address"), str)):
+            metrics = [float(item.get(key, 0)) for key in
+                       ("pool_age_days", "market_cap_usd", "liquidity_usd", "volume_1h_usd")]
+            if (not all(math.isfinite(value) for value in metrics)
+                    or metrics[0] < 30 or metrics[1] < 500_000
+                    or metrics[2] < 100_000 or metrics[3] < 25_000
+                    or not isinstance(item.get("pair_address"), str)):
                 continue
             verified.append({"mint": str(item["mint"]), "symbol": str(item.get("symbol") or item["mint"][:8]), "pair_address": item["pair_address"], "pool_age_days": float(item["pool_age_days"]), "market_cap_usd": float(item["market_cap_usd"]), "liquidity_usd": float(item["liquidity_usd"]), "volume_1h_usd": float(item["volume_1h_usd"])})
         except (KeyError, TypeError, ValueError):
