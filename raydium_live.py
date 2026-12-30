@@ -48,13 +48,47 @@ class LivePreSubmitError(LiveExecutionError):
 def _enabled():
     return os.environ.get("RAYDIUM_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
+DYNAMIC_ALLOWLIST_PATH = os.environ.get(
+    "POLYMAKER_ESTABLISHED_LIVE_ALLOWLIST_PATH",
+    "/data/established_coin_live_allowlist.json",
+)
+DYNAMIC_ALLOWLIST_MAX_AGE_SECONDS = 300
+
+
+def _dynamic_established_record(mint, now=None):
+    """Read a short-lived, metrics-verified mint allowlist written by the scanner."""
+    try:
+        payload = json.loads(Path(DYNAMIC_ALLOWLIST_PATH).read_text(encoding="utf-8"))
+        observed = float(payload.get("observed_at", 0))
+        current = time.time() if now is None else float(now)
+        if observed <= 0 or current < observed - 5 or current - observed > DYNAMIC_ALLOWLIST_MAX_AGE_SECONDS:
+            return None
+        for item in payload.get("candidates", []):
+            if item.get("mint") != mint:
+                continue
+            if (float(item.get("pool_age_days", 0)) >= 30
+                    and float(item.get("market_cap_usd", 0)) >= 500_000
+                    and float(item.get("liquidity_usd", 0)) >= 100_000
+                    and float(item.get("volume_1h_usd", 0)) >= 25_000
+                    and isinstance(item.get("pair_address"), str)
+                    and 32 <= len(item["pair_address"]) <= 64):
+                return item
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def _is_jupiter_mint(mint):
+    return mint in ESTABLISHED_MINTS or _dynamic_established_record(mint) is not None
+
+
 def _is_tradable_mint(mint):
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         return False
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     if any(ch not in alphabet for ch in mint):
         return False
-    if mint in ESTABLISHED_MINTS:
+    if _is_jupiter_mint(mint):
         return True
     return os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"
 
