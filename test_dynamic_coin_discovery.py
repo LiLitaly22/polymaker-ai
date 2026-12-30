@@ -5,6 +5,10 @@ import dynamic_coin_discovery as discovery
 
 
 class DynamicCoinDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        discovery._CACHE_AT = 0.0
+        discovery._CACHE = []
+
     def _pair(self, mint, symbol, *, age_days=60, market_cap=2_000_000,
               liquidity=250_000, volume=100_000):
         return {
@@ -18,8 +22,9 @@ class DynamicCoinDiscoveryTests(unittest.TestCase):
             "volume": {"h1": volume},
         }
 
+    @patch.object(discovery, "_fetch_gecko_mints", return_value=[])
     @patch.object(discovery, "_SESSION")
-    def test_merges_sources_deduplicates_mints_and_ranks_by_volume(self, session):
+    def test_merges_sources_deduplicates_mints_and_ranks_by_volume(self, session, gecko):
         profile = Mock()
         profile.json.return_value = [
             {"chainId": "solana", "tokenAddress": "mintA"},
@@ -50,8 +55,9 @@ class DynamicCoinDiscoveryTests(unittest.TestCase):
         self.assertEqual(results[0]["liquidity_usd"], 300_000)
         self.assertEqual(len({row["mint"] for row in results}), 4)
 
+    @patch.object(discovery, "_fetch_gecko_mints", return_value=[])
     @patch.object(discovery, "_SESSION")
-    def test_rejects_new_or_illiquid_or_low_volume_pairs(self, session):
+    def test_rejects_new_or_illiquid_or_low_volume_pairs(self, session, gecko):
         profiles = Mock()
         profiles.json.return_value = [
             {"chainId": "solana", "tokenAddress": mint}
@@ -70,8 +76,9 @@ class DynamicCoinDiscoveryTests(unittest.TestCase):
         results = discovery.discover_candidates(now=1_900_000_000)
         self.assertEqual([row["mint"] for row in results], ["good"])
 
+    @patch.object(discovery, "_fetch_gecko_mints", side_effect=discovery.requests.RequestException("offline"))
     @patch.object(discovery, "_SESSION")
-    def test_raises_if_every_discovery_source_fails(self, session):
+    def test_raises_if_every_discovery_source_fails(self, session, gecko):
         session.get.side_effect = discovery.requests.RequestException("offline")
         with self.assertRaises(discovery.requests.RequestException):
             discovery.discover_candidates(now=1_900_000_000)
