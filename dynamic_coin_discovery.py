@@ -88,7 +88,7 @@ def _fetch_gecko_mints() -> list[str]:
 
 
 def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
-    """Return up to 200 established, liquid Solana tokens ranked by 1h volume.
+    """Return up to 200 established, liquid Solana tokens ranked by movement and volume.
 
     Candidate sources are merged by mint (not symbol), then independently
     verified against Solana DEX pair data. A pool must be at least 30 days old,
