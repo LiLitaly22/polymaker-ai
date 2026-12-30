@@ -123,6 +123,21 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         self.assertEqual(result["signal"], "HOLD")
         self.assertEqual(result["reason"], "building_chart_history")
 
+    def test_chart_rhythm_detects_repeating_dip_and_rebound_cycle(self):
+        prices = [100, 102, 105, 103, 100, 98, 100, 103, 106, 103,
+                  100, 98, 101, 104, 107, 104, 101, 99, 102, 105,
+                  108, 105, 102, 100, 103, 106, 109, 106, 103, 101]
+        rhythm = strategy._chart_rhythm_features(prices)
+        self.assertGreaterEqual(rhythm["swings"], 4)
+        self.assertIsNotNone(rhythm["cycle_samples"])
+        self.assertIsNotNone(rhythm["dip_pct"])
+        self.assertIsNotNone(rhythm["rally_pct"])
+
+    def test_chart_signal_includes_rhythm_context(self):
+        result = strategy._chart_pattern_signal([1.0 + i * 0.001 for i in range(35)])
+        self.assertIn("rhythm", result)
+        self.assertIn("phase", result["rhythm"])
+
     def test_chart_pattern_detects_historical_upturn(self):
         import math
         returns = []
