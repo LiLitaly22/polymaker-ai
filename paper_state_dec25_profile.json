@@ -1,7 +1,7 @@
 {
-  "cash": 1000,
+  "cash": 1000.0,
   "positions": {},
-  "trades": [],
   "seen_markets": [],
-  "settled_positions": []
+  "settled_positions": [],
+  "trades": []
 }
