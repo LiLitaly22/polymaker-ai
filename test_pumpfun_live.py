@@ -13,6 +13,26 @@ class PumpFunLiveSafetyTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertFalse(pumpfun_live._enabled())
 
+    def test_pumpfun_readiness_blocks_when_raydium_live_is_also_enabled(self):
+        with patch.dict(os.environ, {
+            "PUMP_FUN_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+        }, clear=True), \
+             patch.object(pumpfun_live, "_load_keypair"):
+            readiness = pumpfun_live.live_readiness()
+        self.assertFalse(readiness["ready"])
+        self.assertIn("only one live strategy", readiness["reason"])
+
+    def test_pumpfun_readiness_blocks_when_launchlab_live_is_also_enabled(self):
+        with patch.dict(os.environ, {
+            "PUMP_FUN_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+        }, clear=True), \
+             patch.object(pumpfun_live, "_load_keypair"):
+            readiness = pumpfun_live.live_readiness()
+        self.assertFalse(readiness["ready"])
+        self.assertIn("only one live strategy", readiness["reason"])
+
     def test_disabled_mode_never_submits(self):
         with patch.dict(os.environ, {"PUMP_FUN_LIVE_TRADING_ENABLED": "false"}, clear=True):
             with self.assertRaisesRegex(pumpfun_live.LiveTradingError, "disabled"):
