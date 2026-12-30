@@ -62,6 +62,7 @@ _LOCK = threading.RLock()
 _LAST_REQUEST = 0.0
 _RATE_LIMIT_UNTIL = 0.0
 _SOL_USD_CACHE = {"at": 0.0, "quote": None}
+_POSITION_QUOTE_CACHE = {"at": 0.0, "key": None, "quote": None}
 _STOP = threading.Event()
 _STARTED = False
 
@@ -134,6 +135,20 @@ def _sol_usd_quote():
         _SOL_USD_CACHE.update({"at": time.monotonic(), "quote": quote})
         return quote
 
+
+def _position_quote(position):
+    """Reuse the latest executable position quote briefly between candle checks."""
+    key = (str(position.get("mint")), str(position.get("token_amount_raw")),
+           str(position.get("opened_at", "")))
+    now = time.monotonic()
+    with _LOCK:
+        cached = _POSITION_QUOTE_CACHE.get("quote")
+        if (_POSITION_QUOTE_CACHE.get("key") == key and cached is not None
+                and now - float(_POSITION_QUOTE_CACHE.get("at", 0)) < 15.0):
+            return cached
+        quote = _position_quote(position)
+        _POSITION_QUOTE_CACHE.update({"at": time.monotonic(), "key": key, "quote": quote})
+        return quote
 
 def _impact_pct(quote):
     if quote.get("priceImpact") is not None:
