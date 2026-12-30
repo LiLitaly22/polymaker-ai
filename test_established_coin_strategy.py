@@ -90,6 +90,34 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             saved = json.load(open(path, encoding="utf-8"))
             self.assertIsNotNone(saved["position"])
 
+    def test_fee_aware_profit_gate_includes_paper_entry_and_exit_fees(self):
+        position = {"mint": "mint", "entry_lamports": 1_000_000, "live": False}
+        below = strategy._net_profit_gate(position, 1_120_000, False)
+        above = strategy._net_profit_gate(position, 1_130_000, False)
+        self.assertFalse(below["eligible"])
+        self.assertTrue(above["eligible"])
+        self.assertEqual(below["entry_net_cashflow_lamports"], -1_100_000)
+        self.assertEqual(below["projected_exit_net_lamports"], 1_020_000)
+
+    def test_live_profit_gate_requires_confirmed_entry_cashflow(self):
+        position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
+        with patch.object(strategy.live_adapter, "_state", return_value={
+            "position": {"mint": "mint", "accounting_status": "pending"}
+        }):
+            result = strategy._net_profit_gate(position, 2_000_000, True)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "confirmed_entry_fee_accounting_unavailable")
+
+    def test_live_profit_gate_uses_confirmed_net_entry_cashflow(self):
+        position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
+        with patch.object(strategy.live_adapter, "_state", return_value={
+            "position": {"mint": "mint", "accounting_status": "confirmed",
+                         "entry_net_cashflow_lamports": -1_050_000}
+        }):
+            result = strategy._net_profit_gate(position, 1_180_000, True)
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["projected_net_profit_lamports"], 30_000)
+
     def test_chart_signal_waits_for_enough_history(self):
         result = strategy._chart_pattern_signal([1.0, 1.01, 1.02, 1.03])
         self.assertEqual(result["signal"], "HOLD")
