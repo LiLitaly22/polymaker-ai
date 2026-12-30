@@ -10,6 +10,36 @@ import established_coin_strategy as strategy
 
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
+    def test_sol_usd_reference_quote_is_cached_for_30_seconds(self):
+        original = dict(strategy._SOL_USD_CACHE)
+        try:
+            strategy._SOL_USD_CACHE.update({"at": 0.0, "quote": None})
+            quote = {"outAmount": "150000000", "routePlan": [{}]}
+            with patch.object(strategy, "_quote", return_value=quote) as request:
+                self.assertEqual(strategy._sol_usd_quote(), quote)
+                self.assertEqual(strategy._sol_usd_quote(), quote)
+            request.assert_called_once_with(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
+        finally:
+            strategy._SOL_USD_CACHE.update(original)
+
+    def test_jupiter_429_sets_a_minimum_cooldown(self):
+        old_last, old_until = strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL
+        response = Mock(status_code=429, headers={"Retry-After": "0"})
+        response.raise_for_status.side_effect = strategy.requests.HTTPError(response=response)
+        try:
+            strategy._LAST_REQUEST = 0.0
+            strategy._RATE_LIMIT_UNTIL = 0.0
+            with patch.object(strategy._SESSION, "get", return_value=response), \
+                 patch.object(strategy, "_headers", return_value={}), \
+                 patch.object(strategy.time, "monotonic", return_value=100.0), \
+                 patch.object(strategy.time, "sleep") as sleep:
+                with self.assertRaises(strategy.requests.HTTPError):
+                    strategy._quote(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
+                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 105.0)
+                sleep.assert_not_called()
+        finally:
+            strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL = old_last, old_until
+
     def test_allowlist_contains_only_established_swap_tokens(self):
         self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC"])
         self.assertNotIn(strategy.SOL_MINT, [c["mint"] for c in strategy.ESTABLISHED_COINS])
