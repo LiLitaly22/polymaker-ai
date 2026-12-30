@@ -38,6 +38,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             path = os.path.join(folder, "state.json")
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": True, "ready": True}), \
+                 patch.object(strategy.dynamic_coin_discovery, "discover_candidates", return_value=[]), \
                  patch.object(strategy, "get_live_position", return_value=None), \
                  patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 10000000,
@@ -54,6 +55,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             path = os.path.join(folder, "state.json")
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy.dynamic_coin_discovery, "discover_candidates", return_value=[]), \
                  patch.object(strategy, "_momentum_confirmed", return_value=True), \
                  patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 1000000,
@@ -84,7 +86,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                  patch.object(strategy, "_quote", side_effect=[
                      {"outAmount": "1001000", "routePlan": [{}]},
                      {"outAmount": "100000000", "routePlan": [{}]},
-                 ]):
+                 ]), patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
                 result = strategy.scan_once()
             self.assertTrue(result["position_open"])
             self.assertFalse(result["exit"])
