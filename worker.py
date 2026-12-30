@@ -212,25 +212,46 @@ class HealthHandler(BaseHTTPRequestHandler):
             return
         wallet_status = raydium_live_readiness()
         bitquery_status = bitquery_monitor.status()
+        pumpfun_enabled = pumpfun_live_mode_requested()
+        if pumpfun_enabled:
+            import pumpfun_live
+            import pumpfun_event_monitor
+            pumpfun_readiness = pumpfun_live.live_readiness()
+            pumpfun_monitor_status = pumpfun_event_monitor.monitor_status()
+            active_mode = "pumpfun_creator_exit_live" if (
+                pumpfun_readiness.get("ready") and pumpfun_monitor_status.get("connected")
+            ) else "pumpfun_creator_exit_blocked"
+            active_live_orders = bool(
+                pumpfun_readiness.get("ready") and pumpfun_monitor_status.get("connected")
+            )
+        else:
+            pumpfun_readiness = {"enabled": False, "ready": False, "mode": "disabled"}
+            pumpfun_monitor_status = {"connected": False, "last_error": "live_mode_disabled"}
+            active_mode = "established_coins_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "established_coins_paper"
+            active_live_orders = bool(wallet_status.get("enabled") and wallet_status.get("ready"))
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Established Solana coins (metrics-gated) + Jupiter Swap API V2",
-            "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
-            "paper_strategy_enabled": True,
+            "mode": "paper" if pumpfun_enabled else ("live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper"),
+            "paper_strategy_enabled": not pumpfun_enabled,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
-            "live_orders_enabled": bool(wallet_status.get("enabled")),
+            "live_orders_enabled": bool(not pumpfun_enabled and wallet_status.get("enabled") and wallet_status.get("ready")),
             "live_readiness": wallet_status,
-            "ready": bool(wallet_status.get("ready")),
+            "ready": bool(wallet_status.get("ready") and not pumpfun_enabled),
         }
         body = json.dumps({
             "status": "ok",
-            "mode": "established_coins_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "established_coins_paper",
-            "live_orders_enabled": bool(wallet_status.get("enabled") and wallet_status.get("ready")),
+            "mode": active_mode,
+            "live_orders_enabled": active_live_orders,
             "established_coins": raydium_jupiter,
             "wallet_preflight": wallet_status,
+            "pumpfun_live": {
+                "readiness": pumpfun_readiness,
+                "monitor": pumpfun_monitor_status,
+            },
             "pumpfun_paper_enabled": False,
-            "established_coin_monitor_enabled": True,
+            "established_coin_monitor_enabled": not pumpfun_enabled,
             "bitquery_read_only": bitquery_status,
         }).encode("utf-8")
         self.send_response(200)
@@ -351,6 +372,11 @@ def scan_once():
     process_opportunities(opportunities)
     print("WORKER CYCLE COMPLETE", flush=True)
     return len(opportunities)
+
+
+def pumpfun_live_mode_requested(env=None):
+    env = os.environ if env is None else env
+    return env.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
 
 def scan_interval_seconds(env=None):
@@ -477,20 +503,36 @@ def run_forever():
     start_health_server()
     bitquery_thread = bitquery_monitor.start()
     print("BITQUERY READ-ONLY MONITOR STARTED:", bool(bitquery_thread), flush=True)
-    print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("ESTABLISHED SOLANA COINS: metrics-gated discovery; completed 1m/5m OHLCV signals; Jupiter execution safeguards active", flush=True)
-    close_bonk_position_once()
-    close_jup_position_once()
-    reconcile_stale_jup_paper_position_once()
-    monitor_thread = established_strategy.start_monitor()
-    print("ESTABLISHED COIN JUPITER MONITOR STARTED:", bool(monitor_thread), flush=True)
-    # The established-coin monitor owns its own scan loop. New-launch discovery
-    # is deliberately not started by this production worker.
-    while True:
-        if monitor_thread is not None and not monitor_thread.is_alive():
-            print("ESTABLISHED COIN MONITOR THREAD STOPPED; restarting monitor", flush=True)
-            monitor_thread = start_monitor()
-        time.sleep(30)
+    pumpfun_enabled = os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
+    if pumpfun_enabled:
+        import pumpfun_live
+        import pumpfun_event_monitor
+        print("PUMP.FUN CREATOR-EXIT LIVE MODE REQUESTED; ESTABLISHED-COIN EXECUTOR PAUSED TO PREVENT WALLET CONFLICT", flush=True)
+        # Do not run two independent live strategies against the same wallet/state.
+        # Pump.fun starts only after its own full readiness check passes.
+        monitor_thread = None
+        while True:
+            readiness = pumpfun_live.live_readiness()
+            if readiness.get("ready") and (monitor_thread is None or not monitor_thread.is_alive()):
+                monitor_thread = pumpfun_event_monitor.start_monitor()
+                print("PUMP.FUN CREATOR-EXIT EVENT MONITOR STARTED:", bool(monitor_thread), flush=True)
+            elif not readiness.get("ready"):
+                print("PUMP.FUN LIVE MODE BLOCKED BY PREFLIGHT:", readiness, flush=True)
+            time.sleep(10)
+    else:
+        print("ESTABLISHED SOLANA COINS: metrics-gated discovery; completed 1m/5m OHLCV signals; Jupiter execution safeguards active", flush=True)
+        close_bonk_position_once()
+        close_jup_position_once()
+        reconcile_stale_jup_paper_position_once()
+        monitor_thread = established_strategy.start_monitor()
+        print("ESTABLISHED COIN JUPITER MONITOR STARTED:", bool(monitor_thread), flush=True)
+        # Preserve the existing established-coin monitor unchanged when the
+        # separate Pump.fun creator-exit mode is not explicitly enabled.
+        while True:
+            if monitor_thread is not None and not monitor_thread.is_alive():
+                print("ESTABLISHED COIN MONITOR THREAD STOPPED; restarting monitor", flush=True)
+                monitor_thread = established_strategy.start_monitor()
+            time.sleep(30)
 
 
 if __name__ == "__main__":
