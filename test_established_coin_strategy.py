@@ -10,6 +10,9 @@ import established_coin_strategy as strategy
 
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
+    def setUp(self):
+        strategy._POSITION_QUOTE_CACHE.update({"at": 0.0, "key": None, "quote": None})
+
     def test_sol_usd_reference_quote_is_cached_for_60_seconds(self):
         original = dict(strategy._SOL_USD_CACHE)
         try:
@@ -49,6 +52,19 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         response = Mock(status_code=429, text="[API Gateway] Too many requests")
         error = strategy.requests.HTTPError(response=response)
         self.assertEqual(strategy._safe_http_error_hint(error), "api_gateway_rate_limit")
+
+    def test_position_quote_is_cached_for_15_seconds(self):
+        original = dict(strategy._POSITION_QUOTE_CACHE)
+        position = {"mint": "mint", "token_amount_raw": "1000", "opened_at": "session-1"}
+        quote = {"outAmount": "2000000", "routePlan": [{}]}
+        try:
+            strategy._POSITION_QUOTE_CACHE.update({"at": 0.0, "key": None, "quote": None})
+            with patch.object(strategy, "_quote", return_value=quote) as request:
+                self.assertEqual(strategy._position_quote(position), quote)
+                self.assertEqual(strategy._position_quote(position), quote)
+            request.assert_called_once_with("mint", strategy.SOL_MINT, 1000)
+        finally:
+            strategy._POSITION_QUOTE_CACHE.update(original)
 
     def test_allowlist_contains_only_established_swap_tokens(self):
         self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC"])
