@@ -621,6 +621,8 @@ def scan_once():
     candidates = sorted(merged.values(), key=lambda item: (
         abs(float(item.get("price_change_5m_pct", 0) or 0)),
         float(item.get("volume_1h_usd", 0) or 0)), reverse=True)
+    if status.get("enabled"):
+        candidates = [item for item in candidates if item["mint"] in live_adapter.ESTABLISHED_MINTS]
     if not candidates:
         return {"position_open": False, "entry": False, "reason": "no_established_candidates"}
     start = state["cursor"] % len(candidates)
