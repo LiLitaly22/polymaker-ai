@@ -166,7 +166,7 @@ def _save(data):
 
 def _quote(input_mint, output_mint, amount, taker=None):
     params = {"inputMint": input_mint, "outputMint": output_mint,
-              "amount": str(int(amount)), "slippageBps": "500"}
+              "amount": str(int(amount)), "slippageBps": "700"}
     if taker:
         params["taker"] = taker
     response = requests.get(ORDER_URL, params=params, headers=_headers(), timeout=15)
