@@ -15,15 +15,15 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         self.assertNotIn(strategy.SOL_MINT, [c["mint"] for c in strategy.ESTABLISHED_COINS])
 
     def test_candidate_requires_two_way_route_and_low_impact(self):
-        sol_usd = {"outAmount": "100000000", "routePlan": [{}]}
+        sol_usd = {"outAmount": "1750000000", "routePlan": [{}]}
         buy = {"outAmount": "100000", "routePlan": [{}]}
-        sell = {"outAmount": "9000000", "routePlan": [{}], "priceImpactPct": "0.001"}
+        sell = {"outAmount": "1800000", "routePlan": [{}], "priceImpactPct": "0.001"}
         with patch.object(strategy, "_quote", side_effect=[sol_usd, buy, sell]) as quote:
             result = strategy._screen_coin(strategy.ESTABLISHED_COINS[0])
         self.assertIsNotNone(result)
         self.assertEqual(quote.call_count, 3)
         self.assertEqual(quote.call_args_list[1].args[2], 2_000_000)
-        self.assertAlmostEqual(result["price_proxy"], 0.000002)
+        self.assertAlmostEqual(result["price_proxy"], 0.000035)
 
     def test_candidate_rejected_when_sell_route_missing(self):
         with patch.object(strategy, "_quote", side_effect=[
@@ -94,12 +94,12 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
 
     def test_fee_aware_profit_gate_includes_paper_entry_and_exit_fees(self):
         position = {"mint": "mint", "entry_lamports": 1_000_000, "live": False}
-        below = strategy._net_profit_gate(position, 1_220_000, False)
-        above = strategy._net_profit_gate(position, 1_230_000, False)
+        below = strategy._net_profit_gate(position, 1_200_000, False)
+        above = strategy._net_profit_gate(position, 1_202_000, False)
         self.assertFalse(below["eligible"])
         self.assertTrue(above["eligible"])
         self.assertEqual(below["entry_net_cashflow_lamports"], -1_100_000)
-        self.assertEqual(below["projected_exit_net_lamports"], 1_120_000)
+        self.assertEqual(below["projected_exit_net_lamports"], 1_100_000)
 
     def test_live_profit_gate_requires_confirmed_entry_cashflow(self):
         position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
