@@ -1,0 +1,24 @@
+name: Bitquery Read-Only Tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - "feature/**"
+
+permissions:
+  contents: read
+
+jobs:
+  bitquery-readonly:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Run isolated Bitquery tests
+        run: python -m unittest -v test_bitquery_readonly
