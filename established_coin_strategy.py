@@ -630,7 +630,7 @@ def scan_once():
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
-    # Broad established-coin discovery; live remains limited to the reviewed mint allowlist.
+    # Broad established-coin discovery; live mints must pass the fresh metrics allowlist.
     try:
         discovered = dynamic_coin_discovery.discover_candidates()
     except (requests.RequestException, ValueError, TypeError) as exc:
@@ -649,10 +649,10 @@ def scan_once():
         return {"position_open": False, "entry": False, "reason": "no_established_candidates"}
     start = state["cursor"] % len(candidates)
     coin = candidates[start]
-    if status.get("enabled") and coin["mint"] not in live_adapter.ESTABLISHED_MINTS:
+    if status.get("enabled") and not live_adapter._is_tradable_mint(coin["mint"]):
         state["cursor"] = (start + 1) % len(candidates)
         _save_state(state)
-        print("ESTABLISHED COIN LIVE CANDIDATE SKIPPED: not on reviewed live allowlist", coin.get("symbol"), flush=True)
+        print("ESTABLISHED COIN LIVE CANDIDATE SKIPPED: not on fresh metrics allowlist", coin.get("symbol"), flush=True)
         return {"position_open": False, "entry": False, "reason": "live_allowlist_block"}
     try:
             screened = _screen_coin(coin)
