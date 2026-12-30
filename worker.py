@@ -214,7 +214,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         bitquery_status = bitquery_monitor.status()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
-            "provider": "Bitcoin only (Coinbase cbBTC) + Jupiter Swap API V2",
+            "provider": "Established Solana coins (metrics-gated) + Jupiter Swap API V2",
             "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
