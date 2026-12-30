@@ -95,6 +95,30 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         self.assertEqual(result["signal"], "HOLD")
         self.assertEqual(result["reason"], "building_chart_history")
 
+    def test_chart_pattern_detects_historical_upturn(self):
+        import math
+        returns = []
+        for _ in range(10):
+            returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+            returns += [0.003, 0.002, 0.002]
+        returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+        prices = [1.0]
+        for change in returns:
+            prices.append(prices[-1] * math.exp(change))
+        self.assertEqual(strategy._chart_pattern_signal(prices)["signal"], "BUY")
+
+    def test_chart_pattern_detects_historical_downturn(self):
+        import math
+        returns = []
+        for _ in range(10):
+            returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+            returns += [-0.003, -0.002, -0.002]
+        returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+        prices = [1.0]
+        for change in returns:
+            prices.append(prices[-1] * math.exp(change))
+        self.assertEqual(strategy._chart_pattern_signal(prices)["signal"], "SELL")
+
     def test_chart_history_samples_are_time_spaced(self):
         state = {}
         strategy._record_chart_price(state, "mint", 10.0, now=100)
