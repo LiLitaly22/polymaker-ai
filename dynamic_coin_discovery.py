@@ -15,6 +15,11 @@ import requests
 PROFILE_URL = "https://api.dexscreener.com/token-profiles/latest/v1"
 BOOST_LATEST_URL = "https://api.dexscreener.com/token-boosts/latest/v1"
 BOOST_TOP_URL = "https://api.dexscreener.com/token-boosts/top/v1"
+GECKO_TOP_URL = "https://api.geckoterminal.com/api/v2/networks/solana/pools"
+GECKO_TRENDING_URL = "https://api.geckoterminal.com/api/v2/networks/solana/trending_pools"
+CACHE_TTL_SECONDS = 120
+_CACHE_AT = 0.0
+_CACHE: list[dict[str, Any]] = []
 TOKENS_URL = "https://api.dexscreener.com/tokens/v1/solana/"
 MIN_MARKET_CAP_USD = 500_000
 MIN_LIQUIDITY_USD = 100_000
@@ -55,6 +60,33 @@ def _number(value: Any) -> float | None:
     return number if number >= 0 else None
 
 
+def _fetch_gecko_mints() -> list[str]:
+    """Collect token mints from volume-ranked and 5m-trending Solana pools."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for url, params in (
+        (GECKO_TOP_URL, {"sort": "h24_volume_usd_desc"}),
+        (GECKO_TRENDING_URL, {"duration": "5m"}),
+    ):
+        for page in range(1, 6):
+            response = _SESSION.get(url, params={**params, "page": page}, timeout=TIMEOUT,
+                                    headers={"Accept": "application/json"})
+            response.raise_for_status()
+            payload = response.json()
+            rows = (payload.get("data") or []) if isinstance(payload, dict) else []
+            if not rows:
+                break
+            for row in rows:
+                attrs = row.get("attributes") or {}
+                relationships = row.get("relationships") or {}
+                base_rel = ((relationships.get("base_token") or {}).get("data") or {})
+                mint = attrs.get("base_token_address") or str(base_rel.get("id") or "").removeprefix("solana_")
+                if isinstance(mint, str) and mint and mint not in seen:
+                    seen.add(mint)
+                    found.append(mint)
+    return found
+
+
 def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
     """Return up to 200 established, liquid Solana tokens ranked by 1h volume.
 
@@ -65,7 +97,10 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
     skipped; if every source fails, the function raises rather than returning
     an apparently empty/healthy market.
     """
+    global _CACHE_AT, _CACHE
     now = time.time() if now is None else float(now)
+    if now - _CACHE_AT < CACHE_TTL_SECONDS and _CACHE:
+        return list(_CACHE)
     source_errors: list[Exception] = []
     mints: list[str] = []
     seen: set[str] = set()
@@ -77,6 +112,14 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
                     mints.append(mint)
         except (requests.RequestException, ValueError) as exc:
             source_errors.append(exc)
+
+    try:
+        for mint in _fetch_gecko_mints():
+            if mint not in seen:
+                seen.add(mint)
+                mints.append(mint)
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        source_errors.append(exc)
 
     if not mints:
         if source_errors:
@@ -119,6 +162,8 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
                 "market_cap_usd": market_cap,
                 "liquidity_usd": liquidity,
                 "volume_1h_usd": volume_1h,
+                "price_change_5m_pct": _number((pair.get("priceChange") or {}).get("m5")) or 0.0,
+                "price_change_1h_pct": _number((pair.get("priceChange") or {}).get("h1")) or 0.0,
                 "pool_age_days": round(pool_age / 86400.0, 1),
                 "pair_address": pair.get("pairAddress"),
                 "dex_id": pair.get("dexId"),
@@ -130,8 +175,15 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
 
     if not best and source_errors:
         raise requests.RequestException("Solana pair verification failed")
-    return sorted(
+    ranked = sorted(
         best.values(),
-        key=lambda item: (item["volume_1h_usd"], item["liquidity_usd"]),
+        key=lambda item: (
+            abs(item["price_change_5m_pct"]) * 0.65
+            + abs(item["price_change_1h_pct"]) * 0.35,
+            item["volume_1h_usd"], item["liquidity_usd"],
+        ),
         reverse=True,
     )[:MAX_CANDIDATES]
+    _CACHE = ranked
+    _CACHE_AT = now
+    return list(ranked)
