@@ -81,7 +81,7 @@ def _headers():
 def _quote(input_mint: str, output_mint: str, amount: int):
     global _LAST_REQUEST, _RATE_LIMIT_UNTIL
     # Keep below the production key rate and honor server cooldowns after 429.
-    min_interval = max(3.0, float(os.environ.get("JUPITER_MIN_REQUEST_INTERVAL_SECONDS", "4.0")))
+    min_interval = max(5.0, float(os.environ.get("JUPITER_MIN_REQUEST_INTERVAL_SECONDS", "6.0")))
     with _LOCK:
         now = time.monotonic()
         delay = max(min_interval - (now - _LAST_REQUEST), _RATE_LIMIT_UNTIL - now)
@@ -100,7 +100,7 @@ def _quote(input_mint: str, output_mint: str, amount: int):
                 cooldown = float(retry_after)
             except (TypeError, ValueError):
                 cooldown = 15.0
-            _RATE_LIMIT_UNTIL = time.monotonic() + max(5.0, min(cooldown, 60.0))
+            _RATE_LIMIT_UNTIL = time.monotonic() + max(10.0, min(cooldown, 60.0))
         response.raise_for_status()
     payload = response.json()
     if (not isinstance(payload, dict) or payload.get("errorCode")
@@ -114,7 +114,7 @@ def _sol_usd_quote():
     now = time.monotonic()
     with _LOCK:
         cached = _SOL_USD_CACHE.get("quote")
-        if cached is not None and now - float(_SOL_USD_CACHE.get("at", 0)) < 30.0:
+        if cached is not None and now - float(_SOL_USD_CACHE.get("at", 0)) < 60.0:
             return cached
         quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
         _SOL_USD_CACHE.update({"at": time.monotonic(), "quote": quote})

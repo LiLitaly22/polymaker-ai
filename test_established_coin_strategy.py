@@ -10,7 +10,7 @@ import established_coin_strategy as strategy
 
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
-    def test_sol_usd_reference_quote_is_cached_for_30_seconds(self):
+    def test_sol_usd_reference_quote_is_cached_for_60_seconds(self):
         original = dict(strategy._SOL_USD_CACHE)
         try:
             strategy._SOL_USD_CACHE.update({"at": 0.0, "quote": None})
@@ -35,7 +35,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                  patch.object(strategy.time, "sleep") as sleep:
                 with self.assertRaises(strategy.requests.HTTPError):
                     strategy._quote(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
-                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 105.0)
+                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 110.0)
                 sleep.assert_not_called()
         finally:
             strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL = old_last, old_until
