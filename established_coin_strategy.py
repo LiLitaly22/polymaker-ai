@@ -539,7 +539,7 @@ def scan_once():
 
     state = _load_state()
     position = state.get("position")
-    if position and position.get("live") and position.get("route_type") not in ("jupiter", "launchlab"):
+    if position and position.get("live") and position.get("mint") not in live_adapter.ESTABLISHED_MINTS and position.get("route_type") not in ("jupiter", "launchlab"):
         print("UNREVIEWED LIVE POSITION DETECTED; manual reconciliation required",
               position.get("symbol"), flush=True)
         return {"position_open": True, "live_blocked": True, "reason": "unreviewed_live_position"}
