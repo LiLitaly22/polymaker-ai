@@ -19,6 +19,7 @@ import requests
 
 import candle_signals
 import dynamic_coin_discovery
+import movement_intelligence
 import raydium_live as live_adapter
 from raydium_live import (
     readiness as live_readiness,
@@ -501,13 +502,66 @@ def _publish_dynamic_live_allowlist(candidates, now=None):
     return len(verified)
 
 def _candle_bundle(mint, pool_address=None):
+    """Build chart confirmations and a separate multi-signal movement score."""
     pool = pool_address or _resolve_pool_address(mint)
     one = candle_signals.fetch_closed_candles(pool, mint, "1m")
     five = candle_signals.fetch_closed_candles(pool, mint, "5m")
     one_signal = _chart_pattern_signal([item["close"] for item in one])
     five_signal = _chart_pattern_signal([item["close"] for item in five])
+    flow = _trade_flow_signal(mint)
+    market_data = {
+        "buys_m5": flow.get("buys_m5", -1),
+        "sells_m5": flow.get("sells_m5", -1),
+        "liquidity_usd": flow.get("liquidity_usd", -1),
+    }
+    movement = movement_intelligence.score_candidate(one, five, market_data)
     return {"pool_address": pool, "1m": one_signal, "5m": five_signal,
+            "movement": movement, "market_flow": flow,
             "latest_1m_at": one[-1]["timestamp"], "latest_5m_at": five[-1]["timestamp"]}
+
+
+def _rank_movement_candidates(candidates, state):
+    """Score every discovered candidate and rank strongest first.
+
+    Ranking is advisory only: the existing 1m/5m chart-pattern gate, fresh live
+    allowlist, route checks, fee accounting and execution preflight still apply.
+    """
+    ranked = []
+    diagnostics = []
+    for coin in candidates:
+        mint = coin.get("mint")
+        if not mint:
+            continue
+        try:
+            bundle = _candle_bundle(mint, coin.get("pair_address"))
+            movement = bundle["movement"]
+            chart_ok = (bundle["1m"]["signal"] == "BUY"
+                        and bundle["5m"]["signal"] != "SELL")
+            row = dict(coin)
+            row["movement"] = movement
+            row["chart_confirmed"] = chart_ok
+            row["candle_bundle"] = bundle
+            ranked.append(row)
+            diagnostics.append({
+                "symbol": row.get("symbol", mint[:8]),
+                "score": movement["score"],
+                "chart_confirmed": chart_ok,
+                "warnings": movement["warnings"],
+            })
+        except (requests.RequestException, ValueError, TypeError,
+                candle_signals.CandleDataError, movement_intelligence.MovementDataError) as exc:
+            diagnostics.append({"symbol": coin.get("symbol", mint[:8]),
+                                "score": None, "chart_confirmed": False,
+                                "reason": type(exc).__name__})
+    ranked.sort(key=lambda row: row["movement"]["score"], reverse=True)
+    state["movement_ranking"] = diagnostics[:100]
+    if ranked:
+        print("POLYMAKER MOVEMENT RANKING:", [
+            {"symbol": row.get("symbol"), "score": row["movement"]["score"],
+             "chart_confirmed": row["chart_confirmed"]}
+            for row in ranked[:10]
+        ], flush=True)
+    return ranked
 
 
 def _momentum_confirmed(state, mint, price_proxy=None, pool_address=None):
@@ -675,13 +729,19 @@ def scan_once():
     for item in ESTABLISHED_COINS:
         merged.setdefault(item["mint"], dict(item))
     candidates = sorted(merged.values(), key=lambda item: (
-        abs(float(item.get("price_change_5m_pct", 0) or 0)) * 0.65
-        + abs(float(item.get("price_change_1h_pct", 0) or 0)) * 0.35,
-        float(item.get("volume_1h_usd", 0) or 0)), reverse=True)
+        float(item.get("volume_1h_usd", 0) or 0),
+        float(item.get("liquidity_usd", 0) or 0)), reverse=True)
     if not candidates:
         return {"position_open": False, "entry": False, "reason": "no_established_candidates"}
-    start = state["cursor"] % len(candidates)
-    coin = candidates[start]
+    ranked = _rank_movement_candidates(candidates, state)
+    _save_state(state)
+    eligible = [row for row in ranked if row.get("chart_confirmed")
+                and row["movement"]["decision"] == "WATCH"]
+    if not eligible:
+        return {"position_open": False, "entry": False,
+                "reason": "no_candidate_passed_movement_and_1m_5m_confirmation"}
+    coin = eligible[0]
+    start = candidates.index(next(item for item in candidates if item.get("mint") == coin.get("mint")))
     if status.get("enabled") and not live_adapter._is_tradable_mint(coin["mint"]):
         state["cursor"] = (start + 1) % len(candidates)
         _save_state(state)
