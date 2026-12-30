@@ -1,0 +1,57 @@
+name: PolyMaker Two Independent Paper Profiles
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/5 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - "paper_profiles_runner.py"
+      - "test_paper_profiles_runner.py"
+      - ".github/workflows/two-paper-profiles.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: polymaker-paper-state
+  cancel-in-progress: false
+
+jobs:
+  paper-profiles:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install -r Requirements.txt
+      - name: Test independent profiles
+        run: python -m unittest -v test_paper_profiles_runner.py
+      - name: Run both paper profiles
+        run: python paper_profiles_runner.py | tee two-profiles.log
+      - name: Persist independent ledgers
+        run: |
+          git add paper_state_dec25_profile.json paper_state_dec30_profile.json
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Update independent Dec 25 and Dec 30 paper profiles'
+            git pull --rebase origin main
+            git push
+          fi
+      - name: Upload run evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: polymaker-two-paper-profiles
+          path: |
+            paper_state_dec25_profile.json
+            paper_state_dec30_profile.json
+            two-profiles.log
+          if-no-files-found: ignore
+          retention-days: 14
