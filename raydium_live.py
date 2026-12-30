@@ -597,7 +597,7 @@ def buy(mint, idempotency_key, pool_id=None):
         raise LiveExecutionError("Raydium live trading is disabled")
     if not _is_tradable_mint(mint):
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
-    if mint not in ESTABLISHED_MINTS:
+    if not _is_jupiter_mint(mint):
         if not pool_id:
             raise LiveExecutionError("LaunchLab pool id is required for native live execution")
         return launchlab_buy(mint, pool_id, idempotency_key)
@@ -645,6 +645,7 @@ def buy(mint, idempotency_key, pool_id=None):
         state["position"] = {"mint": mint, "token_amount_raw": str(balance_raw),
                              "entry_sol": buy_sol, "entry_signature": result["signature"],
                              "opened_at": datetime.now(timezone.utc).isoformat(),
+                             "route_type": "jupiter",
                              "accounting_status": "pending"}
         _save(state)
         record_confirmed_transaction(state, result["signature"], address, mint, "buy")
@@ -659,13 +660,16 @@ def buy(mint, idempotency_key, pool_id=None):
 def sell(mint, idempotency_key, pool_id=None):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
-    if mint not in ESTABLISHED_MINTS:
+    tracked = _state(allow_pending=True).get("position")
+    tracked_jupiter_position = (
+        isinstance(tracked, dict) and tracked.get("mint") == mint
+        and tracked.get("route_type") == "jupiter"
+    )
+    if not _is_jupiter_mint(mint) and not tracked_jupiter_position:
         if not pool_id:
             raise LiveExecutionError("LaunchLab pool id is required for native live execution")
-        # Allow closing a tracked native position even if the new-entry switch was
-        # turned off; exits must remain possible while global live mode is enabled.
         return launchlab_sell(mint, pool_id, idempotency_key)
-    if not _is_tradable_mint(mint):
+    if not _is_tradable_mint(mint) and not tracked_jupiter_position:
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
     with LOCK:
         signer = _wallet_keypair()
