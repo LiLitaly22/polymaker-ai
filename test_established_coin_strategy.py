@@ -428,7 +428,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", return_value={"outAmount": "1200000", "routePlan": [{}]}), patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
                 result = strategy.scan_once()
             self.assertTrue(result["exit"])
-            self.assertEqual(result["reason"], "1m_5m_bearish_reversal_net_profit")
+            self.assertEqual(result["reason"], "multi_signal_sell_net_profit")
     def test_emergency_stop_loss_overrides_missing_market_flow_and_profit_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
