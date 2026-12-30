@@ -30,7 +30,11 @@ LAMPORTS_PER_SOL = 1_000_000_000
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDC_UNITS = 1_000_000
 PAPER_BUY_USD = 0.20
-TAKE_PROFIT_MULTIPLE = 1.001
+MIN_NET_PROFIT_PCT = 2.0
+# Conservative allowance for the next Solana transaction's network/priority fee.
+# Swap/DEX route fees and price impact are already reflected in Jupiter outAmount.
+ESTIMATED_EXIT_NETWORK_FEE_LAMPORTS = 100_000
+ESTIMATED_PAPER_ENTRY_NETWORK_FEE_LAMPORTS = 100_000
 STOP_LOSS_MULTIPLE = 0.85
 MOMENTUM_SAMPLES_REQUIRED = 2
 MOMENTUM_SAMPLE_SPACING_SECONDS = 5
@@ -214,6 +218,40 @@ def _chart_pattern_signal(prices, lookback=6, horizon=3, neighbors=5):
             "short_trend": short_trend, "best_match_distance": nearest[0][0]}
 
 
+def _net_profit_gate(position, quoted_exit_lamports, live_mode):
+    """Require projected proceeds to clear entry cost, fees, and a 2% net target."""
+    try:
+        if live_mode:
+            execution = live_adapter._state(allow_pending=True)
+            live_position = execution.get("position")
+            if (not isinstance(live_position, dict)
+                    or live_position.get("mint") != position.get("mint")
+                    or live_position.get("accounting_status") != "confirmed"
+                    or live_position.get("entry_net_cashflow_lamports") is None):
+                return {"eligible": False, "reason": "confirmed_entry_fee_accounting_unavailable"}
+            entry_net_cashflow = int(live_position["entry_net_cashflow_lamports"])
+        else:
+            entry_cost = int(position["entry_lamports"])
+            entry_net_cashflow = -(entry_cost + ESTIMATED_PAPER_ENTRY_NETWORK_FEE_LAMPORTS)
+
+        # Jupiter's outAmount already reflects route/swap fees and quoted price impact.
+        # Subtract only the estimated on-chain fee here; do not double-count buy fees.
+        projected_exit_net = int(quoted_exit_lamports) - ESTIMATED_EXIT_NETWORK_FEE_LAMPORTS
+        projected_net_profit = entry_net_cashflow + projected_exit_net
+        entry_cost_net = abs(entry_net_cashflow)
+        target_profit = math.ceil(entry_cost_net * MIN_NET_PROFIT_PCT / 100.0)
+        return {
+            "eligible": projected_net_profit >= target_profit,
+            "reason": "net_profit_target_met" if projected_net_profit >= target_profit else "waiting_for_fee_adjusted_profit",
+            "projected_net_profit_lamports": projected_net_profit,
+            "target_net_profit_lamports": target_profit,
+            "entry_net_cashflow_lamports": entry_net_cashflow,
+            "projected_exit_net_lamports": projected_exit_net,
+        }
+    except (KeyError, TypeError, ValueError, LiveExecutionError):
+        return {"eligible": False, "reason": "fee_accounting_unavailable"}
+
+
 def _record_chart_price(state, mint, price, now=None):
     now = int(time.time()) if now is None else int(now)
     histories = state.setdefault("chart_history", {})
@@ -313,8 +351,14 @@ def scan_once():
             _save_state(state)
             chart_signal = _chart_pattern_signal([item["price"] for item in chart_samples])
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
-            exit_reason = ("emergency_stop_loss_15_percent" if value <= stop else
-                           "chart_pattern_reversal" if chart_signal["signal"] == "SELL" else None)
+            emergency_exit = value <= stop
+            profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
+            exit_reason = ("emergency_stop_loss_15_percent" if emergency_exit else
+                           "chart_pattern_reversal_net_profit" if (
+                               chart_signal["signal"] == "SELL" and profit_gate["eligible"]
+                           ) else None)
+            if chart_signal["signal"] == "SELL" and not emergency_exit:
+                print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
             if exit_reason:
                 if position.get("live"):
                     result = live_sell(position["mint"], "established-sell:" + position["mint"] + ":" + str(position.get("opened_at", 0)))
