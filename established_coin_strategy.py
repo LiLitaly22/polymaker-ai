@@ -360,15 +360,26 @@ def scan_once():
             if chart_signal["signal"] == "SELL" and not emergency_exit:
                 print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
             if exit_reason:
+                gross_pnl = value - int(position["entry_lamports"])
+                accounting_status = "estimated_paper_fees"
                 if position.get("live"):
                     result = live_sell(position["mint"], "established-sell:" + position["mint"] + ":" + str(position.get("opened_at", 0)))
+                    execution = live_adapter._state(allow_pending=True)
+                    realized = next((item for item in reversed(execution.get("realized_trades", []))
+                                     if item.get("sell_signature") == result["signature"]), None)
+                    if not isinstance(realized, dict) or realized.get("accounting_status") != "confirmed":
+                        raise EstablishedStrategyError("Confirmed sell lacks realized net cashflow accounting")
+                    pnl = int(realized["net_profit_lamports"])
+                    accounting_status = "confirmed_onchain_net_cashflow"
                     print("ESTABLISHED COIN LIVE SELL CONFIRMED:", position["symbol"],
-                          "signature=", result["signature"], flush=True)
-                pnl = value - int(position["entry_lamports"])
+                          "signature=", result["signature"], "net_pnl_lamports=", pnl, flush=True)
+                else:
+                    pnl = int(profit_gate.get("projected_net_profit_lamports", gross_pnl))
                 state["history"].append({
                     "symbol": position["symbol"], "mint": position["mint"],
                     "entry_lamports": int(position["entry_lamports"]),
-                    "exit_lamports": value, "pnl_lamports": pnl,
+                    "exit_lamports": value, "gross_pnl_lamports": gross_pnl,
+                    "pnl_lamports": pnl, "accounting_status": accounting_status,
                     "exit_reason": exit_reason,
                     "mode": "live" if position.get("live") else "paper",
                     "closed_at": int(time.time()),
