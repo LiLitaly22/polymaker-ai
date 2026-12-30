@@ -166,7 +166,7 @@ def _screen_coin(coin):
     # Screen at the same USD notional as the live adapter's $5.00 trade cap.
     # The old fixed 0.001 SOL screen could be far smaller than the actual order
     # and fail to find a route even when the intended order was routable.
-    sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
+    sol_usd_quote = _sol_usd_quote()
     sol_usd_units = int(sol_usd_quote.get("outAmount", "0"))
     if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
         print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],
