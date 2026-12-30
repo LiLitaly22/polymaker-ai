@@ -26,7 +26,7 @@ class CandleSignalTests(unittest.TestCase):
                 [now - 600, 1, 2, 0.5, 1.5, 10]]
         rows += [[now - 660 - i * 60, 1, 2, 0.5, 1.1, 10] for i in range(25)]
         rows.insert(0, [now, 10, 12, 9, 11, 100])
-        with patch.object(candle_signals._SESSION, "get", return_value=self.response(rows)), patch.object(candle_signals, "_LAST_REQUEST", time.monotonic()):
+        with patch.object(candle_signals._SESSION, "get", return_value=self.response(rows)), patch.object(candle_signals, "_LAST_REQUEST", time.monotonic() - 10):
             candles = candle_signals.fetch_closed_candles("pool", "mint", "1m", now=now)
         self.assertGreaterEqual(len(candles), candle_signals.MIN_CANDLES)
         self.assertEqual(candles, sorted(candles, key=lambda item: item["timestamp"]))
