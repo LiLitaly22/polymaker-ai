@@ -92,8 +92,8 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
 
     def test_fee_aware_profit_gate_includes_paper_entry_and_exit_fees(self):
         position = {"mint": "mint", "entry_lamports": 1_000_000, "live": False}
-        below = strategy._net_profit_gate(position, 1_120_000, False)
-        above = strategy._net_profit_gate(position, 1_130_000, False)
+        below = strategy._net_profit_gate(position, 1_220_000, False)
+        above = strategy._net_profit_gate(position, 1_230_000, False)
         self.assertFalse(below["eligible"])
         self.assertTrue(above["eligible"])
         self.assertEqual(below["entry_net_cashflow_lamports"], -1_100_000)
