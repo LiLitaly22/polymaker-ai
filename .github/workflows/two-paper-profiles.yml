@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: polymaker-paper-state
+  group: polymaker-two-paper-profiles
   cancel-in-progress: false
 
 jobs:
