@@ -112,8 +112,8 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                 json.dump(state, f)
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_quote", return_value={"outAmount": "1001000", "routePlan": [{}]}),
-                 patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}),
+                 patch.object(strategy, "_quote", return_value={"outAmount": "1001000", "routePlan": [{}]}), \
+                 patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), \
                  patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
                 result = strategy.scan_once()
             self.assertTrue(result["position_open"])
