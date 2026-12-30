@@ -146,7 +146,7 @@ def _position_quote(position):
         if (_POSITION_QUOTE_CACHE.get("key") == key and cached is not None
                 and now - float(_POSITION_QUOTE_CACHE.get("at", 0)) < 15.0):
             return cached
-        quote = _position_quote(position)
+        quote = _quote(position["mint"], SOL_MINT, int(position["token_amount_raw"]))
         _POSITION_QUOTE_CACHE.update({"at": time.monotonic(), "key": key, "quote": quote})
         return quote
 
@@ -617,7 +617,7 @@ def scan_once():
 
     if position:
         try:
-            quote = _quote(position["mint"], SOL_MINT, int(position["token_amount_raw"]))
+            quote = _position_quote(position)
             value = int(quote.get("outAmount", "0"))
             if value <= 0 or not quote.get("routePlan"):
                 return {"position_open": True, "exit": False, "reason": "sell_quote_unavailable"}
