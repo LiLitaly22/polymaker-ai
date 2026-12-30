@@ -451,6 +451,24 @@ def _resolve_pool_address(mint):
     return max(pools, key=lambda item: float((item.get("liquidity") or {}).get("usd") or 0))["pairAddress"]
 
 
+def _publish_dynamic_live_allowlist(candidates, now=None):
+    """Publish only fresh discovery rows that satisfy established-market thresholds."""
+    observed_at = time.time() if now is None else float(now)
+    verified = []
+    for item in candidates:
+        try:
+            if (float(item.get("pool_age_days", 0)) < 30 or float(item.get("market_cap_usd", 0)) < 500_000 or float(item.get("liquidity_usd", 0)) < 100_000 or float(item.get("volume_1h_usd", 0)) < 25_000 or not isinstance(item.get("pair_address"), str)):
+                continue
+            verified.append({"mint": str(item["mint"]), "symbol": str(item.get("symbol") or item["mint"][:8]), "pair_address": item["pair_address"], "pool_age_days": float(item["pool_age_days"]), "market_cap_usd": float(item["market_cap_usd"]), "liquidity_usd": float(item["liquidity_usd"]), "volume_1h_usd": float(item["volume_1h_usd"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    path = Path(os.environ.get("POLYMAKER_ESTABLISHED_LIVE_ALLOWLIST_PATH", "/data/established_coin_live_allowlist.json"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps({"observed_at": observed_at, "candidates": verified}, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
+    return len(verified)
+
 def _candle_bundle(mint, pool_address=None):
     pool = pool_address or _resolve_pool_address(mint)
     one = candle_signals.fetch_closed_candles(pool, mint, "1m")
@@ -521,8 +539,8 @@ def scan_once():
 
     state = _load_state()
     position = state.get("position")
-    if position and position.get("live") and position.get("mint") not in live_adapter.ESTABLISHED_MINTS:
-        print("UNREVIEWED LIVE POSITION DETECTED; no new trade submitted; manual reconciliation required",
+    if position and position.get("live") and position.get("route_type") not in ("jupiter", "launchlab"):
+        print("UNREVIEWED LIVE POSITION DETECTED; manual reconciliation required",
               position.get("symbol"), flush=True)
         return {"position_open": True, "live_blocked": True, "reason": "unreviewed_live_position"}
     if status.get("enabled"):
@@ -615,14 +633,14 @@ def scan_once():
     except (requests.RequestException, ValueError, TypeError) as exc:
         print("ESTABLISHED COIN DISCOVERY UNAVAILABLE:", type(exc).__name__, flush=True)
         discovered = []
+    allowlisted_count = _publish_dynamic_live_allowlist(discovered)
+    print("DYNAMIC ESTABLISHED LIVE ALLOWLIST REFRESHED:", allowlisted_count, flush=True)
     merged = {item["mint"]: item for item in discovered if item.get("mint")}
     for item in ESTABLISHED_COINS:
         merged.setdefault(item["mint"], dict(item))
     candidates = sorted(merged.values(), key=lambda item: (
         abs(float(item.get("price_change_5m_pct", 0) or 0)),
         float(item.get("volume_1h_usd", 0) or 0)), reverse=True)
-    if status.get("enabled"):
-        candidates = [item for item in candidates if item["mint"] in live_adapter.ESTABLISHED_MINTS]
     if not candidates:
         return {"position_open": False, "entry": False, "reason": "no_established_candidates"}
     start = state["cursor"] % len(candidates)
@@ -660,6 +678,7 @@ def scan_once():
                 "entry_lamports": entry_lamports,
                 "opened_at": int(time.time()), "live": bool(live_result),
                 "pool_address": coin.get("pair_address"),
+                "route_type": "jupiter" if live_result else None,
                 "entry_signature": live_result.get("signature") if live_result else None,
             }
             state["cursor"] = (start + 1) % len(candidates)
