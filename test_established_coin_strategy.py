@@ -347,7 +347,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
             self.assertTrue(strategy._momentum_confirmed(state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"))
 
-    def test_missing_or_non_buy_flow_blocks_one_minute_buy(self):
+    def test_original_one_minute_buy_gate_does_not_require_market_flow(self):
         state = {}
         for flow in ({"signal": "HOLD", "reason": "market_flow_unavailable"},
                      {"signal": "SELL", "reason": "sell_transactions_dominant"},
@@ -356,7 +356,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                       "5m": {"signal": "HOLD"}, "market_flow": flow,
                       "latest_1m_at": 100, "latest_5m_at": 100}
             with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
-                self.assertFalse(strategy._momentum_confirmed(
+                self.assertTrue(strategy._momentum_confirmed(
                     state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"
                 ))
 
@@ -388,7 +388,9 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         regular_only = {"1m": regular, "5m": {"signal": "HOLD"},
                         "market_flow": {"signal": "HOLD"}}
         confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(regular_only)
-        self.assertFalse(confirmed)
+        # The ordinary 1m BUY still passes the original chart gate; it is
+        # not classified as an additional strong-pattern confirmation.
+        self.assertTrue(confirmed)
         self.assertEqual(strong_timeframes, [])
         self.assertEqual(votes["BUY"], 1)
 
@@ -428,7 +430,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", return_value={"outAmount": "1200000", "routePlan": [{}]}), patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
                 result = strategy.scan_once()
             self.assertTrue(result["exit"])
-            self.assertEqual(result["reason"], "multi_signal_sell_net_profit")
+            self.assertEqual(result["reason"], "1m_5m_bearish_reversal_net_profit")
     def test_emergency_stop_loss_overrides_missing_market_flow_and_profit_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
