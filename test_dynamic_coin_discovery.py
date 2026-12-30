@@ -8,7 +8,6 @@ class DynamicCoinDiscoveryTests(unittest.TestCase):
     def setUp(self):
         discovery._CACHE_AT = 0.0
         discovery._CACHE = []
-        discovery._GECKO_POOL_BY_MINT = {}
 
     def _pair(self, mint, symbol, *, age_days=60, market_cap=2_000_000,
               liquidity=250_000, volume=100_000):
