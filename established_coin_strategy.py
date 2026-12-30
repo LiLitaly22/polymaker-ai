@@ -584,10 +584,22 @@ def _strong_buy_timeframes(bundle):
 
 
 def _buy_entry_confirmed(bundle):
-    """Keep two-of-three voting and add a single independently strong chart BUY."""
-    votes = _signal_votes(bundle)
+    """Preserve the original chart gate and add independent chart/flow entry paths.
+
+    The original 1m BUY with no 5m SELL remains valid even when flow is missing.
+    Additional paths require 5m not to be SELL: either 5m BUY plus fresh flow BUY,
+    or one unusually strong completed-chart BUY. Flow never replaces chart signals.
+    """
+    one = bundle.get("1m", {}).get("signal")
+    five = bundle.get("5m", {}).get("signal")
+    flow = bundle.get("market_flow", {}).get("signal")
+    original_chart_gate = one == "BUY" and five != "SELL"
+    additive_flow_gate = five == "BUY" and flow == "BUY" and one != "SELL"
     strong_timeframes = _strong_buy_timeframes(bundle)
-    return votes["BUY"] >= 2 or bool(strong_timeframes), strong_timeframes, votes
+    additive_strong_gate = bool(strong_timeframes) and five != "SELL"
+    votes = _signal_votes(bundle)
+    return (original_chart_gate or additive_flow_gate or additive_strong_gate,
+            strong_timeframes, votes)
 
 
 def _rank_movement_candidates(candidates, state):
@@ -751,9 +763,13 @@ def scan_once():
                 _save_state(state)
                 profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
                 votes = _signal_votes(signals)
-                exit_reason = ("multi_signal_sell_net_profit" if (
-                    votes["SELL"] >= 2 and profit_gate["eligible"]
-                ) else None)
+                original_chart_exit = (signals["1m"]["signal"] == "SELL"
+                                       and signals["5m"]["signal"] == "SELL")
+                additive_flow_exit = votes["SELL"] >= 2
+                exit_reason = (("1m_5m_bearish_reversal_net_profit"
+                                if original_chart_exit else "multi_signal_sell_net_profit")
+                               if (original_chart_exit or additive_flow_exit)
+                               and profit_gate["eligible"] else None)
             if _signal_votes(signals)["SELL"] >= 1:
                 print("ESTABLISHED COIN CANDLE EXIT CHECK:", signals, flush=True)
                 print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
