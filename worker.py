@@ -16,6 +16,9 @@ from Bot import scan_markets
 from paper_trader import process_opportunities
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
+from bitquery_readonly import BitqueryReadOnlyMonitor
+
+bitquery_monitor = BitqueryReadOnlyMonitor()
 
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
@@ -208,6 +211,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.send_error(404)
             return
         wallet_status = raydium_live_readiness()
+        bitquery_status = bitquery_monitor.status()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Bitcoin only (Coinbase cbBTC) + Jupiter Swap API V2",
@@ -227,6 +231,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             "wallet_preflight": wallet_status,
             "pumpfun_paper_enabled": False,
             "established_coin_monitor_enabled": True,
+            "bitquery_read_only": bitquery_status,
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -470,6 +475,8 @@ def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
+    bitquery_thread = bitquery_monitor.start()
+    print("BITQUERY READ-ONLY MONITOR STARTED:", bool(bitquery_thread), flush=True)
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
     print("BITCOIN ONLY: Coinbase cbBTC on Solana; adaptive historical chart-pattern entries/exits; live mode remains separately gated", flush=True)
     close_bonk_position_once()
