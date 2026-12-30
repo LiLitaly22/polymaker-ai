@@ -228,19 +228,36 @@ def _transaction_accounting(signature, wallet_address, mint, side):
 
 
 def record_confirmed_transaction(state, signature, wallet_address, mint, side):
-    """Append idempotently and update the open position's net cashflow ledger."""
+    """Append idempotently and update the matching open position's cashflow ledger."""
     ledger = state.setdefault("transaction_ledger", [])
     existing = next((row for row in ledger if row.get("signature") == signature), None)
-    if existing:
-        return existing
-    record = _transaction_accounting(signature, wallet_address, mint, side)
-    ledger.append(record)
-    state["transaction_ledger"] = ledger[-5000:]
+    # Old ledger rows did not retain mint/wallet identity. Re-verify those rows
+    # against Solana before using them to repair a position.
+    if (existing is None or existing.get("mint") != mint
+            or existing.get("wallet_address") != wallet_address
+            or existing.get("side") != side
+            or existing.get("accounting_status") != "confirmed"):
+        record = _transaction_accounting(signature, wallet_address, mint, side)
+        record["mint"] = mint
+        record["wallet_address"] = wallet_address
+        if existing is None:
+            ledger.append(record)
+        else:
+            ledger[ledger.index(existing)] = record
+        state["transaction_ledger"] = ledger[-5000:]
+    else:
+        record = existing
+
     position = state.get("position")
     if side == "buy":
-        if isinstance(position, dict) and position.get("mint") == mint:
-            position["entry_net_cashflow_lamports"] = record["net_cashflow_lamports"]
-            position["entry_network_fee_lamports"] = record["network_fee_lamports"]
+        # Never attach a transaction to a different buy or merely same-mint
+        # position. The saved entry signature must match exactly.
+        if (isinstance(position, dict) and position.get("mint") == mint
+                and position.get("entry_signature") == signature):
+            if int(record.get("token_delta_raw", "0")) <= 0:
+                raise LiveExecutionError("Verified buy has no positive wallet token delta")
+            position["entry_net_cashflow_lamports"] = int(record["net_cashflow_lamports"])
+            position["entry_network_fee_lamports"] = int(record["network_fee_lamports"])
             position["accounting_status"] = "confirmed"
     elif isinstance(position, dict) and position.get("mint") == mint:
         entry = position.get("entry_net_cashflow_lamports")
@@ -266,6 +283,34 @@ def record_confirmed_transaction(state, signature, wallet_address, mint, side):
             })
             state["realized_trades"] = realized[-5000:]
     return record
+
+
+def reconcile_entry_accounting(state=None):
+    """Backfill missing entry fees only from the exact saved, confirmed buy signature."""
+    state = _state(allow_pending=True) if state is None else state
+    if state.get("pending") is not None:
+        return False
+    position = state.get("position")
+    if not isinstance(position, dict):
+        return False
+    mint = position.get("mint")
+    signature = position.get("entry_signature")
+    if mint not in ESTABLISHED_MINTS or not isinstance(signature, str) or not signature:
+        return False
+    if (position.get("accounting_status") == "confirmed"
+            and position.get("entry_net_cashflow_lamports") is not None):
+        return True
+    wallet_address = str(_wallet_keypair().pubkey())
+    record_confirmed_transaction(state, signature, wallet_address, mint, "buy")
+    repaired = (position.get("accounting_status") == "confirmed"
+                and position.get("entry_net_cashflow_lamports") is not None)
+    if repaired:
+        _save(state)
+        print("LIVE ENTRY ACCOUNTING RECONCILED FROM CONFIRMED SIGNATURE:",
+              "mint=", mint, "signature=", signature,
+              "network_fee_lamports=", position["entry_network_fee_lamports"],
+              flush=True)
+    return repaired
 
 def _execute_order(order, signer, idempotency_key, action, mint, amount_raw):
     transaction_b64 = order.get("transaction")
