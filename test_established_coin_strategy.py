@@ -342,9 +342,72 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
     def test_one_minute_buy_with_five_minute_hold_can_enter(self):
         state = {}
         bundle = {"pool_address": "pool", "1m": {"signal": "BUY"}, "5m": {"signal": "HOLD"},
+                  "market_flow": {"signal": "BUY", "reason": "buy_transactions_dominant"},
                   "latest_1m_at": 100, "latest_5m_at": 100}
         with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
             self.assertTrue(strategy._momentum_confirmed(state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"))
+
+    def test_original_one_minute_buy_gate_does_not_require_market_flow(self):
+        state = {}
+        for flow in ({"signal": "HOLD", "reason": "market_flow_unavailable"},
+                     {"signal": "SELL", "reason": "sell_transactions_dominant"},
+                     {}):
+            bundle = {"pool_address": "pool", "1m": {"signal": "BUY"},
+                      "5m": {"signal": "HOLD"}, "market_flow": flow,
+                      "latest_1m_at": 100, "latest_5m_at": 100}
+            with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
+                self.assertTrue(strategy._momentum_confirmed(
+                    state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"
+                ))
+
+    def test_two_of_three_independent_buy_signals_confirm_entry(self):
+        for one, five, flow, expected in (
+            ("BUY", "BUY", "HOLD", True),
+            ("BUY", "HOLD", "BUY", True),
+            ("HOLD", "BUY", "BUY", True),
+            ("BUY", "HOLD", "HOLD", False),
+            ("SELL", "BUY", "BUY", True),
+            ("SELL", "SELL", "BUY", False),
+        ):
+            bundle = {"1m": {"signal": one}, "5m": {"signal": five},
+                      "market_flow": {"signal": flow}}
+            self.assertEqual(strategy._signal_votes(bundle)["BUY"] >= 2, expected)
+
+    def test_single_strong_chart_buy_is_additive_entry_confirmation(self):
+        strong = {"signal": "BUY", "matches": 5, "best_match_distance": 0.7,
+                  "median_forward_return": 0.0035, "short_trend": 0.0005}
+        regular = {"signal": "BUY", "matches": 5, "best_match_distance": 0.7,
+                   "median_forward_return": 0.0018, "short_trend": 0.0005}
+        bundle = {"1m": strong, "5m": {"signal": "HOLD"},
+                  "market_flow": {"signal": "HOLD"}}
+        confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(bundle)
+        self.assertTrue(confirmed)
+        self.assertEqual(strong_timeframes, ["1m"])
+        self.assertEqual(votes["BUY"], 1)
+
+        regular_only = {"1m": regular, "5m": {"signal": "HOLD"},
+                        "market_flow": {"signal": "HOLD"}}
+        confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(regular_only)
+        # The ordinary 1m BUY still passes the original chart gate; it is
+        # not classified as an additional strong-pattern confirmation.
+        self.assertTrue(confirmed)
+        self.assertEqual(strong_timeframes, [])
+        self.assertEqual(votes["BUY"], 1)
+
+    def test_two_regular_buy_votes_still_confirm_entry(self):
+        regular = {"signal": "BUY", "matches": 5, "best_match_distance": 0.7,
+                   "median_forward_return": 0.0018, "short_trend": 0.0005}
+        bundle = {"1m": regular, "5m": {"signal": "BUY"},
+                  "market_flow": {"signal": "HOLD"}}
+        confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(bundle)
+        self.assertTrue(confirmed)
+        self.assertEqual(strong_timeframes, [])
+        self.assertEqual(votes["BUY"], 2)
+
+    def test_two_of_three_sell_signals_are_counted_for_exit(self):
+        bundle = {"1m": {"signal": "SELL"}, "5m": {"signal": "HOLD"},
+                  "market_flow": {"signal": "SELL"}}
+        self.assertEqual(strategy._signal_votes(bundle)["SELL"], 2)
 
     def test_five_minute_sell_blocks_one_minute_buy(self):
         state = {}

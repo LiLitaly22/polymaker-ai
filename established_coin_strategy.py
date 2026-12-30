@@ -550,6 +550,58 @@ def _candle_bundle(mint, pool_address=None):
             "latest_1m_at": one[-1]["timestamp"], "latest_5m_at": five[-1]["timestamp"]}
 
 
+def _signal_votes(bundle):
+    """Count independent 1m, 5m and transaction-flow BUY/SELL signals."""
+    signals = (
+        bundle.get("1m", {}).get("signal"),
+        bundle.get("5m", {}).get("signal"),
+        bundle.get("market_flow", {}).get("signal"),
+    )
+    return {
+        "BUY": sum(signal == "BUY" for signal in signals),
+        "SELL": sum(signal == "SELL" for signal in signals),
+        "HOLD": sum(signal not in ("BUY", "SELL") for signal in signals),
+    }
+
+def _strong_buy_timeframes(bundle):
+    """Return chart timeframes with unusually clear historical-pattern BUY evidence.
+
+    Strength requires at least four close historical analogues, a close shape match,
+    a forward-return median at least twice the ordinary BUY threshold, and positive
+    recent trend. DEX transaction flow has no calibrated confidence field, so it
+    cannot be labeled STRONG by itself.
+    """
+    strong = []
+    for timeframe in ("1m", "5m"):
+        signal = bundle.get(timeframe, {})
+        if (signal.get("signal") == "BUY"
+                and int(signal.get("matches", 0) or 0) >= 4
+                and float(signal.get("best_match_distance", float("inf"))) <= 0.9
+                and float(signal.get("median_forward_return", 0) or 0) >= 0.003
+                and float(signal.get("short_trend", 0) or 0) > 0):
+            strong.append(timeframe)
+    return strong
+
+
+def _buy_entry_confirmed(bundle):
+    """Preserve the original chart gate and add independent chart/flow entry paths.
+
+    The original 1m BUY with no 5m SELL remains valid even when flow is missing.
+    Additional paths require 5m not to be SELL: either 5m BUY plus fresh flow BUY,
+    or one unusually strong completed-chart BUY. Flow never replaces chart signals.
+    """
+    one = bundle.get("1m", {}).get("signal")
+    five = bundle.get("5m", {}).get("signal")
+    flow = bundle.get("market_flow", {}).get("signal")
+    original_chart_gate = one == "BUY" and five != "SELL"
+    additive_flow_gate = five == "BUY" and flow == "BUY" and one != "SELL"
+    strong_timeframes = _strong_buy_timeframes(bundle)
+    additive_strong_gate = bool(strong_timeframes) and five != "SELL"
+    votes = _signal_votes(bundle)
+    return (original_chart_gate or additive_flow_gate or additive_strong_gate,
+            strong_timeframes, votes)
+
+
 def _rank_movement_candidates(candidates, state):
     """Score every discovered candidate and rank strongest first.
 
@@ -568,8 +620,8 @@ def _rank_movement_candidates(candidates, state):
         try:
             bundle = _candle_bundle(mint, coin.get("pair_address"))
             movement = bundle["movement"]
-            chart_ok = (bundle["1m"]["signal"] == "BUY"
-                        and bundle["5m"]["signal"] != "SELL")
+            confirmed, strong_timeframes, votes = _buy_entry_confirmed(bundle)
+            chart_ok = confirmed
             row = dict(coin)
             row["movement"] = movement
             row["chart_confirmed"] = chart_ok
@@ -579,6 +631,11 @@ def _rank_movement_candidates(candidates, state):
                 "symbol": row.get("symbol", mint[:8]),
                 "score": movement["score"],
                 "chart_confirmed": chart_ok,
+                "buy_votes": votes["BUY"],
+                "strong_buy_timeframes": strong_timeframes,
+                "sell_votes": votes["SELL"],
+                "signal_votes": votes,
+                "flow_reason": bundle.get("market_flow", {}).get("reason", "market_flow_missing"),
                 "warnings": movement["warnings"],
             })
         except (requests.RequestException, ValueError, TypeError,
@@ -609,7 +666,10 @@ def _momentum_confirmed(state, mint, price_proxy=None, pool_address=None):
     state.setdefault("candle_signals", {})[mint] = signals
     _save_state(state)
     print("ESTABLISHED COIN 1M/5M CANDLE CHECK:", signals, flush=True)
-    return signals["1m"]["signal"] == "BUY" and signals["5m"]["signal"] != "SELL"
+    confirmed, strong_timeframes, votes = _buy_entry_confirmed(signals)
+    print("ESTABLISHED COIN SIGNAL VOTE:", votes,
+          "strong_buy_timeframes=", strong_timeframes, flush=True)
+    return confirmed
 
 
 def _clear_verified_stale_paper_position(state, position):
@@ -702,12 +762,15 @@ def scan_once():
                 state.setdefault("candle_signals", {})[position["mint"]] = signals
                 _save_state(state)
                 profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
-                exit_reason = ("1m_5m_bearish_reversal_net_profit" if (
-                    signals["1m"]["signal"] == "SELL"
-                    and signals["5m"]["signal"] == "SELL"
-                    and profit_gate["eligible"]
-                ) else None)
-            if signals["1m"]["signal"] == "SELL" or signals["5m"]["signal"] == "SELL":
+                votes = _signal_votes(signals)
+                original_chart_exit = (signals["1m"]["signal"] == "SELL"
+                                       and signals["5m"]["signal"] == "SELL")
+                additive_flow_exit = votes["SELL"] >= 2
+                exit_reason = (("1m_5m_bearish_reversal_net_profit"
+                                if original_chart_exit else "multi_signal_sell_net_profit")
+                               if (original_chart_exit or additive_flow_exit)
+                               and profit_gate["eligible"] else None)
+            if _signal_votes(signals)["SELL"] >= 1:
                 print("ESTABLISHED COIN CANDLE EXIT CHECK:", signals, flush=True)
                 print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
             if exit_reason:
