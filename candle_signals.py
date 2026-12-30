@@ -40,7 +40,7 @@ def fetch_closed_candles(pool_address: str, token_mint: str, interval: str,
         ttl = CACHE_SECONDS[interval]
         if cached and observed_now - cached[0] < ttl:
             return list(cached[1])
-        delay = 6.2 - (time.monotonic() - _LAST_REQUEST)
+        delay = 7.5 - (time.monotonic() - _LAST_REQUEST)
         if delay > 0:
             time.sleep(delay)
         aggregate = 1 if interval == "1m" else 5
