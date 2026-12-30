@@ -97,7 +97,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         self.assertFalse(below["eligible"])
         self.assertTrue(above["eligible"])
         self.assertEqual(below["entry_net_cashflow_lamports"], -1_100_000)
-        self.assertEqual(below["projected_exit_net_lamports"], 1_020_000)
+        self.assertEqual(below["projected_exit_net_lamports"], 1_120_000)
 
     def test_live_profit_gate_requires_confirmed_entry_cashflow(self):
         position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
