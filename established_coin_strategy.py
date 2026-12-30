@@ -550,6 +550,20 @@ def _candle_bundle(mint, pool_address=None):
             "latest_1m_at": one[-1]["timestamp"], "latest_5m_at": five[-1]["timestamp"]}
 
 
+def _signal_votes(bundle):
+    """Count independent 1m, 5m and transaction-flow BUY/SELL signals."""
+    signals = (
+        bundle.get("1m", {}).get("signal"),
+        bundle.get("5m", {}).get("signal"),
+        bundle.get("market_flow", {}).get("signal"),
+    )
+    return {
+        "BUY": sum(signal == "BUY" for signal in signals),
+        "SELL": sum(signal == "SELL" for signal in signals),
+        "HOLD": sum(signal not in ("BUY", "SELL") for signal in signals),
+    }
+
+
 def _rank_movement_candidates(candidates, state):
     """Score every discovered candidate and rank strongest first.
 
@@ -568,10 +582,8 @@ def _rank_movement_candidates(candidates, state):
         try:
             bundle = _candle_bundle(mint, coin.get("pair_address"))
             movement = bundle["movement"]
-            flow_confirmed = bundle.get("market_flow", {}).get("signal") == "BUY"
-            chart_ok = (bundle["1m"]["signal"] == "BUY"
-                        and bundle["5m"]["signal"] != "SELL"
-                        and flow_confirmed)
+            votes = _signal_votes(bundle)
+            chart_ok = votes["BUY"] >= 2
             row = dict(coin)
             row["movement"] = movement
             row["chart_confirmed"] = chart_ok
@@ -581,7 +593,9 @@ def _rank_movement_candidates(candidates, state):
                 "symbol": row.get("symbol", mint[:8]),
                 "score": movement["score"],
                 "chart_confirmed": chart_ok,
-                "flow_confirmed": flow_confirmed,
+                "buy_votes": votes["BUY"],
+                "sell_votes": votes["SELL"],
+                "signal_votes": votes,
                 "flow_reason": bundle.get("market_flow", {}).get("reason", "market_flow_missing"),
                 "warnings": movement["warnings"],
             })
@@ -613,10 +627,9 @@ def _momentum_confirmed(state, mint, price_proxy=None, pool_address=None):
     state.setdefault("candle_signals", {})[mint] = signals
     _save_state(state)
     print("ESTABLISHED COIN 1M/5M CANDLE CHECK:", signals, flush=True)
-    flow_confirmed = signals.get("market_flow", {}).get("signal") == "BUY"
-    return (signals["1m"]["signal"] == "BUY"
-            and signals["5m"]["signal"] != "SELL"
-            and flow_confirmed)
+    votes = _signal_votes(signals)
+    print("ESTABLISHED COIN SIGNAL VOTE:", votes, flush=True)
+    return votes["BUY"] >= 2
 
 
 def _clear_verified_stale_paper_position(state, position):
@@ -709,12 +722,11 @@ def scan_once():
                 state.setdefault("candle_signals", {})[position["mint"]] = signals
                 _save_state(state)
                 profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
-                exit_reason = ("1m_5m_bearish_reversal_net_profit" if (
-                    signals["1m"]["signal"] == "SELL"
-                    and signals["5m"]["signal"] == "SELL"
-                    and profit_gate["eligible"]
+                votes = _signal_votes(signals)
+                exit_reason = ("multi_signal_sell_net_profit" if (
+                    votes["SELL"] >= 2 and profit_gate["eligible"]
                 ) else None)
-            if signals["1m"]["signal"] == "SELL" or signals["5m"]["signal"] == "SELL":
+            if _signal_votes(signals)["SELL"] >= 1:
                 print("ESTABLISHED COIN CANDLE EXIT CHECK:", signals, flush=True)
                 print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
             if exit_reason:
