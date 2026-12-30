@@ -181,6 +181,35 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
             with self.assertRaisesRegex(raydium_live.LiveExecutionError, "on-chain failure"):
                 raydium_live._transaction_accounting("failed", "wallet", "mint", "buy")
 
+    def test_existing_ledger_buy_is_reverified_and_attached_to_matching_position(self):
+        signature = "confirmed-buy-signature"
+        position = {"mint": "mint", "entry_signature": signature,
+                    "accounting_status": "pending"}
+        state = {"position": position, "transaction_ledger": [{
+            "signature": signature, "side": "buy", "accounting_status": "confirmed",
+            "net_cashflow_lamports": -200_005_000, "network_fee_lamports": 5000,
+            "token_delta_raw": "2500",
+        }]}
+        verified = dict(state["transaction_ledger"][0])
+        with patch.object(raydium_live, "_transaction_accounting", return_value=verified) as rpc:
+            raydium_live.record_confirmed_transaction(state, signature, "wallet", "mint", "buy")
+        rpc.assert_called_once_with(signature, "wallet", "mint", "buy")
+        self.assertEqual(position["entry_net_cashflow_lamports"], -200_005_000)
+        self.assertEqual(position["entry_network_fee_lamports"], 5000)
+        self.assertEqual(position["accounting_status"], "confirmed")
+        self.assertEqual(len(state["transaction_ledger"]), 1)
+
+    def test_buy_accounting_never_attaches_to_different_entry_signature(self):
+        state = {"position": {"mint": "mint", "entry_signature": "other-buy",
+                              "accounting_status": "pending"}}
+        verified = {"signature": "buy", "side": "buy", "accounting_status": "confirmed",
+                    "net_cashflow_lamports": -100, "network_fee_lamports": 5,
+                    "token_delta_raw": "10"}
+        with patch.object(raydium_live, "_transaction_accounting", return_value=verified):
+            raydium_live.record_confirmed_transaction(state, "buy", "wallet", "mint", "buy")
+        self.assertNotIn("entry_net_cashflow_lamports", state["position"])
+        self.assertEqual(state["position"]["accounting_status"], "pending")
+
     def test_round_trip_profit_uses_net_wallet_cashflows_without_double_counting_fee(self):
         state = {"position": {"mint": "mint"}}
         buy_row = {
