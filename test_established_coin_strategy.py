@@ -342,9 +342,23 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
     def test_one_minute_buy_with_five_minute_hold_can_enter(self):
         state = {}
         bundle = {"pool_address": "pool", "1m": {"signal": "BUY"}, "5m": {"signal": "HOLD"},
+                  "market_flow": {"signal": "BUY", "reason": "buy_transactions_dominant"},
                   "latest_1m_at": 100, "latest_5m_at": 100}
         with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
             self.assertTrue(strategy._momentum_confirmed(state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"))
+
+    def test_missing_or_non_buy_flow_blocks_one_minute_buy(self):
+        state = {}
+        for flow in ({"signal": "HOLD", "reason": "market_flow_unavailable"},
+                     {"signal": "SELL", "reason": "sell_transactions_dominant"},
+                     {}):
+            bundle = {"pool_address": "pool", "1m": {"signal": "BUY"},
+                      "5m": {"signal": "HOLD"}, "market_flow": flow,
+                      "latest_1m_at": 100, "latest_5m_at": 100}
+            with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
+                self.assertFalse(strategy._momentum_confirmed(
+                    state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"
+                ))
 
     def test_five_minute_sell_blocks_one_minute_buy(self):
         state = {}
