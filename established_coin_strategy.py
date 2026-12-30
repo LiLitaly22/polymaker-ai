@@ -31,7 +31,7 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDC_UNITS = 1_000_000
-PAPER_BUY_USD = 1.50
+PAPER_BUY_USD = 3.50
 MIN_NET_PROFIT_PCT = 0.10
 # Conservative allowance for the next Solana transaction's network/priority fee.
 # Swap/DEX route fees and price impact are already reflected in Jupiter outAmount.
