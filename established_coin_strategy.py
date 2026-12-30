@@ -7,6 +7,7 @@ creator tracking, or automatic token discovery is used by this strategy.
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import time
@@ -170,21 +171,66 @@ def _screen_coin(coin):
 
 
 
-def _momentum_confirmed(state, mint, price_proxy):
-    now = int(time.time())
-    samples = state.setdefault("momentum", {}).setdefault(mint, [])
+def _chart_pattern_signal(prices, lookback=6, horizon=3, neighbors=5):
+    """Classify the current chart by matching prior return-shape windows.
+
+    Returns BUY, SELL, or HOLD. Analog windows must be historical (never overlap
+    the current window); the median forward return of the closest shapes drives
+    the decision. A short-term momentum check prevents buying a falling chart.
+    """
+    clean = [float(p) for p in prices if isinstance(p, (int, float)) and p > 0]
+    if len(clean) < 30:
+        return {"signal": "HOLD", "reason": "building_chart_history", "matches": 0}
+    returns = [math.log(clean[i] / clean[i - 1]) for i in range(1, len(clean))]
+    current = returns[-lookback:]
+    current_scale = max(sum(abs(x) for x in current) / len(current), 1e-9)
+    current_shape = [x / current_scale for x in current]
+    candidates = []
+    # Candidate shape must have a complete forward horizon before the live window.
+    last_start = len(returns) - lookback - horizon
+    for start in range(0, last_start + 1):
+        window = returns[start:start + lookback]
+        scale = max(sum(abs(x) for x in window) / len(window), 1e-9)
+        shape = [x / scale for x in window]
+        distance = math.sqrt(sum((a - b) ** 2 for a, b in zip(current_shape, shape)) / lookback)
+        future = sum(returns[start + lookback:start + lookback + horizon])
+        candidates.append((distance, future))
+    candidates.sort(key=lambda item: item[0])
+    nearest = candidates[:neighbors]
+    if len(nearest) < 3 or nearest[0][0] > 1.35:
+        return {"signal": "HOLD", "reason": "no_reliable_pattern_match", "matches": len(nearest)}
+    outcomes = sorted(item[1] for item in nearest)
+    median_forward = outcomes[len(outcomes) // 2]
+    short_trend = sum(returns[-3:]) / 3
+    # These are model confidence thresholds, not fixed trade profit targets.
+    if median_forward > 0.0015 and short_trend > 0:
+        signal = "BUY"
+    elif median_forward < -0.0015 or short_trend < -0.002:
+        signal = "SELL"
+    else:
+        signal = "HOLD"
+    return {"signal": signal, "reason": "historical_pattern_match",
+            "matches": len(nearest), "median_forward_return": median_forward,
+            "short_trend": short_trend, "best_match_distance": nearest[0][0]}
+
+
+def _record_chart_price(state, mint, price, now=None):
+    now = int(time.time()) if now is None else int(now)
+    histories = state.setdefault("chart_history", {})
+    samples = histories.setdefault(mint, [])
     if samples and now - int(samples[-1]["at"]) < MOMENTUM_SAMPLE_SPACING_SECONDS:
-        return False
-    samples.append({"at": now, "price": float(price_proxy)})
-    samples[:] = samples[-MOMENTUM_SAMPLES_REQUIRED:]
-    # Retain the BTC momentum samples between scans.
+        return samples
+    samples.append({"at": now, "price": float(price)})
+    samples[:] = samples[-1000:]
+    return samples
+
+
+def _momentum_confirmed(state, mint, price_proxy):
+    samples = _record_chart_price(state, mint, price_proxy)
     _save_state(state)
-    if len(samples) < MOMENTUM_SAMPLES_REQUIRED:
-        return False
-    # price_proxy is USD per token, so it falls as the token price rises.
-    # Confirm upward momentum using a lower proxy.
-    return all(float(samples[i]["price"]) < float(samples[i - 1]["price"])
-               for i in range(1, len(samples)))
+    signal = _chart_pattern_signal([item["price"] for item in samples])
+    print("CHART PATTERN ENTRY CHECK:", signal, flush=True)
+    return signal["signal"] == "BUY"
 
 def _clear_verified_stale_paper_position(state, position):
     """Clear only a paper record proven unrelated to any live wallet holding."""
@@ -256,10 +302,19 @@ def scan_once():
             value = int(quote.get("outAmount", "0"))
             if value <= 0 or not quote.get("routePlan"):
                 return {"position_open": True, "exit": False, "reason": "sell_quote_unavailable"}
-            target = int(position["entry_lamports"] * TAKE_PROFIT_MULTIPLE)
+            # Convert the current sell quote to USD/token so entry and exit
+            # chart samples use the same unit even when SOL/USD moves.
+            sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
+            sol_usd_units = int(sol_usd_quote.get("outAmount", "0"))
+            if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
+                return {"position_open": True, "exit": False, "reason": "sol_usd_quote_unavailable"}
+            token_price_usd = (value / LAMPORTS_PER_SOL) * (sol_usd_units / USDC_UNITS) / max(1, int(position["token_amount_raw"]))
+            chart_samples = _record_chart_price(state, position["mint"], token_price_usd)
+            _save_state(state)
+            chart_signal = _chart_pattern_signal([item["price"] for item in chart_samples])
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
-            exit_reason = ("take_profit_0_1_percent" if value >= target else
-                           "stop_loss_15_percent" if value <= stop else None)
+            exit_reason = ("emergency_stop_loss_15_percent" if value <= stop else
+                           "chart_pattern_reversal" if chart_signal["signal"] == "SELL" else None)
             if exit_reason:
                 if position.get("live"):
                     result = live_sell(position["mint"], "established-sell:" + position["mint"] + ":" + str(position.get("opened_at", 0)))
@@ -280,7 +335,7 @@ def scan_once():
                 return {"position_open": False, "exit": True,
                         "reason": exit_reason, "pnl_lamports": pnl}
             print("ESTABLISHED COIN POSITION:", position["symbol"],
-                  "current_value_lamports=", value, "take_profit_lamports=", target, "stop_lamports=", stop, flush=True)
+                  "current_value_lamports=", value, "chart_signal=", chart_signal, "emergency_stop_lamports=", stop, flush=True)
             return {"position_open": True, "exit": False, "reason": "holding"}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
@@ -325,7 +380,7 @@ def scan_once():
                       "signature=", live_result["signature"], flush=True)
             else:
                 print("ESTABLISHED COIN PAPER ENTRY:", coin["symbol"],
-                      "exit_rule=0.10_percent_profit", flush=True)
+                      "entry_rule=historical_chart_pattern", flush=True)
             return {"position_open": True, "entry": True, "symbol": coin["symbol"]}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, LiveExecutionError) as exc:
             print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin["symbol"],
