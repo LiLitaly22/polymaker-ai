@@ -463,10 +463,14 @@ def _publish_dynamic_live_allowlist(candidates, now=None):
         except (KeyError, TypeError, ValueError):
             continue
     path = Path(os.environ.get("POLYMAKER_ESTABLISHED_LIVE_ALLOWLIST_PATH", "/data/established_coin_live_allowlist.json"))
-    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps({"observed_at": observed_at, "candidates": verified}, separators=(",", ":"), sort_keys=True), encoding="utf-8")
-    os.replace(temporary, path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps({"observed_at": observed_at, "candidates": verified}, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as exc:
+        print("DYNAMIC ESTABLISHED LIVE ALLOWLIST WRITE FAILED:", type(exc).__name__, flush=True)
+        return 0
     return len(verified)
 
 def _candle_bundle(mint, pool_address=None):
