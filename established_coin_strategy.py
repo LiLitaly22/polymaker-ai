@@ -408,11 +408,30 @@ def _trade_flow_signal(mint, now=None):
         return {"signal": "HOLD", "reason": "market_flow_unavailable"}
 
 
+def _record_trade_flow(state, mint, flow, now=None):
+    """Persist timestamped market-flow snapshots for later walk-forward review."""
+    now = int(time.time()) if now is None else int(now)
+    histories = state.setdefault("trade_flow_history", {})
+    samples = histories.setdefault(mint, [])
+    if samples and now - int(samples[-1]["at"]) < 10:
+        return samples
+    row = {"at": now}
+    for key in ("signal", "reason", "pair_address", "liquidity_usd",
+                "buys_m5", "sells_m5", "total_m5", "buy_ratio",
+                "response_age_seconds"):
+        if key in flow:
+            row[key] = flow[key]
+    samples.append(row)
+    samples[:] = samples[-2000:]
+    return samples
+
+
 def _momentum_confirmed(state, mint, price_proxy):
     samples = _record_chart_price(state, mint, price_proxy)
     chart_signal = _chart_pattern_signal([item["price"] for item in samples])
     flow_signal = _trade_flow_signal(mint)
     state.setdefault("trade_flow", {})[mint] = flow_signal
+    _record_trade_flow(state, mint, flow_signal)
     _save_state(state)
     print("CHART PATTERN ENTRY CHECK:", chart_signal, flush=True)
     print("ACTUAL MARKET BUY/SELL FLOW CHECK:", flow_signal, flush=True)
@@ -501,6 +520,7 @@ def scan_once():
             chart_signal = _chart_pattern_signal([item["price"] for item in chart_samples])
             flow_signal = _trade_flow_signal(position["mint"])
             state.setdefault("trade_flow", {})[position["mint"]] = flow_signal
+            _record_trade_flow(state, position["mint"], flow_signal)
             _save_state(state)
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
             emergency_exit = value <= stop
