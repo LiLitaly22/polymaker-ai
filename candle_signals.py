@@ -5,6 +5,7 @@ candles are discarded; stale or insufficient history raises and must HOLD.
 """
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any
@@ -66,8 +67,11 @@ def fetch_closed_candles(pool_address: str, token_mint: str, interval: str,
             timestamp, open_, high, low, close, volume = map(float, row[:6])
         except (TypeError, ValueError):
             continue
-        if (timestamp <= 0 or close <= 0 or open_ <= 0 or high <= 0 or low <= 0
-                or volume < 0 or timestamp + seconds > observed_now):
+        if (not all(math.isfinite(value) for value in
+                    (timestamp, open_, high, low, close, volume))
+                or timestamp <= 0 or close <= 0 or open_ <= 0 or high <= 0 or low <= 0
+                or high < max(open_, close) or low > min(open_, close)
+                or high < low or volume < 0 or timestamp + seconds > observed_now):
             continue
         candles.append({"timestamp": timestamp, "open": open_, "high": high,
                         "low": low, "close": close, "volume": volume})
