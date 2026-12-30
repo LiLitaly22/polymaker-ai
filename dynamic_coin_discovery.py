@@ -20,7 +20,6 @@ GECKO_TRENDING_URL = "https://api.geckoterminal.com/api/v2/networks/solana/trend
 CACHE_TTL_SECONDS = 120
 _CACHE_AT = 0.0
 _CACHE: list[dict[str, Any]] = []
-_GECKO_POOL_BY_MINT: dict[str, str] = {}
 TOKENS_URL = "https://api.dexscreener.com/tokens/v1/solana/"
 MIN_MARKET_CAP_USD = 500_000
 MIN_LIQUIDITY_USD = 100_000
@@ -65,7 +64,6 @@ def _fetch_gecko_mints() -> list[str]:
     """Collect token mints from volume-ranked and 5m-trending Solana pools."""
     found: list[str] = []
     seen: set[str] = set()
-    _GECKO_POOL_BY_MINT.clear()
     for url, params in (
         (GECKO_TOP_URL, {"sort": "h24_volume_usd_desc"}),
         (GECKO_TRENDING_URL, {"duration": "5m"}),
@@ -83,13 +81,9 @@ def _fetch_gecko_mints() -> list[str]:
                 relationships = row.get("relationships") or {}
                 base_rel = ((relationships.get("base_token") or {}).get("data") or {})
                 mint = attrs.get("base_token_address") or str(base_rel.get("id") or "").removeprefix("solana_")
-                if isinstance(mint, str) and mint:
-                    pool_id = str(row.get("id") or "").removeprefix("solana_")
-                    if pool_id:
-                        _GECKO_POOL_BY_MINT.setdefault(mint, pool_id)
-                    if mint not in seen:
-                        seen.add(mint)
-                        found.append(mint)
+                if isinstance(mint, str) and mint and mint not in seen:
+                    seen.add(mint)
+                    found.append(mint)
     return found
 
 
@@ -173,7 +167,7 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
                 "price_change_5m_pct": _number((pair.get("priceChange") or {}).get("m5")) or 0.0,
                 "price_change_1h_pct": _number((pair.get("priceChange") or {}).get("h1")) or 0.0,
                 "pool_age_days": round(pool_age / 86400.0, 1),
-                "pair_address": _GECKO_POOL_BY_MINT.get(mint) or pair.get("pairAddress"),
+                "pair_address": pair.get("pairAddress"),
                 "dex_id": pair.get("dexId"),
                 "source": "dexscreener",
             }
