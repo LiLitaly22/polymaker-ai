@@ -18,6 +18,10 @@ WEIGHTS = {
 MIN_CANDLES = 30
 
 
+class MovementDataError(ValueError):
+    """Raised when completed candle data cannot support a movement score."""
+
+
 def _finite(value: Any, default: float = 0.0) -> float:
     try:
         number = float(value)
