@@ -116,7 +116,7 @@ def _sol_usd_quote():
         cached = _SOL_USD_CACHE.get("quote")
         if cached is not None and now - float(_SOL_USD_CACHE.get("at", 0)) < 30.0:
             return cached
-        quote = _sol_usd_quote()
+        quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
         _SOL_USD_CACHE.update({"at": time.monotonic(), "quote": quote})
         return quote
 
