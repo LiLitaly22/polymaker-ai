@@ -68,7 +68,7 @@ def _fetch_gecko_mints() -> list[str]:
         (GECKO_TOP_URL, {"sort": "h24_volume_usd_desc"}),
         (GECKO_TRENDING_URL, {"duration": "5m"}),
     ):
-        for page in range(1, 6):
+        for page in range(1, 3):
             response = _SESSION.get(url, params={**params, "page": page}, timeout=TIMEOUT,
                                     headers={"Accept": "application/json"})
             response.raise_for_status()
@@ -99,7 +99,7 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
     """
     global _CACHE_AT, _CACHE
     now = time.time() if now is None else float(now)
-    if now - _CACHE_AT < CACHE_TTL_SECONDS and _CACHE:
+    if _CACHE_AT and now - _CACHE_AT < CACHE_TTL_SECONDS:
         return list(_CACHE)
     source_errors: list[Exception] = []
     mints: list[str] = []
