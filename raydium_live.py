@@ -300,17 +300,22 @@ def reconcile_entry_accounting(state=None):
     if (position.get("accounting_status") == "confirmed"
             and position.get("entry_net_cashflow_lamports") is not None):
         return True
-    wallet_address = str(_wallet_keypair().pubkey())
-    record_confirmed_transaction(state, signature, wallet_address, mint, "buy")
-    repaired = (position.get("accounting_status") == "confirmed"
-                and position.get("entry_net_cashflow_lamports") is not None)
-    if repaired:
-        _save(state)
-        print("LIVE ENTRY ACCOUNTING RECONCILED FROM CONFIRMED SIGNATURE:",
-              "mint=", mint, "signature=", signature,
-              "network_fee_lamports=", position["entry_network_fee_lamports"],
-              flush=True)
-    return repaired
+    try:
+        wallet_address = str(_wallet_keypair().pubkey())
+        record_confirmed_transaction(state, signature, wallet_address, mint, "buy")
+        repaired = (position.get("accounting_status") == "confirmed"
+                    and position.get("entry_net_cashflow_lamports") is not None)
+        if repaired:
+            _save(state)
+            print("LIVE ENTRY ACCOUNTING RECONCILED FROM CONFIRMED SIGNATURE:",
+                  "mint=", mint, "signature=", signature,
+                  "network_fee_lamports=", position["entry_network_fee_lamports"],
+                  flush=True)
+        return repaired
+    except LiveExecutionError as exc:
+        print("LIVE ENTRY ACCOUNTING RECONCILIATION DEFERRED:",
+              type(exc).__name__, flush=True)
+        return False
 
 def _execute_order(order, signer, idempotency_key, action, mint, amount_raw):
     transaction_b64 = order.get("transaction")
