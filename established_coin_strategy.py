@@ -568,8 +568,10 @@ def _rank_movement_candidates(candidates, state):
         try:
             bundle = _candle_bundle(mint, coin.get("pair_address"))
             movement = bundle["movement"]
+            flow_confirmed = bundle.get("market_flow", {}).get("signal") == "BUY"
             chart_ok = (bundle["1m"]["signal"] == "BUY"
-                        and bundle["5m"]["signal"] != "SELL")
+                        and bundle["5m"]["signal"] != "SELL"
+                        and flow_confirmed)
             row = dict(coin)
             row["movement"] = movement
             row["chart_confirmed"] = chart_ok
@@ -579,6 +581,8 @@ def _rank_movement_candidates(candidates, state):
                 "symbol": row.get("symbol", mint[:8]),
                 "score": movement["score"],
                 "chart_confirmed": chart_ok,
+                "flow_confirmed": flow_confirmed,
+                "flow_reason": bundle.get("market_flow", {}).get("reason", "market_flow_missing"),
                 "warnings": movement["warnings"],
             })
         except (requests.RequestException, ValueError, TypeError,
@@ -609,7 +613,10 @@ def _momentum_confirmed(state, mint, price_proxy=None, pool_address=None):
     state.setdefault("candle_signals", {})[mint] = signals
     _save_state(state)
     print("ESTABLISHED COIN 1M/5M CANDLE CHECK:", signals, flush=True)
-    return signals["1m"]["signal"] == "BUY" and signals["5m"]["signal"] != "SELL"
+    flow_confirmed = signals.get("market_flow", {}).get("signal") == "BUY"
+    return (signals["1m"]["signal"] == "BUY"
+            and signals["5m"]["signal"] != "SELL"
+            and flow_confirmed)
 
 
 def _clear_verified_stale_paper_position(state, position):
