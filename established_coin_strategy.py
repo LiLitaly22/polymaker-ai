@@ -632,7 +632,12 @@ def scan_once():
                   "5m=", signals["5m"]["signal"], "emergency_stop_lamports=", stop, flush=True)
             return {"position_open": True, "exit": False, "reason": "holding"}
         except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, candle_signals.CandleDataError) as exc:
-            print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
+            response = getattr(exc, "response", None)
+            http_status = getattr(response, "status_code", None)
+            retry_after = getattr(response, "headers", {}).get("Retry-After") if response is not None else None
+            print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:",
+                  type(exc).__name__, "http_status=", http_status,
+                  "retry_after=", retry_after, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
     # Broad established-coin discovery; live mints must pass the fresh metrics allowlist.
