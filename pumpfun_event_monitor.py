@@ -80,13 +80,17 @@ class PumpFunEventMonitor:
         if tx_type == "create":
             # Subscribe before invoking the buy handler to minimize the window
             # in which a creator sale could be missed after a confirmed entry.
-            if _valid_address(creator) and creator not in subscribed_creators:
+            # Track ownership of this temporary subscription: another launch by
+            # an already-monitored creator must never cancel the active position's
+            # creator-exit subscription when that second launch is rejected.
+            newly_subscribed = _valid_address(creator) and creator not in subscribed_creators
+            if newly_subscribed:
                 await self._send(websocket, "subscribeAccountTrade", creator)
                 subscribed_creators.add(creator)
             outcome = self.event_handler(event)
             if outcome == "live_bought":
                 self._set_status(active_mint=mint, active_creator=creator)
-            elif creator in subscribed_creators:
+            elif newly_subscribed:
                 await self._send(websocket, "unsubscribeAccountTrade", creator)
                 subscribed_creators.discard(creator)
             return outcome
