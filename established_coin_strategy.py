@@ -643,7 +643,8 @@ def scan_once():
     for item in ESTABLISHED_COINS:
         merged.setdefault(item["mint"], dict(item))
     candidates = sorted(merged.values(), key=lambda item: (
-        abs(float(item.get("price_change_5m_pct", 0) or 0)),
+        abs(float(item.get("price_change_5m_pct", 0) or 0)) * 0.65
+        + abs(float(item.get("price_change_1h_pct", 0) or 0)) * 0.35,
         float(item.get("volume_1h_usd", 0) or 0)), reverse=True)
     if not candidates:
         return {"position_open": False, "entry": False, "reason": "no_established_candidates"}
