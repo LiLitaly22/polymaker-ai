@@ -282,6 +282,80 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
 
 
 
+    def test_chart_buy_alone_cannot_enter_without_market_buy_pressure(self):
+        state = {}
+        with patch.object(strategy, "_chart_pattern_signal",
+                          return_value={"signal": "BUY"}), \
+             patch.object(strategy, "_trade_flow_signal",
+                          return_value={"signal": "HOLD", "reason": "stale_market_flow_data"}), \
+             patch.object(strategy, "_save_state"):
+            self.assertFalse(strategy._momentum_confirmed(
+                state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0
+            ))
+
+    def test_normal_chart_exit_requires_actual_market_sell_pressure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            mint = strategy.ESTABLISHED_COINS[0]["mint"]
+            state = {
+                "position": {"symbol": "cbBTC", "mint": mint,
+                             "token_amount_raw": 1000, "entry_lamports": 1_000_000,
+                             "live": False, "opened_at": 1},
+                "cursor": 0, "history": [],
+                "chart_history": {mint: [
+                    {"at": i * 5, "price": 10.0} for i in range(30)
+                ]},
+            }
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(state, handle)
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy, "_quote", side_effect=[
+                     {"outAmount": "1200000", "routePlan": [{}]},
+                     {"outAmount": "100000000", "routePlan": [{}]},
+                 ]), \
+                 patch.object(strategy, "_chart_pattern_signal",
+                              return_value={"signal": "SELL"}), \
+                 patch.object(strategy, "_trade_flow_signal",
+                              return_value={"signal": "HOLD", "reason": "no_clear_transaction_dominance"}), \
+                 patch.object(strategy, "_net_profit_gate",
+                              return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
+                result = strategy.scan_once()
+            self.assertTrue(result["position_open"])
+            self.assertFalse(result["exit"])
+            self.assertEqual(result["reason"], "holding")
+
+    def test_emergency_stop_loss_overrides_missing_market_flow_and_profit_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            mint = strategy.ESTABLISHED_COINS[0]["mint"]
+            state = {
+                "position": {"symbol": "cbBTC", "mint": mint,
+                             "token_amount_raw": 1000, "entry_lamports": 1_000_000,
+                             "live": False, "opened_at": 1},
+                "cursor": 0, "history": [],
+                "chart_history": {mint: [
+                    {"at": i * 5, "price": 10.0} for i in range(30)
+                ]},
+            }
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(state, handle)
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy, "_quote", side_effect=[
+                     {"outAmount": "800000", "routePlan": [{}]},
+                     {"outAmount": "100000000", "routePlan": [{}]},
+                 ]), \
+                 patch.object(strategy, "_trade_flow_signal",
+                              return_value={"signal": "HOLD", "reason": "market_flow_unavailable"}), \
+                 patch.object(strategy, "_net_profit_gate",
+                              return_value={"eligible": False, "reason": "fees_not_covered"}):
+                result = strategy.scan_once()
+            self.assertTrue(result["exit"])
+            self.assertEqual(result["reason"], "emergency_stop_loss_15_percent")
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
