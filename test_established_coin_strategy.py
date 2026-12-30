@@ -43,6 +43,27 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         finally:
             strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL = old_last, old_until
 
+    def test_jupiter_429_honors_absolute_rate_limit_reset_header(self):
+        old_last, old_until = strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL
+        response = Mock(status_code=429, headers={
+            "x-ratelimit-reset": "1600", "Retry-After": "0"
+        })
+        response.raise_for_status.side_effect = strategy.requests.HTTPError(response=response)
+        try:
+            strategy._LAST_REQUEST = 0.0
+            strategy._RATE_LIMIT_UNTIL = 0.0
+            with patch.object(strategy._SESSION, "get", return_value=response), \\
+                 patch.object(strategy, "_headers", return_value={}), \\
+                 patch.object(strategy.time, "monotonic", return_value=100.0), \\
+                 patch.object(strategy.time, "time", return_value=1000.0), \\
+                 patch.object(strategy.time, "sleep") as sleep:
+                with self.assertRaises(strategy.requests.HTTPError):
+                    strategy._quote(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
+                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 700.0)
+                sleep.assert_not_called()
+        finally:
+            strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL = old_last, old_until
+
     def test_safe_http_error_hint_classifies_jupiter_firewall_rate_limit(self):
         response = Mock(status_code=429, text="Too many requests")
         error = strategy.requests.HTTPError(response=response)
