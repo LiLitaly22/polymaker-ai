@@ -62,27 +62,47 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             state = json.load(open(path, encoding="utf-8"))
             self.assertIn(state["position"]["mint"], [c["mint"] for c in strategy.ESTABLISHED_COINS])
 
-    def test_take_profit_exit_does_not_depend_on_creator_activity(self):
+    def test_fixed_take_profit_no_longer_triggers_exit(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
+            mint = strategy.ESTABLISHED_COINS[0]["mint"]
             state = {
-                "position": {"symbol": "cbBTC", "mint": strategy.ESTABLISHED_COINS[0]["mint"],
+                "position": {"symbol": "cbBTC", "mint": mint,
                              "token_amount_raw": 1000, "entry_lamports": 1000000,
                              "live": False},
                 "cursor": 0, "history": [],
+                "chart_history": {mint: [
+                    {"at": i * 5, "price": 10.0} for i in range(30)
+                ]},
             }
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(state, f)
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
-                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_quote", return_value={
-                     "outAmount": "1001000", "routePlan": [{}],
-                 }):
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \\
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \\
+                 patch.object(strategy, "_quote", side_effect=[
+                     {"outAmount": "1001000", "routePlan": [{}]},
+                     {"outAmount": "100000000", "routePlan": [{}]},
+                 ]):
                 result = strategy.scan_once()
-            self.assertEqual(result["reason"], "take_profit_0_1_percent")
+            self.assertTrue(result["position_open"])
+            self.assertFalse(result["exit"])
+            self.assertEqual(result["reason"], "holding")
             saved = json.load(open(path, encoding="utf-8"))
-            self.assertIsNone(saved["position"])
-            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_0_1_percent")
+            self.assertIsNotNone(saved["position"])
+
+    def test_chart_signal_waits_for_enough_history(self):
+        result = strategy._chart_pattern_signal([1.0, 1.01, 1.02, 1.03])
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "building_chart_history")
+
+    def test_chart_history_samples_are_time_spaced(self):
+        state = {}
+        strategy._record_chart_price(state, "mint", 10.0, now=100)
+        strategy._record_chart_price(state, "mint", 11.0, now=102)
+        strategy._record_chart_price(state, "mint", 12.0, now=106)
+        samples = state["chart_history"]["mint"]
+        self.assertEqual([item["price"] for item in samples], [10.0, 12.0])
+
 
 
 if __name__ == "__main__":
