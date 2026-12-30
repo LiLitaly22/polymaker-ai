@@ -2,7 +2,9 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from datetime import datetime, timezone
+from email.utils import format_datetime
+from unittest.mock import Mock, patch
 
 import established_coin_strategy as strategy
 
@@ -62,27 +64,313 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             state = json.load(open(path, encoding="utf-8"))
             self.assertIn(state["position"]["mint"], [c["mint"] for c in strategy.ESTABLISHED_COINS])
 
-    def test_take_profit_exit_does_not_depend_on_creator_activity(self):
+    def test_fixed_take_profit_no_longer_triggers_exit(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
+            mint = strategy.ESTABLISHED_COINS[0]["mint"]
             state = {
-                "position": {"symbol": "cbBTC", "mint": strategy.ESTABLISHED_COINS[0]["mint"],
+                "position": {"symbol": "cbBTC", "mint": mint,
                              "token_amount_raw": 1000, "entry_lamports": 1000000,
                              "live": False},
                 "cursor": 0, "history": [],
+                "chart_history": {mint: [
+                    {"at": i * 5, "price": 10.0} for i in range(30)
+                ]},
             }
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(state, f)
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_quote", return_value={
-                     "outAmount": "1001000", "routePlan": [{}],
-                 }):
+                 patch.object(strategy, "_quote", side_effect=[
+                     {"outAmount": "1001000", "routePlan": [{}]},
+                     {"outAmount": "100000000", "routePlan": [{}]},
+                 ]):
                 result = strategy.scan_once()
-            self.assertEqual(result["reason"], "take_profit_0_1_percent")
+            self.assertTrue(result["position_open"])
+            self.assertFalse(result["exit"])
+            self.assertEqual(result["reason"], "holding")
             saved = json.load(open(path, encoding="utf-8"))
-            self.assertIsNone(saved["position"])
-            self.assertEqual(saved["history"][-1]["exit_reason"], "take_profit_0_1_percent")
+            self.assertIsNotNone(saved["position"])
+
+    def test_fee_aware_profit_gate_includes_paper_entry_and_exit_fees(self):
+        position = {"mint": "mint", "entry_lamports": 1_000_000, "live": False}
+        below = strategy._net_profit_gate(position, 1_220_000, False)
+        above = strategy._net_profit_gate(position, 1_230_000, False)
+        self.assertFalse(below["eligible"])
+        self.assertTrue(above["eligible"])
+        self.assertEqual(below["entry_net_cashflow_lamports"], -1_100_000)
+        self.assertEqual(below["projected_exit_net_lamports"], 1_120_000)
+
+    def test_live_profit_gate_requires_confirmed_entry_cashflow(self):
+        position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
+        with patch.object(strategy.live_adapter, "_state", return_value={
+            "position": {"mint": "mint", "accounting_status": "pending"}
+        }):
+            result = strategy._net_profit_gate(position, 2_000_000, True)
+        self.assertFalse(result["eligible"])
+        self.assertEqual(result["reason"], "confirmed_entry_fee_accounting_unavailable")
+
+    def test_live_profit_gate_uses_confirmed_net_entry_cashflow(self):
+        position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
+        with patch.object(strategy.live_adapter, "_state", return_value={
+            "position": {"mint": "mint", "accounting_status": "confirmed",
+                         "entry_net_cashflow_lamports": -1_050_000}
+        }):
+            result = strategy._net_profit_gate(position, 1_180_000, True)
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["projected_net_profit_lamports"], 30_000)
+
+    def test_chart_signal_waits_for_enough_history(self):
+        result = strategy._chart_pattern_signal([1.0, 1.01, 1.02, 1.03])
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "building_chart_history")
+
+    def test_chart_rhythm_detects_repeating_dip_and_rebound_cycle(self):
+        prices = [100, 102, 105, 103, 100, 98, 100, 103, 106, 103,
+                  100, 98, 101, 104, 107, 104, 101, 99, 102, 105,
+                  108, 105, 102, 100, 103, 106, 109, 106, 103, 101]
+        rhythm = strategy._chart_rhythm_features(prices)
+        self.assertGreaterEqual(rhythm["swings"], 4)
+        self.assertIsNotNone(rhythm["cycle_samples"])
+        self.assertIsNotNone(rhythm["dip_pct"])
+        self.assertIsNotNone(rhythm["rally_pct"])
+
+    def test_chart_signal_includes_rhythm_context(self):
+        result = strategy._chart_pattern_signal([1.0 + i * 0.001 for i in range(35)])
+        self.assertIn("rhythm", result)
+        self.assertIn("phase", result["rhythm"])
+
+    def test_chart_pattern_detects_historical_upturn(self):
+        import math
+        returns = []
+        for _ in range(10):
+            returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+            returns += [0.003, 0.002, 0.002]
+        returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+        prices = [1.0]
+        for change in returns:
+            prices.append(prices[-1] * math.exp(change))
+        self.assertEqual(strategy._chart_pattern_signal(prices)["signal"], "BUY")
+
+    def test_chart_pattern_detects_historical_downturn(self):
+        import math
+        returns = []
+        for _ in range(10):
+            returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+            returns += [-0.003, -0.002, -0.002]
+        returns += [0.001, -0.001, 0.002, -0.001, 0.001, 0.001]
+        prices = [1.0]
+        for change in returns:
+            prices.append(prices[-1] * math.exp(change))
+        self.assertEqual(strategy._chart_pattern_signal(prices)["signal"], "SELL")
+
+    def test_chart_history_samples_are_time_spaced(self):
+        state = {}
+        strategy._record_chart_price(state, "mint", 10.0, now=100)
+        strategy._record_chart_price(state, "mint", 11.0, now=102)
+        strategy._record_chart_price(state, "mint", 12.0, now=106)
+        samples = state["chart_history"]["mint"]
+        self.assertEqual([item["price"] for item in samples], [10.0, 12.0])
+
+
+    def _mock_flow_response(self, payload, now=None, age="0"):
+        now = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
+        response = Mock()
+        response.headers = {"Date": format_datetime(now, usegmt=True), "Age": age}
+        response.json.return_value = payload
+        response.raise_for_status.return_value = None
+        return response
+
+    def test_trade_flow_uses_actual_m5_transactions_from_liquid_cb_btc_usdc_pool(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "pool-1",
+            "baseToken": {"address": mint},
+            "quoteToken": {"address": strategy.USDC_MINT},
+            "liquidity": {"usd": 1_000_000},
+            "txns": {"m5": {"buys": 8, "sells": 2}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "BUY")
+        self.assertEqual(result["buys_m5"], 8)
+        self.assertEqual(result["sells_m5"], 2)
+        self.assertEqual(result["pair_address"], "pool-1")
+
+    def test_trade_flow_reverses_counts_when_cb_btc_is_quote_token(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "pool-2",
+            "baseToken": {"address": strategy.USDC_MINT},
+            "quoteToken": {"address": mint},
+            "liquidity": {"usd": 500_000},
+            "txns": {"m5": {"buys": 1, "sells": 9}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "BUY")
+        self.assertEqual(result["buys_m5"], 9)
+        self.assertEqual(result["sells_m5"], 1)
+
+    def test_trade_flow_detects_sell_pressure(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "pool-3",
+            "baseToken": {"address": mint},
+            "quoteToken": {"address": strategy.USDC_MINT},
+            "liquidity": {"usd": 300_000},
+            "txns": {"m5": {"buys": 2, "sells": 8}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "SELL")
+
+    def test_trade_flow_fails_closed_when_server_timestamp_is_missing(self):
+        response = Mock()
+        response.headers = {"Age": "0"}
+        response.json.return_value = []
+        response.raise_for_status.return_value = None
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(strategy.ESTABLISHED_COINS[0]["mint"])
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "market_flow_timestamp_missing")
+
+    def test_trade_flow_fails_closed_when_response_is_stale(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        now = datetime.now(timezone.utc).timestamp()
+        old = datetime.fromtimestamp(now - 300, timezone.utc)
+        response = self._mock_flow_response([], now=old.timestamp())
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "stale_market_flow_data")
+
+    def test_trade_flow_fails_closed_for_low_liquidity_or_low_activity(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "thin-pool",
+            "baseToken": {"address": mint},
+            "quoteToken": {"address": strategy.USDC_MINT},
+            "liquidity": {"usd": 99_999},
+            "txns": {"m5": {"buys": 20, "sells": 1}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "no_liquid_cbbtc_usdc_pool")
+        payload[0]["liquidity"]["usd"] = 500_000
+        payload[0]["txns"]["m5"] = {"buys": 2, "sells": 2}
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "insufficient_recent_trade_count")
+
+    def test_trade_flow_api_failure_fails_closed(self):
+        with patch.object(strategy._FLOW_SESSION, "get", side_effect=strategy.requests.Timeout):
+            result = strategy._trade_flow_signal(strategy.ESTABLISHED_COINS[0]["mint"])
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "market_flow_unavailable")
+
+
+
+    def test_chart_buy_alone_cannot_enter_without_market_buy_pressure(self):
+        state = {}
+        with patch.object(strategy, "_chart_pattern_signal",
+                          return_value={"signal": "BUY"}), \
+             patch.object(strategy, "_trade_flow_signal",
+                          return_value={"signal": "HOLD", "reason": "stale_market_flow_data"}), \
+             patch.object(strategy, "_save_state"):
+            self.assertFalse(strategy._momentum_confirmed(
+                state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0
+            ))
+
+    def test_normal_chart_exit_requires_actual_market_sell_pressure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            mint = strategy.ESTABLISHED_COINS[0]["mint"]
+            state = {
+                "position": {"symbol": "cbBTC", "mint": mint,
+                             "token_amount_raw": 1000, "entry_lamports": 1_000_000,
+                             "live": False, "opened_at": 1},
+                "cursor": 0, "history": [],
+                "chart_history": {mint: [
+                    {"at": i * 5, "price": 10.0} for i in range(30)
+                ]},
+            }
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(state, handle)
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy, "_quote", side_effect=[
+                     {"outAmount": "1200000", "routePlan": [{}]},
+                     {"outAmount": "100000000", "routePlan": [{}]},
+                 ]), \
+                 patch.object(strategy, "_chart_pattern_signal",
+                              return_value={"signal": "SELL"}), \
+                 patch.object(strategy, "_trade_flow_signal",
+                              return_value={"signal": "HOLD", "reason": "no_clear_transaction_dominance"}), \
+                 patch.object(strategy, "_net_profit_gate",
+                              return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
+                result = strategy.scan_once()
+            self.assertTrue(result["position_open"])
+            self.assertFalse(result["exit"])
+            self.assertEqual(result["reason"], "holding")
+
+    def test_emergency_stop_loss_overrides_missing_market_flow_and_profit_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            mint = strategy.ESTABLISHED_COINS[0]["mint"]
+            state = {
+                "position": {"symbol": "cbBTC", "mint": mint,
+                             "token_amount_raw": 1000, "entry_lamports": 1_000_000,
+                             "live": False, "opened_at": 1},
+                "cursor": 0, "history": [],
+                "chart_history": {mint: [
+                    {"at": i * 5, "price": 10.0} for i in range(30)
+                ]},
+            }
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(state, handle)
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy, "_quote", side_effect=[
+                     {"outAmount": "800000", "routePlan": [{}]},
+                     {"outAmount": "100000000", "routePlan": [{}]},
+                 ]), \
+                 patch.object(strategy, "_trade_flow_signal",
+                              return_value={"signal": "HOLD", "reason": "market_flow_unavailable"}), \
+                 patch.object(strategy, "_net_profit_gate",
+                              return_value={"eligible": False, "reason": "fees_not_covered"}):
+                result = strategy.scan_once()
+            self.assertTrue(result["exit"])
+            self.assertEqual(result["reason"], "emergency_stop_loss_15_percent")
+
+
+
+    def test_trade_flow_snapshots_are_timestamped_and_rate_spaced(self):
+        state = {}
+        first = {"signal": "BUY", "reason": "buy_transactions_dominant",
+                 "buys_m5": 8, "sells_m5": 2, "buy_ratio": 0.8}
+        strategy._record_trade_flow(state, "mint", first, now=100)
+        strategy._record_trade_flow(state, "mint", {"signal": "SELL"}, now=105)
+        strategy._record_trade_flow(state, "mint", {"signal": "SELL"}, now=111)
+        rows = state["trade_flow_history"]["mint"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["signal"], "BUY")
+        self.assertEqual(rows[0]["buys_m5"], 8)
+        self.assertEqual(rows[1]["signal"], "SELL")
+        self.assertEqual([row["at"] for row in rows], [100, 111])
+
+
 
 
 if __name__ == "__main__":

@@ -471,7 +471,7 @@ def run_forever():
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("BITCOIN ONLY: Coinbase cbBTC on Solana; 0.10% take-profit; live mode remains separately gated", flush=True)
+    print("BITCOIN ONLY: Coinbase cbBTC on Solana; adaptive historical chart-pattern entries/exits; live mode remains separately gated", flush=True)
     close_bonk_position_once()
     close_jup_position_once()
     reconcile_stale_jup_paper_position_once()
