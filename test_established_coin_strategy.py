@@ -360,6 +360,24 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                     state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"
                 ))
 
+    def test_two_of_three_independent_buy_signals_confirm_entry(self):
+        for one, five, flow, expected in (
+            ("BUY", "BUY", "HOLD", True),
+            ("BUY", "HOLD", "BUY", True),
+            ("HOLD", "BUY", "BUY", True),
+            ("BUY", "HOLD", "HOLD", False),
+            ("SELL", "BUY", "BUY", True),
+            ("SELL", "SELL", "BUY", False),
+        ):
+            bundle = {"1m": {"signal": one}, "5m": {"signal": five},
+                      "market_flow": {"signal": flow}}
+            self.assertEqual(strategy._signal_votes(bundle)["BUY"] >= 2, expected)
+
+    def test_two_of_three_sell_signals_are_counted_for_exit(self):
+        bundle = {"1m": {"signal": "SELL"}, "5m": {"signal": "HOLD"},
+                  "market_flow": {"signal": "SELL"}}
+        self.assertEqual(strategy._signal_votes(bundle)["SELL"], 2)
+
     def test_five_minute_sell_blocks_one_minute_buy(self):
         state = {}
         bundle = {"pool_address": "pool", "1m": {"signal": "BUY"}, "5m": {"signal": "SELL"},
