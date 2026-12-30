@@ -43,7 +43,7 @@ ESTIMATED_PAPER_ENTRY_NETWORK_FEE_LAMPORTS = 100_000
 STOP_LOSS_MULTIPLE = 0.85
 MOMENTUM_SAMPLES_REQUIRED = 2
 MOMENTUM_SAMPLE_SPACING_SECONDS = 5
-MAX_PRICE_IMPACT_PCT = 5.0
+MAX_PRICE_IMPACT_PCT = 7.5  # Broader Jupiter route tolerance; round-trip loss gate remains 15%.
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
 SCAN_INTERVAL_SECONDS = 5
 MAX_MOVEMENT_CANDIDATES = 12
@@ -93,7 +93,7 @@ def _quote(input_mint: str, output_mint: str, amount: int):
         response = _SESSION.get(
             JUPITER_ORDER_URL,
             params={"inputMint": input_mint, "outputMint": output_mint,
-                    "amount": str(int(amount)), "slippageBps": "500"},
+                    "amount": str(int(amount)), "slippageBps": "700"},
             headers=_headers(), timeout=15,
         )
         _LAST_REQUEST = time.monotonic()
