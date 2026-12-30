@@ -77,8 +77,8 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             }
             with open(path, "w", encoding="utf-8") as f:
                 json.dump(state, f)
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \\
-                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \\
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
                  patch.object(strategy, "_quote", side_effect=[
                      {"outAmount": "1001000", "routePlan": [{}]},
                      {"outAmount": "100000000", "routePlan": [{}]},
