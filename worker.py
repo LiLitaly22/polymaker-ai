@@ -212,7 +212,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             return
         wallet_status = raydium_live_readiness()
         bitquery_status = bitquery_monitor.status()
-        pumpfun_enabled = os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
+        pumpfun_enabled = pumpfun_live_mode_requested()
         if pumpfun_enabled:
             import pumpfun_live
             import pumpfun_event_monitor
@@ -372,6 +372,11 @@ def scan_once():
     process_opportunities(opportunities)
     print("WORKER CYCLE COMPLETE", flush=True)
     return len(opportunities)
+
+
+def pumpfun_live_mode_requested(env=None):
+    env = os.environ if env is None else env
+    return env.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
 
 def scan_interval_seconds(env=None):
