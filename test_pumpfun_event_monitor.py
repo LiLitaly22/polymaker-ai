@@ -86,6 +86,25 @@ class PumpFunEventMonitorTests(unittest.TestCase):
         self.assertEqual(monitor.status()["active_mint"], None)
         self.assertEqual(subscribed, set())
 
+    def test_rejected_second_launch_does_not_unsubscribe_active_creator(self):
+        websocket = FakeWebsocket()
+        monitor = PumpFunEventMonitor(
+            event_handler=lambda event: "slot_busy",
+            env={},
+        )
+        subscribed = {CREATOR}
+        monitor._set_status(active_mint=MINT, active_creator=CREATOR)
+        outcome = asyncio.run(monitor._handle_event(
+            websocket,
+            {"txType": "create", "mint": "2" + MINT[1:],
+             "traderPublicKey": CREATOR},
+            subscribed,
+        ))
+        self.assertEqual(outcome, "slot_busy")
+        self.assertEqual(websocket.sent, [])
+        self.assertIn(CREATOR, subscribed)
+        self.assertEqual(monitor.status()["active_mint"], MINT)
+
     def test_invalid_creator_is_not_subscribed(self):
         websocket = FakeWebsocket()
         monitor = PumpFunEventMonitor(event_handler=lambda event: "rejected", env={})
