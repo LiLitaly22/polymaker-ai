@@ -563,6 +563,32 @@ def _signal_votes(bundle):
         "HOLD": sum(signal not in ("BUY", "SELL") for signal in signals),
     }
 
+def _strong_buy_timeframes(bundle):
+    """Return chart timeframes with unusually clear historical-pattern BUY evidence.
+
+    Strength requires at least four close historical analogues, a close shape match,
+    a forward-return median at least twice the ordinary BUY threshold, and positive
+    recent trend. DEX transaction flow has no calibrated confidence field, so it
+    cannot be labeled STRONG by itself.
+    """
+    strong = []
+    for timeframe in ("1m", "5m"):
+        signal = bundle.get(timeframe, {})
+        if (signal.get("signal") == "BUY"
+                and int(signal.get("matches", 0) or 0) >= 4
+                and float(signal.get("best_match_distance", float("inf"))) <= 0.9
+                and float(signal.get("median_forward_return", 0) or 0) >= 0.003
+                and float(signal.get("short_trend", 0) or 0) > 0):
+            strong.append(timeframe)
+    return strong
+
+
+def _buy_entry_confirmed(bundle):
+    """Keep two-of-three voting and add a single independently strong chart BUY."""
+    votes = _signal_votes(bundle)
+    strong_timeframes = _strong_buy_timeframes(bundle)
+    return votes["BUY"] >= 2 or bool(strong_timeframes), strong_timeframes, votes
+
 
 def _rank_movement_candidates(candidates, state):
     """Score every discovered candidate and rank strongest first.
@@ -582,8 +608,8 @@ def _rank_movement_candidates(candidates, state):
         try:
             bundle = _candle_bundle(mint, coin.get("pair_address"))
             movement = bundle["movement"]
-            votes = _signal_votes(bundle)
-            chart_ok = votes["BUY"] >= 2
+            confirmed, strong_timeframes, votes = _buy_entry_confirmed(bundle)
+            chart_ok = confirmed
             row = dict(coin)
             row["movement"] = movement
             row["chart_confirmed"] = chart_ok
@@ -594,6 +620,7 @@ def _rank_movement_candidates(candidates, state):
                 "score": movement["score"],
                 "chart_confirmed": chart_ok,
                 "buy_votes": votes["BUY"],
+                "strong_buy_timeframes": strong_timeframes,
                 "sell_votes": votes["SELL"],
                 "signal_votes": votes,
                 "flow_reason": bundle.get("market_flow", {}).get("reason", "market_flow_missing"),
@@ -627,9 +654,10 @@ def _momentum_confirmed(state, mint, price_proxy=None, pool_address=None):
     state.setdefault("candle_signals", {})[mint] = signals
     _save_state(state)
     print("ESTABLISHED COIN 1M/5M CANDLE CHECK:", signals, flush=True)
-    votes = _signal_votes(signals)
-    print("ESTABLISHED COIN SIGNAL VOTE:", votes, flush=True)
-    return votes["BUY"] >= 2
+    confirmed, strong_timeframes, votes = _buy_entry_confirmed(signals)
+    print("ESTABLISHED COIN SIGNAL VOTE:", votes,
+          "strong_buy_timeframes=", strong_timeframes, flush=True)
+    return confirmed
 
 
 def _clear_verified_stale_paper_position(state, position):
