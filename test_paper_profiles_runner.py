@@ -42,8 +42,8 @@ class TwoPaperProfileTests(unittest.TestCase):
             self.assertTrue(Path(paths["dec30_profile"]).exists())
             self.assertEqual(first["trades"][0]["market_id"], second["trades"][0]["market_id"])
             self.assertAlmostEqual(first["cash"], second["cash"])
-            self.assertEqual(paper_trader.STATE_PATH, "unused-original.json")
             self.assertEqual(paper_trader.MAX_TRADE_BUDGET, 5.0)
+        self.assertEqual(paper_trader.STATE_PATH, "paper_state.json")
 
     def test_profile_ledgers_do_not_share_seen_market_history(self):
         with tempfile.TemporaryDirectory() as directory:
