@@ -48,16 +48,15 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         sol_usd = {"outAmount": "1750000000", "routePlan": [{}]}
         buy = {"outAmount": "100000", "routePlan": [{}]}
         sell = {"outAmount": "2600000", "routePlan": [{}], "priceImpactPct": "0.001"}
-        with patch.object(strategy, "_quote", side_effect=[sol_usd, buy, sell]) as quote:
+        with patch.object(strategy, "_sol_usd_quote", return_value=sol_usd), patch.object(strategy, "_quote", side_effect=[buy, sell]) as quote:
             result = strategy._screen_coin(strategy.ESTABLISHED_COINS[0])
         self.assertIsNotNone(result)
-        self.assertEqual(quote.call_count, 3)
-        self.assertEqual(quote.call_args_list[1].args[2], 2_857_142)
+        self.assertEqual(quote.call_count, 2)
+        self.assertEqual(quote.call_args_list[0].args[2], 2_857_142)
         self.assertAlmostEqual(result["price_proxy"], 0.00005)
 
     def test_candidate_rejected_when_sell_route_missing(self):
-        with patch.object(strategy, "_quote", side_effect=[
-            {"outAmount": "100000000", "routePlan": [{}]},
+        with patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_quote", side_effect=[
             {"outAmount": "100000", "routePlan": [{}]},
             {"outAmount": "0", "routePlan": []},
         ]):
@@ -113,10 +112,9 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                 json.dump(state, f)
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_quote", side_effect=[
-                     {"outAmount": "1001000", "routePlan": [{}]},
-                     {"outAmount": "100000000", "routePlan": [{}]},
-                 ]), patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
+                 patch.object(strategy, "_quote", return_value={"outAmount": "1001000", "routePlan": [{}]}),
+                 patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}),
+                 patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
                 result = strategy.scan_once()
             self.assertTrue(result["position_open"])
             self.assertFalse(result["exit"])
@@ -339,7 +337,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                 json.dump(state, handle)
             bundle = {"pool_address": "pool", "1m": {"signal": "SELL"}, "5m": {"signal": "SELL"},
                       "latest_1m_at": 100, "latest_5m_at": 100}
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", side_effect=[{"outAmount": "1200000", "routePlan": [{}]}, {"outAmount": "100000000", "routePlan": [{}]}]), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", return_value={"outAmount": "1200000", "routePlan": [{}]}), patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
                 result = strategy.scan_once()
             self.assertTrue(result["exit"])
             self.assertEqual(result["reason"], "1m_5m_bearish_reversal_net_profit")
