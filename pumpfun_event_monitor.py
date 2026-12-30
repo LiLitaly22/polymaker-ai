@@ -134,6 +134,8 @@ class PumpFunEventMonitor:
                     # Do not log event payloads, API keys, or wallet data.
                     self._set_status(last_error=type(error).__name__)
                     raise
+            if not self._stop.is_set():
+                raise ConnectionError("PumpPortal websocket closed")
 
     def run_forever(self):
         if self.env.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() != "true":
@@ -173,6 +175,24 @@ class PumpFunEventMonitor:
         return self._thread
 
 
+_MONITOR = None
+
+
 def start_monitor():
-    monitor = PumpFunEventMonitor()
-    return monitor.start()
+    global _MONITOR
+    if _MONITOR is None:
+        _MONITOR = PumpFunEventMonitor()
+    return _MONITOR.start()
+
+
+def monitor_status():
+    if _MONITOR is None:
+        return {
+            "enabled": os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true",
+            "connected": False,
+            "reconnects": 0,
+            "last_event_at": None,
+            "last_error": "monitor_not_started",
+            "subscriptions": 0,
+        }
+    return _MONITOR.status()
