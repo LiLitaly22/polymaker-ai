@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import subprocess
 import threading
@@ -66,10 +67,11 @@ def _dynamic_established_record(mint, now=None):
         for item in payload.get("candidates", []):
             if item.get("mint") != mint:
                 continue
-            if (float(item.get("pool_age_days", 0)) >= 30
-                    and float(item.get("market_cap_usd", 0)) >= 500_000
-                    and float(item.get("liquidity_usd", 0)) >= 100_000
-                    and float(item.get("volume_1h_usd", 0)) >= 25_000
+            metrics = [float(item.get(key, 0)) for key in
+                       ("pool_age_days", "market_cap_usd", "liquidity_usd", "volume_1h_usd")]
+            if (all(math.isfinite(value) for value in metrics)
+                    and metrics[0] >= 30 and metrics[1] >= 500_000
+                    and metrics[2] >= 100_000 and metrics[3] >= 25_000
                     and isinstance(item.get("pair_address"), str)
                     and 32 <= len(item["pair_address"]) <= 64):
                 return item
