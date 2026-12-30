@@ -100,7 +100,7 @@ def _quote(input_mint: str, output_mint: str, amount: int):
                 cooldown = float(retry_after)
             except (TypeError, ValueError):
                 cooldown = 15.0
-            _RATE_LIMIT_UNTIL = time.monotonic() + max(10.0, min(cooldown, 60.0))
+            _RATE_LIMIT_UNTIL = time.monotonic() + max(30.0, min(cooldown, 60.0))
         response.raise_for_status()
     payload = response.json()
     if (not isinstance(payload, dict) or payload.get("errorCode")
@@ -108,6 +108,20 @@ def _quote(input_mint: str, output_mint: str, amount: int):
         raise EstablishedStrategyError("Jupiter quote unavailable")
     return payload
 
+
+def _safe_http_error_hint(exc):
+    """Classify upstream HTTP errors without logging response bodies or secrets."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return "no_response"
+    if getattr(response, "status_code", None) == 429:
+        body = str(getattr(response, "text", "") or "").lower()
+        if "[api gateway]" in body:
+            return "api_gateway_rate_limit"
+        if "too many requests" in body:
+            return "firewall_rate_limit"
+        return "rate_limit_unspecified"
+    return "upstream_http_error"
 
 def _sol_usd_quote():
     """Cache the SOL/USD reference quote briefly; it need not be fetched per scan."""
@@ -660,6 +674,7 @@ def scan_once():
             retry_after = getattr(response, "headers", {}).get("Retry-After") if response is not None else None
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:",
                   type(exc).__name__, "http_status=", http_status,
+                  "http_hint=", _safe_http_error_hint(exc),
                   "retry_after=", retry_after, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
