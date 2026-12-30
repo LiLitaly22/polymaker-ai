@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import subprocess
 import threading
@@ -22,14 +23,14 @@ from solders.transaction import VersionedTransaction
 ORDER_URL = "https://api.jup.ag/swap/v2/order"
 EXECUTE_URL = "https://api.jup.ag/swap/v2/execute"
 SOL_MINT = "So11111111111111111111111111111111111111112"
-# The only tradable Solana asset is Coinbase Wrapped BTC (cbBTC).
+# cbBTC is the permanent fallback; additional Jupiter mints require a fresh verified allowlist.
 ESTABLISHED_MINTS = frozenset({
     "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
 })
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 LAMPORTS = 1_000_000_000
 USDC_UNITS = 1_000_000
-MAX_TRADE_USD = 3.50
+MAX_TRADE_USD = 5.00
 MAX_DAILY_SPEND_SOL = 0.10
 SOL_FEE_RESERVE = 0.02
 STATE_PATH = os.environ.get("RAYDIUM_LIVE_STATE_PATH", "/data/raydium_jupiter_live_state.json")
@@ -48,13 +49,48 @@ class LivePreSubmitError(LiveExecutionError):
 def _enabled():
     return os.environ.get("RAYDIUM_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
 
+DYNAMIC_ALLOWLIST_PATH = os.environ.get(
+    "POLYMAKER_ESTABLISHED_LIVE_ALLOWLIST_PATH",
+    "/data/established_coin_live_allowlist.json",
+)
+DYNAMIC_ALLOWLIST_MAX_AGE_SECONDS = 300
+
+
+def _dynamic_established_record(mint, now=None):
+    """Read a short-lived, metrics-verified mint allowlist written by the scanner."""
+    try:
+        payload = json.loads(Path(DYNAMIC_ALLOWLIST_PATH).read_text(encoding="utf-8"))
+        observed = float(payload.get("observed_at", 0))
+        current = time.time() if now is None else float(now)
+        if observed <= 0 or current < observed - 5 or current - observed > DYNAMIC_ALLOWLIST_MAX_AGE_SECONDS:
+            return None
+        for item in payload.get("candidates", []):
+            if item.get("mint") != mint:
+                continue
+            metrics = [float(item.get(key, 0)) for key in
+                       ("pool_age_days", "market_cap_usd", "liquidity_usd", "volume_1h_usd")]
+            if (all(math.isfinite(value) for value in metrics)
+                    and metrics[0] >= 30 and metrics[1] >= 500_000
+                    and metrics[2] >= 100_000 and metrics[3] >= 25_000
+                    and isinstance(item.get("pair_address"), str)
+                    and 32 <= len(item["pair_address"]) <= 64):
+                return item
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def _is_jupiter_mint(mint):
+    return mint in ESTABLISHED_MINTS or _dynamic_established_record(mint) is not None
+
+
 def _is_tradable_mint(mint):
     if not isinstance(mint, str) or not 32 <= len(mint) <= 44:
         return False
     alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
     if any(ch not in alphabet for ch in mint):
         return False
-    if mint in ESTABLISHED_MINTS:
+    if _is_jupiter_mint(mint):
         return True
     return os.environ.get("RAYDIUM_LAUNCHLAB_LIVE_ENABLED", "").strip().lower() == "true"
 
@@ -563,7 +599,7 @@ def buy(mint, idempotency_key, pool_id=None):
         raise LiveExecutionError("Raydium live trading is disabled")
     if not _is_tradable_mint(mint):
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
-    if mint not in ESTABLISHED_MINTS:
+    if not _is_jupiter_mint(mint):
         if not pool_id:
             raise LiveExecutionError("LaunchLab pool id is required for native live execution")
         return launchlab_buy(mint, pool_id, idempotency_key)
@@ -611,6 +647,7 @@ def buy(mint, idempotency_key, pool_id=None):
         state["position"] = {"mint": mint, "token_amount_raw": str(balance_raw),
                              "entry_sol": buy_sol, "entry_signature": result["signature"],
                              "opened_at": datetime.now(timezone.utc).isoformat(),
+                             "route_type": "jupiter",
                              "accounting_status": "pending"}
         _save(state)
         record_confirmed_transaction(state, result["signature"], address, mint, "buy")
@@ -625,13 +662,16 @@ def buy(mint, idempotency_key, pool_id=None):
 def sell(mint, idempotency_key, pool_id=None):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
-    if mint not in ESTABLISHED_MINTS:
+    tracked = _state(allow_pending=True).get("position")
+    tracked_jupiter_position = (
+        isinstance(tracked, dict) and tracked.get("mint") == mint
+        and tracked.get("route_type") == "jupiter"
+    )
+    if not _is_jupiter_mint(mint) and not tracked_jupiter_position:
         if not pool_id:
             raise LiveExecutionError("LaunchLab pool id is required for native live execution")
-        # Allow closing a tracked native position even if the new-entry switch was
-        # turned off; exits must remain possible while global live mode is enabled.
         return launchlab_sell(mint, pool_id, idempotency_key)
-    if not _is_tradable_mint(mint):
+    if not _is_tradable_mint(mint) and not tracked_jupiter_position:
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
     with LOCK:
         signer = _wallet_keypair()

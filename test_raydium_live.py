@@ -119,10 +119,50 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
                     raydium_live._state()
 
     def test_hard_caps_are_preserved(self):
-        self.assertEqual(raydium_live.MAX_TRADE_USD, 3.50)
+        self.assertEqual(raydium_live.MAX_TRADE_USD, 5.00)
         self.assertEqual(raydium_live.MAX_DAILY_SPEND_SOL, 0.10)
         self.assertEqual(raydium_live.SOL_FEE_RESERVE, 0.02)
 
+
+    def test_dynamic_established_mint_requires_fresh_metrics_verified_allowlist(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "allowlist.json")
+            payload = {"observed_at": time.time(), "candidates": [{
+                "mint": "A" * 32, "pair_address": "P" * 32, "pool_age_days": 45,
+                "market_cap_usd": 1_000_000, "liquidity_usd": 200_000,
+                "volume_1h_usd": 50_000,
+            }]}
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(payload, file)
+            with patch.object(raydium_live, "DYNAMIC_ALLOWLIST_PATH", path):
+                self.assertTrue(raydium_live._is_tradable_mint("A" * 32))
+                self.assertTrue(raydium_live._is_jupiter_mint("A" * 32))
+
+    def test_dynamic_established_mint_fails_closed_when_allowlist_is_stale(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "allowlist.json")
+            payload = {"observed_at": time.time() - 600, "candidates": [{
+                "mint": "A" * 32, "pair_address": "P" * 32, "pool_age_days": 45,
+                "market_cap_usd": 1_000_000, "liquidity_usd": 200_000,
+                "volume_1h_usd": 50_000,
+            }]}
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(payload, file)
+            with patch.object(raydium_live, "DYNAMIC_ALLOWLIST_PATH", path):
+                self.assertFalse(raydium_live._is_tradable_mint("A" * 32))
+
+    def test_dynamic_established_mint_fails_closed_below_market_thresholds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "allowlist.json")
+            payload = {"observed_at": time.time(), "candidates": [{
+                "mint": "A" * 32, "pair_address": "P" * 32, "pool_age_days": 45,
+                "market_cap_usd": 100_000, "liquidity_usd": 200_000,
+                "volume_1h_usd": 50_000,
+            }]}
+            with open(path, "w", encoding="utf-8") as file:
+                json.dump(payload, file)
+            with patch.object(raydium_live, "DYNAMIC_ALLOWLIST_PATH", path):
+                self.assertFalse(raydium_live._is_tradable_mint("A" * 32))
 
     def test_transaction_accounting_uses_actual_wallet_delta_and_fee(self):
         tx = {

@@ -17,13 +17,13 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
     def test_candidate_requires_two_way_route_and_low_impact(self):
         sol_usd = {"outAmount": "1750000000", "routePlan": [{}]}
         buy = {"outAmount": "100000", "routePlan": [{}]}
-        sell = {"outAmount": "1800000", "routePlan": [{}], "priceImpactPct": "0.001"}
+        sell = {"outAmount": "2600000", "routePlan": [{}], "priceImpactPct": "0.001"}
         with patch.object(strategy, "_quote", side_effect=[sol_usd, buy, sell]) as quote:
             result = strategy._screen_coin(strategy.ESTABLISHED_COINS[0])
         self.assertIsNotNone(result)
         self.assertEqual(quote.call_count, 3)
-        self.assertEqual(quote.call_args_list[1].args[2], 2_000_000)
-        self.assertAlmostEqual(result["price_proxy"], 0.000035)
+        self.assertEqual(quote.call_args_list[1].args[2], 2_857_142)
+        self.assertAlmostEqual(result["price_proxy"], 0.00005)
 
     def test_candidate_rejected_when_sell_route_missing(self):
         with patch.object(strategy, "_quote", side_effect=[
@@ -38,6 +38,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             path = os.path.join(folder, "state.json")
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": True, "ready": True}), \
+                 patch.object(strategy.dynamic_coin_discovery, "discover_candidates", return_value=[]), \
                  patch.object(strategy, "get_live_position", return_value=None), \
                  patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 10000000,
@@ -54,6 +55,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             path = os.path.join(folder, "state.json")
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
+                 patch.object(strategy.dynamic_coin_discovery, "discover_candidates", return_value=[]), \
                  patch.object(strategy, "_momentum_confirmed", return_value=True), \
                  patch.object(strategy, "_screen_coin", return_value={
                      "token_amount_raw": 1000, "entry_lamports": 1000000,
@@ -84,7 +86,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                  patch.object(strategy, "_quote", side_effect=[
                      {"outAmount": "1001000", "routePlan": [{}]},
                      {"outAmount": "100000000", "routePlan": [{}]},
-                 ]):
+                 ]), patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
                 result = strategy.scan_once()
             self.assertTrue(result["position_open"])
             self.assertFalse(result["exit"])
@@ -282,49 +284,35 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
 
 
 
-    def test_chart_buy_alone_cannot_enter_without_market_buy_pressure(self):
+    def test_one_minute_buy_with_five_minute_hold_can_enter(self):
         state = {}
-        with patch.object(strategy, "_chart_pattern_signal",
-                          return_value={"signal": "BUY"}), \
-             patch.object(strategy, "_trade_flow_signal",
-                          return_value={"signal": "HOLD", "reason": "stale_market_flow_data"}), \
-             patch.object(strategy, "_save_state"):
-            self.assertFalse(strategy._momentum_confirmed(
-                state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0
-            ))
+        bundle = {"pool_address": "pool", "1m": {"signal": "BUY"}, "5m": {"signal": "HOLD"},
+                  "latest_1m_at": 100, "latest_5m_at": 100}
+        with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
+            self.assertTrue(strategy._momentum_confirmed(state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"))
 
-    def test_normal_chart_exit_requires_actual_market_sell_pressure(self):
+    def test_five_minute_sell_blocks_one_minute_buy(self):
+        state = {}
+        bundle = {"pool_address": "pool", "1m": {"signal": "BUY"}, "5m": {"signal": "SELL"},
+                  "latest_1m_at": 100, "latest_5m_at": 100}
+        with patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_save_state"):
+            self.assertFalse(strategy._momentum_confirmed(state, strategy.ESTABLISHED_COINS[0]["mint"], 1.0, "pool"))
+
+    def test_normal_exit_requires_bearish_one_and_five_minute_candles(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
             mint = strategy.ESTABLISHED_COINS[0]["mint"]
-            state = {
-                "position": {"symbol": "cbBTC", "mint": mint,
-                             "token_amount_raw": 1000, "entry_lamports": 1_000_000,
-                             "live": False, "opened_at": 1},
-                "cursor": 0, "history": [],
-                "chart_history": {mint: [
-                    {"at": i * 5, "price": 10.0} for i in range(30)
-                ]},
-            }
+            state = {"position": {"symbol": "cbBTC", "mint": mint, "token_amount_raw": 1000,
+                                  "entry_lamports": 1_000_000, "live": False, "opened_at": 1,
+                                  "pool_address": "pool"}, "cursor": 0, "history": []}
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(state, handle)
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
-                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_quote", side_effect=[
-                     {"outAmount": "1200000", "routePlan": [{}]},
-                     {"outAmount": "100000000", "routePlan": [{}]},
-                 ]), \
-                 patch.object(strategy, "_chart_pattern_signal",
-                              return_value={"signal": "SELL"}), \
-                 patch.object(strategy, "_trade_flow_signal",
-                              return_value={"signal": "HOLD", "reason": "no_clear_transaction_dominance"}), \
-                 patch.object(strategy, "_net_profit_gate",
-                              return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
+            bundle = {"pool_address": "pool", "1m": {"signal": "SELL"}, "5m": {"signal": "SELL"},
+                      "latest_1m_at": 100, "latest_5m_at": 100}
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", side_effect=[{"outAmount": "1200000", "routePlan": [{}]}, {"outAmount": "100000000", "routePlan": [{}]}]), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
                 result = strategy.scan_once()
-            self.assertTrue(result["position_open"])
-            self.assertFalse(result["exit"])
-            self.assertEqual(result["reason"], "holding")
-
+            self.assertTrue(result["exit"])
+            self.assertEqual(result["reason"], "1m_5m_bearish_reversal_net_profit")
     def test_emergency_stop_loss_overrides_missing_market_flow_and_profit_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")

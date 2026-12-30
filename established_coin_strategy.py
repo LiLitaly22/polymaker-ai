@@ -1,6 +1,6 @@
 """Established-coin-only Jupiter strategy.
 
-Only the explicitly listed, long-established Solana tokens are candidates.
+Candidates come from broad, metrics-filtered Solana discovery and must pass completed 1m/5m candle signals.
 SOL is the quote/fee asset, not a SOL-to-SOL swap candidate. No launch feed,
 creator tracking, or automatic token discovery is used by this strategy.
 """
@@ -17,6 +17,8 @@ from pathlib import Path
 
 import requests
 
+import candle_signals
+import dynamic_coin_discovery
 import raydium_live as live_adapter
 from raydium_live import (
     readiness as live_readiness,
@@ -31,7 +33,7 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 LAMPORTS_PER_SOL = 1_000_000_000
 USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 USDC_UNITS = 1_000_000
-PAPER_BUY_USD = 3.50
+PAPER_BUY_USD = 5.00
 MIN_NET_PROFIT_PCT = 0.10
 # Conservative allowance for the next Solana transaction's network/priority fee.
 # Swap/DEX route fees and price impact are already reflected in Jupiter outAmount.
@@ -49,8 +51,7 @@ FLOW_MIN_LIQUIDITY_USD = 100_000
 FLOW_MIN_M5_TRADES = 5
 FLOW_DOMINANCE_RATIO = 0.60
 
-# Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
-# Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
+# cbBTC is the permanent fallback. SOL is only the Solana quote and fee asset.
 ESTABLISHED_COINS = (
     {"symbol": "cbBTC", "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"},
 )
@@ -139,7 +140,7 @@ def _save_state(state):
 
 
 def _screen_coin(coin):
-    # Screen at the same USD notional as the live adapter's $1.50 trade cap.
+    # Screen at the same USD notional as the live adapter's $5.00 trade cap.
     # The old fixed 0.001 SOL screen could be far smaller than the actual order
     # and fail to find a route even when the intended order was routable.
     sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
@@ -432,17 +433,71 @@ def _record_trade_flow(state, mint, flow, now=None):
     return samples
 
 
-def _momentum_confirmed(state, mint, price_proxy):
-    samples = _record_chart_price(state, mint, price_proxy)
-    chart_signal = _chart_pattern_signal([item["price"] for item in samples])
-    flow_signal = _trade_flow_signal(mint)
-    state.setdefault("trade_flow", {})[mint] = flow_signal
-    _record_trade_flow(state, mint, flow_signal)
+def _resolve_pool_address(mint):
+    try:
+        candidates = dynamic_coin_discovery.discover_candidates()
+        match = next((item for item in candidates if item.get("mint") == mint and item.get("pair_address")), None)
+        if match:
+            return match["pair_address"]
+    except (requests.RequestException, ValueError, TypeError):
+        pass
+    response = _FLOW_SESSION.get(DEXSCREENER_TOKEN_PAIRS_URL.format(mint=mint), timeout=10)
+    response.raise_for_status()
+    payload = response.json()
+    pools = [item for item in payload if isinstance(item, dict) and item.get("chainId") == "solana" and item.get("pairAddress")]
+    if not pools:
+        raise EstablishedStrategyError("No Solana candle pool found")
+    return max(pools, key=lambda item: float((item.get("liquidity") or {}).get("usd") or 0))["pairAddress"]
+
+
+def _publish_dynamic_live_allowlist(candidates, now=None):
+    """Publish only fresh discovery rows that satisfy established-market thresholds."""
+    observed_at = time.time() if now is None else float(now)
+    verified = []
+    for item in candidates:
+        try:
+            metrics = [float(item.get(key, 0)) for key in
+                       ("pool_age_days", "market_cap_usd", "liquidity_usd", "volume_1h_usd")]
+            if (not all(math.isfinite(value) for value in metrics)
+                    or metrics[0] < 30 or metrics[1] < 500_000
+                    or metrics[2] < 100_000 or metrics[3] < 25_000
+                    or not isinstance(item.get("pair_address"), str)):
+                continue
+            verified.append({"mint": str(item["mint"]), "symbol": str(item.get("symbol") or item["mint"][:8]), "pair_address": item["pair_address"], "pool_age_days": float(item["pool_age_days"]), "market_cap_usd": float(item["market_cap_usd"]), "liquidity_usd": float(item["liquidity_usd"]), "volume_1h_usd": float(item["volume_1h_usd"])})
+        except (KeyError, TypeError, ValueError):
+            continue
+    path = Path(os.environ.get("POLYMAKER_ESTABLISHED_LIVE_ALLOWLIST_PATH", "/data/established_coin_live_allowlist.json"))
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps({"observed_at": observed_at, "candidates": verified}, separators=(",", ":"), sort_keys=True), encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError as exc:
+        print("DYNAMIC ESTABLISHED LIVE ALLOWLIST WRITE FAILED:", type(exc).__name__, flush=True)
+        return 0
+    return len(verified)
+
+def _candle_bundle(mint, pool_address=None):
+    pool = pool_address or _resolve_pool_address(mint)
+    one = candle_signals.fetch_closed_candles(pool, mint, "1m")
+    five = candle_signals.fetch_closed_candles(pool, mint, "5m")
+    one_signal = _chart_pattern_signal([item["close"] for item in one])
+    five_signal = _chart_pattern_signal([item["close"] for item in five])
+    return {"pool_address": pool, "1m": one_signal, "5m": five_signal,
+            "latest_1m_at": one[-1]["timestamp"], "latest_5m_at": five[-1]["timestamp"]}
+
+
+def _momentum_confirmed(state, mint, price_proxy=None, pool_address=None):
+    try:
+        signals = _candle_bundle(mint, pool_address)
+    except (requests.RequestException, ValueError, TypeError, candle_signals.CandleDataError) as exc:
+        print("ESTABLISHED COIN CANDLE CHECK HOLD:", mint, type(exc).__name__, flush=True)
+        return False
+    state.setdefault("candle_signals", {})[mint] = signals
     _save_state(state)
-    print("CHART PATTERN ENTRY CHECK:", chart_signal, flush=True)
-    print("ACTUAL MARKET BUY/SELL FLOW CHECK:", flow_signal, flush=True)
-    # Both independent signals must agree; missing/stale trade-flow data is HOLD.
-    return chart_signal["signal"] == "BUY" and flow_signal["signal"] == "BUY"
+    print("ESTABLISHED COIN 1M/5M CANDLE CHECK:", signals, flush=True)
+    return signals["1m"]["signal"] == "BUY" and signals["5m"]["signal"] != "SELL"
+
 
 def _clear_verified_stale_paper_position(state, position):
     """Clear only a paper record proven unrelated to any live wallet holding."""
@@ -492,10 +547,10 @@ def scan_once():
 
     state = _load_state()
     position = state.get("position")
-    if position and position.get("mint") not in {coin["mint"] for coin in ESTABLISHED_COINS}:
-        print("NON-BITCOIN POSITION DETECTED; no trade submitted; manual reconciliation required",
+    if position and position.get("live") and position.get("mint") not in live_adapter.ESTABLISHED_MINTS and position.get("route_type") not in ("jupiter", "launchlab"):
+        print("UNREVIEWED LIVE POSITION DETECTED; manual reconciliation required",
               position.get("symbol"), flush=True)
-        return {"position_open": True, "live_blocked": True, "reason": "non_bitcoin_position"}
+        return {"position_open": True, "live_blocked": True, "reason": "unreviewed_live_position"}
     if status.get("enabled"):
         actual = get_live_position()
         if actual and (not position or actual.get("mint") != position.get("mint")):
@@ -521,24 +576,26 @@ def scan_once():
             if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
                 return {"position_open": True, "exit": False, "reason": "sol_usd_quote_unavailable"}
             token_price_usd = (value / LAMPORTS_PER_SOL) * (sol_usd_units / USDC_UNITS) / max(1, int(position["token_amount_raw"]))
-            chart_samples = _record_chart_price(state, position["mint"], token_price_usd)
-            _save_state(state)
-            chart_signal = _chart_pattern_signal([item["price"] for item in chart_samples])
-            flow_signal = _trade_flow_signal(position["mint"])
-            state.setdefault("trade_flow", {})[position["mint"]] = flow_signal
-            _record_trade_flow(state, position["mint"], flow_signal)
-            _save_state(state)
             stop = int(position["entry_lamports"] * STOP_LOSS_MULTIPLE)
             emergency_exit = value <= stop
-            profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
-            exit_reason = ("emergency_stop_loss_15_percent" if emergency_exit else
-                           "chart_pattern_reversal_net_profit" if (
-                               chart_signal["signal"] == "SELL"
-                               and flow_signal["signal"] == "SELL"
-                               and profit_gate["eligible"]
-                           ) else None)
-            if chart_signal["signal"] == "SELL" and not emergency_exit:
-                print("ACTUAL MARKET SELL FLOW CHECK:", flow_signal, flush=True)
+            if emergency_exit:
+                signals = {"1m": {"signal": "HOLD", "reason": "emergency_stop"},
+                           "5m": {"signal": "HOLD", "reason": "emergency_stop"}}
+                profit_gate = {"eligible": False, "reason": "emergency_stop_overrides_profit_gate"}
+                exit_reason = "emergency_stop_loss_15_percent"
+            else:
+                signals = _candle_bundle(position["mint"], position.get("pool_address"))
+                position["pool_address"] = signals["pool_address"]
+                state.setdefault("candle_signals", {})[position["mint"]] = signals
+                _save_state(state)
+                profit_gate = _net_profit_gate(position, value, bool(position.get("live")))
+                exit_reason = ("1m_5m_bearish_reversal_net_profit" if (
+                    signals["1m"]["signal"] == "SELL"
+                    and signals["5m"]["signal"] == "SELL"
+                    and profit_gate["eligible"]
+                ) else None)
+            if signals["1m"]["signal"] == "SELL" or signals["5m"]["signal"] == "SELL":
+                print("ESTABLISHED COIN CANDLE EXIT CHECK:", signals, flush=True)
                 print("FEE-AWARE PROFIT CHECK:", profit_gate, flush=True)
             if exit_reason:
                 gross_pnl = value - int(position["entry_lamports"])
@@ -571,29 +628,50 @@ def scan_once():
                 return {"position_open": False, "exit": True,
                         "reason": exit_reason, "pnl_lamports": pnl}
             print("ESTABLISHED COIN POSITION:", position["symbol"],
-                  "current_value_lamports=", value, "chart_signal=", chart_signal,
-                  "market_flow=", flow_signal, "emergency_stop_lamports=", stop, flush=True)
+                  "current_value_lamports=", value, "1m=", signals["1m"]["signal"],
+                  "5m=", signals["5m"]["signal"], "emergency_stop_lamports=", stop, flush=True)
             return {"position_open": True, "exit": False, "reason": "holding"}
-        except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError) as exc:
+        except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, candle_signals.CandleDataError) as exc:
             print("ESTABLISHED COIN POSITION CHECK FAILED; held safely:", type(exc).__name__, flush=True)
             return {"position_open": True, "exit": False, "reason": "position_check_unavailable"}
 
-    # Strict BTC-only mode: no dynamic token discovery or non-BTC paper candidates.
-    candidates = list(ESTABLISHED_COINS)
+    # Broad established-coin discovery; live mints must pass the fresh metrics allowlist.
+    try:
+        discovered = dynamic_coin_discovery.discover_candidates()
+    except (requests.RequestException, ValueError, TypeError) as exc:
+        print("ESTABLISHED COIN DISCOVERY UNAVAILABLE:", type(exc).__name__, flush=True)
+        discovered = []
+    allowlisted_count = _publish_dynamic_live_allowlist(discovered)
+    print("DYNAMIC ESTABLISHED LIVE ALLOWLIST REFRESHED:", allowlisted_count, flush=True)
+    merged = {item["mint"]: item for item in discovered if item.get("mint")}
+    for item in ESTABLISHED_COINS:
+        merged.setdefault(item["mint"], dict(item))
+    candidates = sorted(merged.values(), key=lambda item: (
+        abs(float(item.get("price_change_5m_pct", 0) or 0)) * 0.65
+        + abs(float(item.get("price_change_1h_pct", 0) or 0)) * 0.35,
+        float(item.get("volume_1h_usd", 0) or 0)), reverse=True)
+    if not candidates:
+        return {"position_open": False, "entry": False, "reason": "no_established_candidates"}
     start = state["cursor"] % len(candidates)
-    ordered = candidates[start:] + candidates[:start]
-    for offset, coin in enumerate(ordered):
-        try:
+    coin = candidates[start]
+    if status.get("enabled") and not live_adapter._is_tradable_mint(coin["mint"]):
+        state["cursor"] = (start + 1) % len(candidates)
+        _save_state(state)
+        print("ESTABLISHED COIN LIVE CANDIDATE SKIPPED: not on fresh metrics allowlist", coin.get("symbol"), flush=True)
+        return {"position_open": False, "entry": False, "reason": "live_allowlist_block"}
+    try:
             screened = _screen_coin(coin)
             if not screened:
-                continue
-            if not _momentum_confirmed(state, coin["mint"], screened["price_proxy"]):
-                print("ESTABLISHED COIN WAITING FOR POSITIVE MOMENTUM:", coin["symbol"], flush=True)
-                continue
+                state["cursor"] = (start + 1) % len(candidates)
+                _save_state(state)
+                return {"position_open": False, "entry": False, "reason": "route_screen_failed"}
+            if not _momentum_confirmed(state, coin["mint"], screened["price_proxy"], coin.get("pair_address")):
+                print("ESTABLISHED COIN WAITING FOR 1M/5M CANDLE SIGNAL:", coin["symbol"], flush=True)
+                state["cursor"] = (start + 1) % len(candidates)
+                _save_state(state)
+                return {"position_open": False, "entry": False, "reason": "candle_signal_hold"}
             live_result = None
             if status.get("enabled"):
-                if coin["mint"] not in {c["mint"] for c in ESTABLISHED_COINS}:
-                    continue
                 live_result = live_buy(coin["mint"], "established-buy:" + coin["mint"] + ":" + str(int(time.time())))
             entry_lamports = (
                 int(round(float(live_result["entry_sol"]) * LAMPORTS_PER_SOL))
@@ -608,9 +686,11 @@ def scan_once():
                 "token_amount_raw": token_amount,
                 "entry_lamports": entry_lamports,
                 "opened_at": int(time.time()), "live": bool(live_result),
+                "pool_address": coin.get("pair_address"),
+                "route_type": "jupiter" if live_result else None,
                 "entry_signature": live_result.get("signature") if live_result else None,
             }
-            state["cursor"] = (start + offset + 1) % len(ESTABLISHED_COINS)
+            state["cursor"] = (start + 1) % len(candidates)
             _save_state(state)
             if live_result:
                 print("ESTABLISHED COIN LIVE BUY CONFIRMED:", coin["symbol"],
@@ -619,12 +699,11 @@ def scan_once():
                 print("ESTABLISHED COIN PAPER ENTRY:", coin["symbol"],
                       "entry_rule=historical_chart_pattern", flush=True)
             return {"position_open": True, "entry": True, "symbol": coin["symbol"]}
-        except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, LiveExecutionError) as exc:
-            print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin["symbol"],
-                  "reason=", type(exc).__name__, str(exc)[:120], flush=True)
-    state["cursor"] = (start + 1) % len(ESTABLISHED_COINS)
-    _save_state(state)
-    print("BITCOIN SCAN: no qualifying cbBTC route", flush=True)
+    except (KeyError, ValueError, TypeError, requests.RequestException, EstablishedStrategyError, LiveExecutionError, candle_signals.CandleDataError) as exc:
+        print("ESTABLISHED COIN CANDIDATE SKIPPED:", coin.get("symbol", coin.get("mint")),
+              "reason=", type(exc).__name__, str(exc)[:120], flush=True)
+        state["cursor"] = (start + 1) % len(candidates)
+        _save_state(state)
     return {"position_open": False, "entry": False}
 
 

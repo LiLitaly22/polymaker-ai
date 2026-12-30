@@ -214,7 +214,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         bitquery_status = bitquery_monitor.status()
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
-            "provider": "Bitcoin only (Coinbase cbBTC) + Jupiter Swap API V2",
+            "provider": "Established Solana coins (metrics-gated) + Jupiter Swap API V2",
             "mode": "live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper",
             "paper_strategy_enabled": True,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
@@ -478,7 +478,7 @@ def run_forever():
     bitquery_thread = bitquery_monitor.start()
     print("BITQUERY READ-ONLY MONITOR STARTED:", bool(bitquery_thread), flush=True)
     print("PUMP.FUN MARKET MONITOR DISABLED: replaced by Raydium LaunchLab + Jupiter", flush=True)
-    print("BITCOIN ONLY: Coinbase cbBTC on Solana; adaptive historical chart-pattern entries/exits; live mode remains separately gated", flush=True)
+    print("ESTABLISHED SOLANA COINS: metrics-gated discovery; completed 1m/5m OHLCV signals; Jupiter execution safeguards active", flush=True)
     close_bonk_position_once()
     close_jup_position_once()
     reconcile_stale_jup_paper_position_once()
