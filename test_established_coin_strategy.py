@@ -356,6 +356,22 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
 
 
 
+    def test_trade_flow_snapshots_are_timestamped_and_rate_spaced(self):
+        state = {}
+        first = {"signal": "BUY", "reason": "buy_transactions_dominant",
+                 "buys_m5": 8, "sells_m5": 2, "buy_ratio": 0.8}
+        strategy._record_trade_flow(state, "mint", first, now=100)
+        strategy._record_trade_flow(state, "mint", {"signal": "SELL"}, now=105)
+        strategy._record_trade_flow(state, "mint", {"signal": "SELL"}, now=111)
+        rows = state["trade_flow_history"]["mint"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["signal"], "BUY")
+        self.assertEqual(rows[0]["buys_m5"], 8)
+        self.assertEqual(rows[1]["signal"], "SELL")
+        self.assertEqual([row["at"] for row in rows], [100, 111])
+
+
+
 
 if __name__ == "__main__":
     unittest.main()
