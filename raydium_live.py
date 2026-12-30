@@ -167,6 +167,106 @@ def _token_balance_raw(address, mint):
     return total
 
 
+
+def _transaction_accounting(signature, wallet_address, mint, side):
+    """Read confirmed transaction metadata; wallet SOL delta is net of all on-chain fees."""
+    if side not in {"buy", "sell"}:
+        raise LiveExecutionError("Unsupported accounting side")
+    tx = _rpc("getTransaction", [
+        signature,
+        {"encoding": "json", "commitment": "confirmed",
+         "maxSupportedTransactionVersion": 0},
+    ])
+    if not isinstance(tx, dict) or not isinstance(tx.get("meta"), dict):
+        raise LiveExecutionError("Confirmed transaction metadata unavailable; reconciliation required")
+    meta = tx["meta"]
+    if meta.get("err") is not None:
+        raise LiveExecutionError("Transaction metadata reports an on-chain failure")
+    message = ((tx.get("transaction") or {}).get("message") or {})
+    keys = message.get("accountKeys") or []
+    key_strings = [
+        item.get("pubkey") if isinstance(item, dict) else item for item in keys
+    ]
+    try:
+        wallet_index = key_strings.index(wallet_address)
+        pre = int(meta["preBalances"][wallet_index])
+        post = int(meta["postBalances"][wallet_index])
+        fee = int(meta["fee"])
+    except (ValueError, TypeError, KeyError, IndexError) as exc:
+        raise LiveExecutionError("Wallet balance or fee metadata is incomplete") from exc
+
+    def token_total(rows):
+        total = 0
+        for row in rows or []:
+            if row.get("owner") == wallet_address and row.get("mint") == mint:
+                amount = ((row.get("uiTokenAmount") or {}).get("amount"))
+                if amount is None:
+                    raise LiveExecutionError("Token balance metadata is incomplete")
+                total += int(amount)
+        return total
+
+    token_delta = token_total(meta.get("postTokenBalances")) - token_total(meta.get("preTokenBalances"))
+    sol_delta = post - pre
+    if side == "buy" and token_delta <= 0:
+        raise LiveExecutionError("Buy transaction token delta is not positive")
+    if side == "sell" and token_delta >= 0:
+        raise LiveExecutionError("Sell transaction token delta is not negative")
+    return {
+        "signature": signature,
+        "side": side,
+        "wallet_sol_delta_lamports": sol_delta,
+        "network_fee_lamports": fee,
+        "token_delta_raw": str(token_delta),
+        "slot": tx.get("slot"),
+        "block_time": tx.get("blockTime"),
+        # Wallet SOL delta is the authoritative net cashflow: it already includes
+        # the network fee and any account-rent movement. Never subtract fee twice.
+        "net_cashflow_lamports": sol_delta,
+        "rent_separation": "not_available_from_wallet_delta",
+        "accounting_status": "confirmed",
+    }
+
+
+def record_confirmed_transaction(state, signature, wallet_address, mint, side):
+    """Append idempotently and update the open position's net cashflow ledger."""
+    ledger = state.setdefault("transaction_ledger", [])
+    existing = next((row for row in ledger if row.get("signature") == signature), None)
+    if existing:
+        return existing
+    record = _transaction_accounting(signature, wallet_address, mint, side)
+    ledger.append(record)
+    state["transaction_ledger"] = ledger[-5000:]
+    position = state.get("position")
+    if side == "buy":
+        if isinstance(position, dict) and position.get("mint") == mint:
+            position["entry_net_cashflow_lamports"] = record["net_cashflow_lamports"]
+            position["entry_network_fee_lamports"] = record["network_fee_lamports"]
+            position["accounting_status"] = "confirmed"
+    elif isinstance(position, dict) and position.get("mint") == mint:
+        entry = position.get("entry_net_cashflow_lamports")
+        if entry is None:
+            position["accounting_status"] = "incomplete_entry_metadata"
+        else:
+            net_profit = int(entry) + int(record["net_cashflow_lamports"])
+            position["exit_net_cashflow_lamports"] = record["net_cashflow_lamports"]
+            position["exit_network_fee_lamports"] = record["network_fee_lamports"]
+            position["net_profit_lamports"] = net_profit
+            position["accounting_status"] = "confirmed"
+            realized = state.setdefault("realized_trades", [])
+            realized.append({
+                "mint": mint,
+                "buy_signature": position.get("entry_signature"),
+                "sell_signature": signature,
+                "buy_net_cashflow_lamports": int(entry),
+                "sell_net_cashflow_lamports": int(record["net_cashflow_lamports"]),
+                "buy_network_fee_lamports": int(position.get("entry_network_fee_lamports", 0)),
+                "sell_network_fee_lamports": int(record["network_fee_lamports"]),
+                "net_profit_lamports": net_profit,
+                "accounting_status": "confirmed",
+            })
+            state["realized_trades"] = realized[-5000:]
+    return record
+
 def _execute_order(order, signer, idempotency_key, action, mint, amount_raw):
     transaction_b64 = order.get("transaction")
     request_id = order.get("requestId")
@@ -325,14 +425,17 @@ def launchlab_buy(mint, pool_id, idempotency_key):
             _save(state)
             raise LiveExecutionError("LaunchLab buy confirmed but token balance is unverified")
         state = _state(allow_pending=True)
-        state["pending"] = None
+        state["pending"]["signature"] = signature
         state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
         state["position"] = {
             "mint": mint, "pool_id": pool_id, "token_amount_raw": str(balance_raw),
             "entry_sol": buy_sol, "entry_signature": signature,
             "opened_at": datetime.now(timezone.utc).isoformat(),
-            "venue": "raydium_launchlab",
+            "venue": "raydium_launchlab", "accounting_status": "pending",
         }
+        _save(state)
+        record_confirmed_transaction(state, signature, address, mint, "buy")
+        state["pending"] = None
         state["completed"].append(idempotency_key)
         state["completed"] = state["completed"][-1000:]
         _save(state)
@@ -393,6 +496,9 @@ def launchlab_sell(mint, pool_id, idempotency_key):
             _save(state)
             raise LiveExecutionError("LaunchLab sell confirmed but tokens remain; trading halted")
         state = _state(allow_pending=True)
+        state["pending"]["signature"] = signature
+        _save(state)
+        record_confirmed_transaction(state, signature, address, mint, "sell")
         state["pending"] = None
         state["position"] = None
         state["completed"].append(idempotency_key)
@@ -451,11 +557,14 @@ def buy(mint, idempotency_key, pool_id=None):
             _save(state)
             raise LiveExecutionError("Buy confirmed but token balance is unverified; trading halted")
         state = _state(allow_pending=True)
-        state["pending"] = None
         state["spent_sol"] = round(float(state["spent_sol"]) + buy_sol, 9)
         state["position"] = {"mint": mint, "token_amount_raw": str(balance_raw),
                              "entry_sol": buy_sol, "entry_signature": result["signature"],
-                             "opened_at": datetime.now(timezone.utc).isoformat()}
+                             "opened_at": datetime.now(timezone.utc).isoformat(),
+                             "accounting_status": "pending"}
+        _save(state)
+        record_confirmed_transaction(state, result["signature"], address, mint, "buy")
+        state["pending"] = None
         state["completed"].append(idempotency_key)
         state["completed"] = state["completed"][-1000:]
         _save(state)
@@ -499,6 +608,7 @@ def sell(mint, idempotency_key, pool_id=None):
             _save(state)
             raise LiveExecutionError("Sell confirmed but tokens remain; trading halted")
         state = _state(allow_pending=True)
+        record_confirmed_transaction(state, result["signature"], address, mint, "sell")
         state["pending"] = None
         state["position"] = None
         state["completed"].append(idempotency_key)
