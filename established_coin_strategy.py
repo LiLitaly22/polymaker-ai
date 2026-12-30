@@ -42,7 +42,7 @@ MOMENTUM_SAMPLES_REQUIRED = 2
 MOMENTUM_SAMPLE_SPACING_SECONDS = 5
 MAX_PRICE_IMPACT_PCT = 5.0
 MAX_ROUNDTRIP_LOSS_PCT = 15.0
-SCAN_INTERVAL_SECONDS = 15
+SCAN_INTERVAL_SECONDS = 5
 DEXSCREENER_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
 FLOW_MAX_RESPONSE_AGE_SECONDS = 90
 FLOW_MIN_LIQUIDITY_USD = 100_000
@@ -623,7 +623,7 @@ def scan_once():
 
 
 def _run():
-    interval = max(15, min(int(os.environ.get(
+    interval = max(5, min(int(os.environ.get(
         "ESTABLISHED_COIN_SCAN_INTERVAL_SECONDS", SCAN_INTERVAL_SECONDS
     )), 300))
     while not _STOP.is_set():
