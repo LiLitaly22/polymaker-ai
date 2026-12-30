@@ -60,6 +60,8 @@ _SESSION = requests.Session()
 _FLOW_SESSION = requests.Session()
 _LOCK = threading.RLock()
 _LAST_REQUEST = 0.0
+_RATE_LIMIT_UNTIL = 0.0
+_SOL_USD_CACHE = {"at": 0.0, "quote": None}
 _STOP = threading.Event()
 _STARTED = False
 
@@ -77,10 +79,12 @@ def _headers():
 
 
 def _quote(input_mint: str, output_mint: str, amount: int):
-    global _LAST_REQUEST
-    # Serialize quote requests to stay conservative with Jupiter rate limits.
+    global _LAST_REQUEST, _RATE_LIMIT_UNTIL
+    # Keep below the production key rate and honor server cooldowns after 429.
+    min_interval = max(3.0, float(os.environ.get("JUPITER_MIN_REQUEST_INTERVAL_SECONDS", "4.0")))
     with _LOCK:
-        delay = 2.05 - (time.monotonic() - _LAST_REQUEST)
+        now = time.monotonic()
+        delay = max(min_interval - (now - _LAST_REQUEST), _RATE_LIMIT_UNTIL - now)
         if delay > 0:
             time.sleep(delay)
         response = _SESSION.get(
@@ -90,12 +94,31 @@ def _quote(input_mint: str, output_mint: str, amount: int):
             headers=_headers(), timeout=15,
         )
         _LAST_REQUEST = time.monotonic()
-    response.raise_for_status()
+        if response.status_code == 429:
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                cooldown = float(retry_after)
+            except (TypeError, ValueError):
+                cooldown = 15.0
+            _RATE_LIMIT_UNTIL = time.monotonic() + max(5.0, min(cooldown, 60.0))
+        response.raise_for_status()
     payload = response.json()
     if (not isinstance(payload, dict) or payload.get("errorCode")
             or payload.get("errorMessage")):
         raise EstablishedStrategyError("Jupiter quote unavailable")
     return payload
+
+
+def _sol_usd_quote():
+    """Cache the SOL/USD reference quote briefly; it need not be fetched per scan."""
+    now = time.monotonic()
+    with _LOCK:
+        cached = _SOL_USD_CACHE.get("quote")
+        if cached is not None and now - float(_SOL_USD_CACHE.get("at", 0)) < 30.0:
+            return cached
+        quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
+        _SOL_USD_CACHE.update({"at": time.monotonic(), "quote": quote})
+        return quote
 
 
 def _impact_pct(quote):
@@ -143,7 +166,7 @@ def _screen_coin(coin):
     # Screen at the same USD notional as the live adapter's $5.00 trade cap.
     # The old fixed 0.001 SOL screen could be far smaller than the actual order
     # and fail to find a route even when the intended order was routable.
-    sol_usd_quote = _quote(SOL_MINT, USDC_MINT, LAMPORTS_PER_SOL)
+    sol_usd_quote = _sol_usd_quote()
     sol_usd_units = int(sol_usd_quote.get("outAmount", "0"))
     if sol_usd_units <= 0 or not sol_usd_quote.get("routePlan"):
         print("ESTABLISHED COIN SCREEN REJECTED:", coin["symbol"],

@@ -10,6 +10,36 @@ import established_coin_strategy as strategy
 
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
+    def test_sol_usd_reference_quote_is_cached_for_30_seconds(self):
+        original = dict(strategy._SOL_USD_CACHE)
+        try:
+            strategy._SOL_USD_CACHE.update({"at": 0.0, "quote": None})
+            quote = {"outAmount": "150000000", "routePlan": [{}]}
+            with patch.object(strategy, "_quote", return_value=quote) as request:
+                self.assertEqual(strategy._sol_usd_quote(), quote)
+                self.assertEqual(strategy._sol_usd_quote(), quote)
+            request.assert_called_once_with(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
+        finally:
+            strategy._SOL_USD_CACHE.update(original)
+
+    def test_jupiter_429_sets_a_minimum_cooldown(self):
+        old_last, old_until = strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL
+        response = Mock(status_code=429, headers={"Retry-After": "0"})
+        response.raise_for_status.side_effect = strategy.requests.HTTPError(response=response)
+        try:
+            strategy._LAST_REQUEST = 0.0
+            strategy._RATE_LIMIT_UNTIL = 0.0
+            with patch.object(strategy._SESSION, "get", return_value=response), \
+                 patch.object(strategy, "_headers", return_value={}), \
+                 patch.object(strategy.time, "monotonic", return_value=100.0), \
+                 patch.object(strategy.time, "sleep") as sleep:
+                with self.assertRaises(strategy.requests.HTTPError):
+                    strategy._quote(strategy.SOL_MINT, strategy.USDC_MINT, strategy.LAMPORTS_PER_SOL)
+                self.assertEqual(strategy._RATE_LIMIT_UNTIL, 105.0)
+                sleep.assert_not_called()
+        finally:
+            strategy._LAST_REQUEST, strategy._RATE_LIMIT_UNTIL = old_last, old_until
+
     def test_allowlist_contains_only_established_swap_tokens(self):
         self.assertEqual([c["symbol"] for c in strategy.ESTABLISHED_COINS], ["cbBTC"])
         self.assertNotIn(strategy.SOL_MINT, [c["mint"] for c in strategy.ESTABLISHED_COINS])
@@ -18,16 +48,15 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         sol_usd = {"outAmount": "1750000000", "routePlan": [{}]}
         buy = {"outAmount": "100000", "routePlan": [{}]}
         sell = {"outAmount": "2600000", "routePlan": [{}], "priceImpactPct": "0.001"}
-        with patch.object(strategy, "_quote", side_effect=[sol_usd, buy, sell]) as quote:
+        with patch.object(strategy, "_sol_usd_quote", return_value=sol_usd), patch.object(strategy, "_quote", side_effect=[buy, sell]) as quote:
             result = strategy._screen_coin(strategy.ESTABLISHED_COINS[0])
         self.assertIsNotNone(result)
-        self.assertEqual(quote.call_count, 3)
-        self.assertEqual(quote.call_args_list[1].args[2], 2_857_142)
+        self.assertEqual(quote.call_count, 2)
+        self.assertEqual(quote.call_args_list[0].args[2], 2_857_142)
         self.assertAlmostEqual(result["price_proxy"], 0.00005)
 
     def test_candidate_rejected_when_sell_route_missing(self):
-        with patch.object(strategy, "_quote", side_effect=[
-            {"outAmount": "100000000", "routePlan": [{}]},
+        with patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_quote", side_effect=[
             {"outAmount": "100000", "routePlan": [{}]},
             {"outAmount": "0", "routePlan": []},
         ]):
@@ -83,10 +112,9 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                 json.dump(state, f)
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
                  patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy, "_quote", side_effect=[
-                     {"outAmount": "1001000", "routePlan": [{}]},
-                     {"outAmount": "100000000", "routePlan": [{}]},
-                 ]), patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
+                 patch.object(strategy, "_quote", return_value={"outAmount": "1001000", "routePlan": [{}]}), \
+                 patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), \
+                 patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
                 result = strategy.scan_once()
             self.assertTrue(result["position_open"])
             self.assertFalse(result["exit"])
@@ -309,7 +337,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                 json.dump(state, handle)
             bundle = {"pool_address": "pool", "1m": {"signal": "SELL"}, "5m": {"signal": "SELL"},
                       "latest_1m_at": 100, "latest_5m_at": 100}
-            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", side_effect=[{"outAmount": "1200000", "routePlan": [{}]}, {"outAmount": "100000000", "routePlan": [{}]}]), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
+            with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", return_value={"outAmount": "1200000", "routePlan": [{}]}), patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
                 result = strategy.scan_once()
             self.assertTrue(result["exit"])
             self.assertEqual(result["reason"], "1m_5m_bearish_reversal_net_profit")
