@@ -51,8 +51,7 @@ FLOW_MIN_LIQUIDITY_USD = 100_000
 FLOW_MIN_M5_TRADES = 5
 FLOW_DOMINANCE_RATIO = 0.60
 
-# Bitcoin only. SOL is used only as the Solana network's quote/fee asset.
-# Coinbase confirms this cbBTC mint is its official Solana wrapped-BTC asset.
+# cbBTC is the permanent fallback. SOL is only the Solana quote and fee asset.
 ESTABLISHED_COINS = (
     {"symbol": "cbBTC", "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"},
 )
