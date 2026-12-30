@@ -105,7 +105,7 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         position = {"mint": "mint", "entry_lamports": 1_000_000, "live": True}
         with patch.object(strategy.live_adapter, "_state", return_value={
             "position": {"mint": "mint", "accounting_status": "pending"}
-        }):
+        }), patch.object(strategy.live_adapter, "reconcile_entry_accounting", return_value=False):
             result = strategy._net_profit_gate(position, 2_000_000, True)
         self.assertFalse(result["eligible"])
         self.assertEqual(result["reason"], "confirmed_entry_fee_accounting_unavailable")
