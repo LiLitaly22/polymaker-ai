@@ -1,6 +1,6 @@
 """Established-coin-only Jupiter strategy.
 
-Only the explicitly listed, long-established Solana tokens are candidates.
+Candidates come from broad, metrics-filtered Solana discovery and must pass completed 1m/5m candle signals.
 SOL is the quote/fee asset, not a SOL-to-SOL swap candidate. No launch feed,
 creator tracking, or automatic token discovery is used by this strategy.
 """
