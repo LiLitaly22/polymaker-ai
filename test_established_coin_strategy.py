@@ -2,7 +2,9 @@ import json
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from datetime import datetime, timezone
+from email.utils import format_datetime
+from unittest.mock import Mock, patch
 
 import established_coin_strategy as strategy
 
@@ -169,6 +171,115 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
         strategy._record_chart_price(state, "mint", 12.0, now=106)
         samples = state["chart_history"]["mint"]
         self.assertEqual([item["price"] for item in samples], [10.0, 12.0])
+
+
+    def _mock_flow_response(self, payload, now=None, age="0"):
+        now = datetime.now(timezone.utc) if now is None else datetime.fromtimestamp(now, timezone.utc)
+        response = Mock()
+        response.headers = {"Date": format_datetime(now, usegmt=True), "Age": age}
+        response.json.return_value = payload
+        response.raise_for_status.return_value = None
+        return response
+
+    def test_trade_flow_uses_actual_m5_transactions_from_liquid_cb_btc_usdc_pool(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "pool-1",
+            "baseToken": {"address": mint},
+            "quoteToken": {"address": strategy.USDC_MINT},
+            "liquidity": {"usd": 1_000_000},
+            "txns": {"m5": {"buys": 8, "sells": 2}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "BUY")
+        self.assertEqual(result["buys_m5"], 8)
+        self.assertEqual(result["sells_m5"], 2)
+        self.assertEqual(result["pair_address"], "pool-1")
+
+    def test_trade_flow_reverses_counts_when_cb_btc_is_quote_token(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "pool-2",
+            "baseToken": {"address": strategy.USDC_MINT},
+            "quoteToken": {"address": mint},
+            "liquidity": {"usd": 500_000},
+            "txns": {"m5": {"buys": 1, "sells": 9}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "BUY")
+        self.assertEqual(result["buys_m5"], 9)
+        self.assertEqual(result["sells_m5"], 1)
+
+    def test_trade_flow_detects_sell_pressure(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "pool-3",
+            "baseToken": {"address": mint},
+            "quoteToken": {"address": strategy.USDC_MINT},
+            "liquidity": {"usd": 300_000},
+            "txns": {"m5": {"buys": 2, "sells": 8}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "SELL")
+
+    def test_trade_flow_fails_closed_when_server_timestamp_is_missing(self):
+        response = Mock()
+        response.headers = {"Age": "0"}
+        response.json.return_value = []
+        response.raise_for_status.return_value = None
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(strategy.ESTABLISHED_COINS[0]["mint"])
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "market_flow_timestamp_missing")
+
+    def test_trade_flow_fails_closed_when_response_is_stale(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        now = datetime.now(timezone.utc).timestamp()
+        old = datetime.fromtimestamp(now - 300, timezone.utc)
+        response = self._mock_flow_response([], now=old.timestamp())
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "stale_market_flow_data")
+
+    def test_trade_flow_fails_closed_for_low_liquidity_or_low_activity(self):
+        mint = strategy.ESTABLISHED_COINS[0]["mint"]
+        payload = [{
+            "chainId": "solana", "pairAddress": "thin-pool",
+            "baseToken": {"address": mint},
+            "quoteToken": {"address": strategy.USDC_MINT},
+            "liquidity": {"usd": 99_999},
+            "txns": {"m5": {"buys": 20, "sells": 1}},
+        }]
+        now = datetime.now(timezone.utc).timestamp()
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "no_liquid_cbbtc_usdc_pool")
+        payload[0]["liquidity"]["usd"] = 500_000
+        payload[0]["txns"]["m5"] = {"buys": 2, "sells": 2}
+        response = self._mock_flow_response(payload, now=now)
+        with patch.object(strategy._FLOW_SESSION, "get", return_value=response):
+            result = strategy._trade_flow_signal(mint, now=now)
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "insufficient_recent_trade_count")
+
+    def test_trade_flow_api_failure_fails_closed(self):
+        with patch.object(strategy._FLOW_SESSION, "get", side_effect=strategy.requests.Timeout):
+            result = strategy._trade_flow_signal(strategy.ESTABLISHED_COINS[0]["mint"])
+        self.assertEqual(result["signal"], "HOLD")
+        self.assertEqual(result["reason"], "market_flow_unavailable")
+
 
 
 
