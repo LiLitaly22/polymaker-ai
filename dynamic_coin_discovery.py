@@ -123,7 +123,9 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
 
     if not mints:
         if source_errors:
-            raise requests.RequestException("All DexScreener discovery sources failed")
+            raise requests.RequestException("All Solana discovery sources failed")
+        _CACHE = []
+        _CACHE_AT = now
         return []
 
     best: dict[str, dict[str, Any]] = {}
