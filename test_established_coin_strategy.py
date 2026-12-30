@@ -373,6 +373,35 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                       "market_flow": {"signal": flow}}
             self.assertEqual(strategy._signal_votes(bundle)["BUY"] >= 2, expected)
 
+    def test_single_strong_chart_buy_is_additive_entry_confirmation(self):
+        strong = {"signal": "BUY", "matches": 5, "best_match_distance": 0.7,
+                  "median_forward_return": 0.0035, "short_trend": 0.0005}
+        regular = {"signal": "BUY", "matches": 5, "best_match_distance": 0.7,
+                   "median_forward_return": 0.0018, "short_trend": 0.0005}
+        bundle = {"1m": strong, "5m": {"signal": "HOLD"},
+                  "market_flow": {"signal": "HOLD"}}
+        confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(bundle)
+        self.assertTrue(confirmed)
+        self.assertEqual(strong_timeframes, ["1m"])
+        self.assertEqual(votes["BUY"], 1)
+
+        regular_only = {"1m": regular, "5m": {"signal": "HOLD"},
+                        "market_flow": {"signal": "HOLD"}}
+        confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(regular_only)
+        self.assertFalse(confirmed)
+        self.assertEqual(strong_timeframes, [])
+        self.assertEqual(votes["BUY"], 1)
+
+    def test_two_regular_buy_votes_still_confirm_entry(self):
+        regular = {"signal": "BUY", "matches": 5, "best_match_distance": 0.7,
+                   "median_forward_return": 0.0018, "short_trend": 0.0005}
+        bundle = {"1m": regular, "5m": {"signal": "BUY"},
+                  "market_flow": {"signal": "HOLD"}}
+        confirmed, strong_timeframes, votes = strategy._buy_entry_confirmed(bundle)
+        self.assertTrue(confirmed)
+        self.assertEqual(strong_timeframes, [])
+        self.assertEqual(votes["BUY"], 2)
+
     def test_two_of_three_sell_signals_are_counted_for_exit(self):
         bundle = {"1m": {"signal": "SELL"}, "5m": {"signal": "HOLD"},
                   "market_flow": {"signal": "SELL"}}
