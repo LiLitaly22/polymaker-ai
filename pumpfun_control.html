@@ -72,7 +72,16 @@ a{color:#9ec8ff}
      }else{
        resultEl.textContent="Server response was not a confirmed transaction. Check status before retrying.";
      }
-   }catch(e){resultEl.textContent="Order not confirmed: "+e.message+"\nDo not retry if the server says the transaction may be unresolved. Reconcile first.";}
+   }catch(e){
+     const message=String(e.message||e);
+     if(message.toLowerCase().includes("unresolved")||message.toLowerCase().includes("reconciliation")){
+       resultEl.textContent="TRANSACTION STATUS UNKNOWN — DO NOT RETRY\\n"+message+"\\nCheck transaction history and reconcile wallet/state before sending another command.";
+     }else if(message.toLowerCase().includes("failed on-chain")){
+       resultEl.textContent="TRANSACTION SUBMITTED BUT FAILED ON-CHAIN\\n"+message+"\\nCheck wallet and transaction history before sending another command.";
+     }else{
+       resultEl.textContent="ORDER NOT CONFIRMED\\n"+message+"\\nNo automatic retry was made.";
+     }
+   }
  }
  document.getElementById("buy").addEventListener("click",()=>submit("buy"));
  document.getElementById("sell").addEventListener("click",()=>submit("sell"));
