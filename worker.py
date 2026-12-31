@@ -13,12 +13,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from polymarket_us_coordinator import PolymarketUSCoordinator
+from btc_candle_strategy import build_btc_signals
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
 from bitquery_readonly import BitqueryReadOnlyMonitor
 
 bitquery_monitor = BitqueryReadOnlyMonitor()
-polymarket_us_coordinator = PolymarketUSCoordinator()
+polymarket_us_coordinator = PolymarketUSCoordinator(signal_provider=build_btc_signals)
 
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
