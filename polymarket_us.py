@@ -149,7 +149,7 @@ class PolymarketUSClient:
         """
         env = self.env if env is None else env
         if not live_trading_is_armed(env):
-            raise PolymarketUSError("Polymarket US live execution is locked; paper mode remains active")
+            raise PolymarketUSError("Polymarket US live execution is locked; no paper trades are performed")
         if position_confirmed is not True:
             raise PolymarketUSError("A freshly reconciled open position is required before closing")
         if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
@@ -192,7 +192,7 @@ class PolymarketUSClient:
         """
         env = self.env if env is None else env
         if not live_trading_is_armed(env):
-            raise PolymarketUSError("Polymarket US live execution is locked; paper mode remains active")
+            raise PolymarketUSError("Polymarket US live execution is locked; no paper trades are performed")
         if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
             raise PolymarketUSError("A valid Polymarket US market slug is required")
         if direction not in ("long", "short"):
