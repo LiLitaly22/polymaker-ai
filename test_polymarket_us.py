@@ -150,18 +150,77 @@ class PolymarketUSTests(unittest.TestCase):
                                     {"id": "rfq-1", "cashOrderQty": "3.01"}, quote, env=env)
         session.request.assert_not_called()
 
-    def test_retail_requester_client_fails_closed_on_maker_last_look(self):
+    def test_requester_cannot_confirm_another_makers_accepted_quote(self):
         session = Mock()
+        session.request.return_value = Response({"rfqUserId": "requester-user"})
         client = PolymarketUSClient(test_env(), session=session)
-        accepted = {"id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_ACCEPTED"}
-        # Even armed credentials cannot turn the Retail requester into the maker.
+        accepted = {"id": "q-1", "rfqId": "rfq-1",
+                    "status": "QUOTE_STATUS_ACCEPTED",
+                    "creatorRfqUserId": "different-maker-user"}
         env = test_env(POLYMARKET_US_LIVE_TRADING_ENABLED="true",
                        POLYMARKET_US_LIVE_KILL_SWITCH="false",
-                       POLYMARKET_US_EXECUTION_ARMED="true",
-                       POLYMARKET_US_RFQ_ROLE="MAKER")
-        with self.assertRaisesRegex(PolymarketUSError, "Maker last-look is not supported"):
+                       POLYMARKET_US_EXECUTION_ARMED="true")
+        with self.assertRaisesRegex(PolymarketUSError, "not the selected quote's maker"):
             client.confirm_accepted_rfq_quote("rfq-1", "q-1", accepted, env=env)
-        session.request.assert_not_called()
+        self.assertEqual(session.request.call_count, 1)
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("GET", "https://api.polymarket.us/v1/rfqs/user-id"))
+
+    def test_quote_owner_can_confirm_accepted_quote(self):
+        session = Mock()
+        session.request.side_effect = [
+            Response({"rfqUserId": "maker-user"}),
+            Response({}),
+        ]
+        env = test_env(POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+                       POLYMARKET_US_LIVE_KILL_SWITCH="false",
+                       POLYMARKET_US_EXECUTION_ARMED="true")
+        client = PolymarketUSClient(env, session=session)
+        accepted = {"id": "q-1", "rfqId": "rfq-1",
+                    "status": "QUOTE_STATUS_ACCEPTED",
+                    "creatorRfqUserId": "maker-user"}
+        result = client.confirm_accepted_rfq_quote("rfq-1", "q-1", accepted, env=env)
+        self.assertEqual(result["status"],
+                         "maker_confirmation_submitted_reconciliation_required")
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("PUT", "https://api.polymarket.us/v1/rfqs/rfq-1/quotes/q-1/confirm"))
+        self.assertEqual(session.request.call_args.kwargs["json"], {})
+
+    def test_reconcile_quote_reports_waiting_for_maker(self):
+        session = Mock()
+        session.request.return_value = Response({"quotes": [{
+            "id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_ACCEPTED"
+        }]})
+        client = PolymarketUSClient(test_env(), session=session)
+        result = client.reconcile_accepted_rfq_quote("rfq-1", "q-1")
+        self.assertEqual(result["status"], "awaiting_maker_confirmation")
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("GET", "https://api.polymarket.us/v1/rfqs/quotes"))
+        self.assertEqual(session.request.call_args.kwargs["params"],
+                         {"rfqId": "rfq-1", "quoteId": "q-1"})
+
+    def test_reconcile_executed_quote_requires_both_order_ids(self):
+        session = Mock()
+        session.request.return_value = Response({"quotes": [{
+            "id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_EXECUTED",
+            "rfqCreatorOrderId": "requester-order", "creatorOrderId": "maker-order"
+        }]})
+        client = PolymarketUSClient(test_env(), session=session)
+        result = client.reconcile_accepted_rfq_quote("rfq-1", "q-1")
+        self.assertEqual(result["status"],
+                         "paired_orders_submitted_reconciliation_required")
+        self.assertEqual(result["requester_order_id"], "requester-order")
+        self.assertEqual(result["maker_order_id"], "maker-order")
+
+    def test_reconcile_executed_quote_without_both_order_ids_fails_closed(self):
+        session = Mock()
+        session.request.return_value = Response({"quotes": [{
+            "id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_EXECUTED",
+            "rfqCreatorOrderId": "requester-order"
+        }]})
+        client = PolymarketUSClient(test_env(), session=session)
+        with self.assertRaisesRegex(PolymarketUSError, "one or both paired order IDs"):
+            client.reconcile_accepted_rfq_quote("rfq-1", "q-1")
 
     def test_reads_portfolio_positions_from_official_us_endpoint(self):
         session = Mock()
