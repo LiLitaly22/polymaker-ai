@@ -564,10 +564,36 @@ def close_bonk_position_once():
         print("MANUAL BONK CLOSE FAILED SAFELY:", type(error).__name__, flush=True)
 
 
+
+def massive_connection_check_once():
+    """Verify Massive credentials and completed reference bars without touching strategy state."""
+    if not (os.environ.get("POLYGON_API_KEY") or os.environ.get("MASSIVE_API_KEY") or "").strip():
+        print("MASSIVE READ-ONLY CHECK SKIPPED: api_key_missing", flush=True)
+        return False
+    try:
+        result = verify_massive_connection()
+        print(
+            "MASSIVE READ-ONLY CHECK OK:",
+            "ticker=", result["ticker"],
+            "1m_bars=", result["one_minute_bars"],
+            "5m_bars=", result["five_minute_bars"],
+            "strategy_feed=", result["strategy_feed"],
+            flush=True,
+        )
+        return True
+    except MassiveDataError as error:
+        print("MASSIVE READ-ONLY CHECK FAILED:", str(error), flush=True)
+    except Exception as error:
+        print("MASSIVE READ-ONLY CHECK FAILED:", type(error).__name__, flush=True)
+    return False
+
+
 def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
+    massive_thread = threading.Thread(target=massive_connection_check_once, name="massive-market-data-check", daemon=True)
+    massive_thread.start()
     polymarket_thread = threading.Thread(target=polymarket_scan_loop, name="polymarket-us-btc-scanner", daemon=True)
     polymarket_thread.start()
     print("POLYMARKET US BTC SCANNER STARTED:", bool(polymarket_thread.is_alive()), flush=True)
