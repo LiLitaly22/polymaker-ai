@@ -174,8 +174,17 @@ def evaluate_btc_strategy(candles_1m: list[dict[str, float]],
             ],
             "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
         }
+    # Never add to an existing position implicitly. A same-direction signal
+    # is HOLD; only an opposing signal above may trigger the close-position path.
+    if held_direction is not None:
+        return {
+            "action": "HOLD", "direction": held_direction,
+            "reason": "Position already open in the qualified direction; no pyramiding",
+            "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
+        }
+
     # Either timeframe is independently sufficient. If both disagree, use
-    # the faster 1m signal for entry; an opposing signal still exits a held trade.
+    # the faster 1m signal for a new entry.
     if bias_1m is not None or bias_5m is not None:
         direction = bias_1m if bias_1m is not None else bias_5m
         return {
