@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>PolyMaker Manual Control</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#10131a;color:#f4f6fb}
+*{box-sizing:border-box}body{margin:0;padding:24px;max-width:680px;margin-inline:auto}
+main{background:#1a202b;border:1px solid #30394a;border-radius:18px;padding:22px}
+h1{font-size:26px;margin:0 0 8px}p{color:#b7c0d0;line-height:1.45}
+label{display:block;font-weight:650;margin:18px 0 8px}
+input{width:100%;padding:14px;border-radius:10px;border:1px solid #475268;background:#0e131c;color:#fff;font-size:16px}
+button{border:0;border-radius:10px;padding:15px 18px;font-size:16px;font-weight:750;cursor:pointer;width:100%;margin-top:12px}
+.buy{background:#1e9d68;color:white}.sell{background:#c94b53;color:white}.secondary{background:#354052;color:#fff}
+#status,#result{white-space:pre-wrap;overflow-wrap:anywhere;padding:13px;border-radius:10px;background:#0e131c;margin-top:14px;color:#dce4f1}
+.small{font-size:13px;color:#9da9bc}.warning{color:#ffcc8a}
+a{color:#9ec8ff}
+</style>
+</head>
+<body>
+<main>
+<h1>PolyMaker Manual Control</h1>
+<p>Manual orders only. BUY submits a fixed $5 USD purchase. SELL requests 100% of the supplied mint balance. Nothing runs automatically from this page.</p>
+<p class="warning"><strong>Real-money warning:</strong> pressing BUY or SELL sends a live order if Railway live trading is enabled and preflight passes. Check the mint carefully.</p>
+<label for="token">Private command token</label>
+<input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste Railway PUMP_FUN_COMMAND_TOKEN">
+<button class="secondary" id="connect">Check connection</button>
+<div id="status" role="status">Not connected.</div>
+<label for="mint">Solana token mint address</label>
+<input id="mint" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token mint address">
+<button class="buy" id="buy">BUY $5</button>
+<button class="sell" id="sell">SELL 100%</button>
+<div id="result" role="status">No order submitted.</div>
+<p class="small">The token is kept only in this browser tab's session storage and is not sent anywhere except this same PolyMaker server. Clear it with the Disconnect button.</p>
+<button class="secondary" id="disconnect">Disconnect and clear token</button>
+</main>
+<script>
+(() => {
+ const tokenEl=document.getElementById("token"), mintEl=document.getElementById("mint");
+ const statusEl=document.getElementById("status"), resultEl=document.getElementById("result");
+ const saved=sessionStorage.getItem("polymaker_command_token");
+ if(saved) tokenEl.value=saved;
+ const auth=()=>tokenEl.value.trim();
+ async function request(path,options={}) {
+   const headers={"Authorization":"Bearer "+auth(),...(options.headers||{})};
+   const response=await fetch(path,{...options,headers,cache:"no-store",credentials:"same-origin"});
+   let data={}; try{data=await response.json()}catch(_){}
+   if(!response.ok) throw new Error(data.error||("HTTP "+response.status));
+   return data;
+ }
+ document.getElementById("connect").addEventListener("click",async()=>{
+   statusEl.textContent="Checking authenticated connection…";
+   try{
+     const data=await request("/api/pumpfun/manual/status");
+     sessionStorage.setItem("polymaker_command_token",auth());
+     statusEl.textContent="Authenticated. Live enabled: "+Boolean(data.readiness&&data.readiness.enabled)+"; ready: "+Boolean(data.readiness&&data.readiness.ready)+"; automatic trading: "+Boolean(data.automatic_event_trading);
+   }catch(e){statusEl.textContent="Connection failed: "+e.message;}
+ });
+ async function submit(action){
+   const mint=mintEl.value.trim();
+   if(!auth()){resultEl.textContent="Enter the private command token first.";return;}
+   if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)){resultEl.textContent="Enter a valid Solana mint address.";return;}
+   const promptText=action==="buy"?"Submit a LIVE $5 USD BUY for this mint?":"Submit a LIVE SELL of 100% of this mint balance?";
+   if(!window.confirm(promptText+"\n\n"+mint+"\n\nThis cannot be undone.")) return;
+   resultEl.textContent="Submitting "+action.toUpperCase()+"… Do not retry if the result is unresolved.";
+   try{
+     const data=await request("/api/pumpfun/manual/command",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,mint,request_id:crypto.randomUUID()})});
+     if(data.status==="confirmed"&&data.signature){
+       resultEl.textContent=action.toUpperCase()+" CONFIRMED ON-CHAIN\n"+data.signature+"\n"+data.explorer_url;
+     }else{
+       resultEl.textContent="Server response was not a confirmed transaction. Check status before retrying.";
+     }
+   }catch(e){
+     const message=String(e.message||e);
+     if(message.toLowerCase().includes("unresolved")||message.toLowerCase().includes("reconciliation")){
+       resultEl.textContent="TRANSACTION STATUS UNKNOWN — DO NOT RETRY\\n"+message+"\\nCheck transaction history and reconcile wallet/state before sending another command.";
+     }else if(message.toLowerCase().includes("failed on-chain")){
+       resultEl.textContent="TRANSACTION SUBMITTED BUT FAILED ON-CHAIN\\n"+message+"\\nCheck wallet and transaction history before sending another command.";
+     }else{
+       resultEl.textContent="ORDER NOT CONFIRMED\\n"+message+"\\nNo automatic retry was made.";
+     }
+   }
+ }
+ document.getElementById("buy").addEventListener("click",()=>submit("buy"));
+ document.getElementById("sell").addEventListener("click",()=>submit("sell"));
+ document.getElementById("disconnect").addEventListener("click",()=>{
+   sessionStorage.removeItem("polymaker_command_token");tokenEl.value="";
+   statusEl.textContent="Disconnected.";resultEl.textContent="No order submitted.";
+ });
+})();
+</script>
+</body>
+</html>

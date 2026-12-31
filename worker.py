@@ -136,6 +136,18 @@ class HealthHandler(BaseHTTPRequestHandler):
         if request_path == "/api/wallet/status":
             self._send_json(200, wallet_links.status())
             return
+        if request_path == "/api/pumpfun/manual/status":
+            import pumpfun_live
+            token = os.environ.get("PUMP_FUN_COMMAND_TOKEN", "").strip()
+            if not diagnostic_token_matches(self.headers.get("Authorization"), token):
+                self._send_json(401, {"error": "Unauthorized."})
+                return
+            self._send_json(200, {
+                "mode": "manual_commands_only",
+                "readiness": pumpfun_live.live_readiness(),
+                "automatic_event_trading": False,
+            })
+            return
         if request_path == "/api/diagnostics/established-position":
             expected_token = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
             if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
@@ -277,6 +289,22 @@ class HealthHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(page)
             return
+        if request_path == "/control":
+            try:
+                page = Path(__file__).with_name("pumpfun_control.html").read_bytes()
+            except OSError:
+                self.send_error(503, "PolyMaker control page is unavailable")
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(page)
+            return
         if request_path != "/health":
             self.send_error(404)
             return
@@ -285,15 +313,16 @@ class HealthHandler(BaseHTTPRequestHandler):
         pumpfun_enabled = pumpfun_live_mode_requested()
         if pumpfun_enabled:
             import pumpfun_live
-            import pumpfun_event_monitor
             pumpfun_readiness = pumpfun_live.live_readiness()
-            pumpfun_monitor_status = pumpfun_event_monitor.monitor_status()
-            active_mode = "pumpfun_creator_exit_live" if (
-                pumpfun_readiness.get("ready") and pumpfun_monitor_status.get("connected")
-            ) else "pumpfun_creator_exit_blocked"
-            active_live_orders = bool(
-                pumpfun_readiness.get("ready") and pumpfun_monitor_status.get("connected")
-            )
+            pumpfun_monitor_status = {
+                "connected": False, "mode": "manual_commands_only",
+                "automatic_event_trading": False,
+                "command_token_configured": bool(os.environ.get("PUMP_FUN_COMMAND_TOKEN", "").strip()),
+            }
+            active_mode = "pumpfun_manual_live_ready" if (
+                pumpfun_readiness.get("ready") and pumpfun_monitor_status["command_token_configured"]
+            ) else "pumpfun_manual_blocked"
+            active_live_orders = False
         else:
             pumpfun_readiness = {"enabled": False, "ready": False, "mode": "disabled"}
             pumpfun_monitor_status = {"connected": False, "last_error": "live_mode_disabled"}
@@ -396,6 +425,33 @@ class HealthHandler(BaseHTTPRequestHandler):
                     "error": "Safe paper-position reconciliation unavailable.",
                     "reason": type(error).__name__,
                     "state_mutated": False,
+                })
+            return
+        if request_path == "/api/pumpfun/manual/command":
+            expected_token = os.environ.get("PUMP_FUN_COMMAND_TOKEN", "").strip()
+            if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
+                self._send_json(401, {"error": "Unauthorized.", "transaction_submitted": False})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 1 or length > 4096:
+                    self._send_json(400, {"error": "Invalid request size.", "transaction_submitted": False})
+                    return
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                import pumpfun_manual
+                result = pumpfun_manual.execute_manual_command(payload)
+                self._send_json(200, {
+                    "status": "confirmed", "action": payload.get("action"),
+                    "mint": payload.get("mint"), "signature": result["signature"],
+                    "explorer_url": result["explorer_url"],
+                })
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
+                self._send_json(400, {"error": str(error), "transaction_submitted": False})
+            except Exception as error:
+                import pumpfun_manual
+                self._send_json(409, {
+                    "error": str(error)[:250], "reason": type(error).__name__,
+                    "transaction_submitted": pumpfun_manual.transaction_submission_status(error),
                 })
             return
         if request_path not in ("/api/wallet/challenge", "/api/wallet/verify"):
@@ -616,19 +672,18 @@ def run_forever():
     pumpfun_enabled = os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"
     if pumpfun_enabled:
         import pumpfun_live
-        import pumpfun_event_monitor
-        print("PUMP.FUN CREATOR-EXIT LIVE MODE REQUESTED; ESTABLISHED-COIN EXECUTOR PAUSED TO PREVENT WALLET CONFLICT", flush=True)
-        # Do not run two independent live strategies against the same wallet/state.
-        # Pump.fun starts only after its own full readiness check passes.
-        monitor_thread = None
+        import pumpfun_manual
+        print("PUMP.FUN MANUAL MINT MODE REQUESTED; AUTOMATIC EVENT TRADING DISABLED; ESTABLISHED-COIN EXECUTOR PAUSED", flush=True)
+        # User-supplied HTTP commands are the sole Pump.fun execution trigger.
+        # No launch, creator-sale, or profit-target event monitor is started.
         while True:
             readiness = pumpfun_live.live_readiness()
-            if readiness.get("ready") and (monitor_thread is None or not monitor_thread.is_alive()):
-                monitor_thread = pumpfun_event_monitor.start_monitor()
-                print("PUMP.FUN CREATOR-EXIT EVENT MONITOR STARTED:", bool(monitor_thread), flush=True)
-            elif not readiness.get("ready"):
-                print("PUMP.FUN LIVE MODE BLOCKED BY PREFLIGHT:", readiness, flush=True)
-            time.sleep(10)
+            command_token_ready = bool(os.environ.get("PUMP_FUN_COMMAND_TOKEN", "").strip())
+            if not readiness.get("ready") or not command_token_ready:
+                print("PUMP.FUN MANUAL COMMANDS BLOCKED:", readiness.get("reason", "command token missing"), flush=True)
+            else:
+                print("PUMP.FUN MANUAL COMMAND API READY; automatic event trading remains disabled", flush=True)
+            time.sleep(60)
     else:
         print("ESTABLISHED SOLANA COINS: metrics-gated discovery; completed 1m/5m OHLCV signals; Jupiter execution safeguards active", flush=True)
         close_bonk_position_once()
