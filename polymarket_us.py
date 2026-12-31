@@ -242,20 +242,90 @@ class PolymarketUSClient:
         return {"status": "quote_accepted_last_look_reconciliation_required",
                 "rfq_id": rfq_id, "quote_id": quote_id, "response": result}
 
+    def get_rfq_user_id(self) -> str:
+        """Return the authenticated participant's public RFQ user ID."""
+        result = self._request("GET", "/v1/rfqs/user-id")
+        user_id = result.get("rfqUserId")
+        if not isinstance(user_id, str) or not user_id.strip():
+            raise PolymarketUSError("RFQ user-ID response omitted rfqUserId")
+        return user_id
+
     def confirm_accepted_rfq_quote(self, rfq_id: str, quote_id: str,
                                     accepted_quote_snapshot: dict,
                                     env: Mapping[str, str] | None = None) -> dict:
-        """Fail closed: this Retail API client cannot perform maker last-look.
+        """Confirm last-look only when this authenticated account created the quote.
 
-        Polymarket US assigns last-look confirmation to the quoting maker, using
-        the maker's authenticated RFQ workflow. This client is authenticated as
-        the Retail requester. Reusing its Retail credentials or guessing a
-        requester-side /confirm route would be an unsafe role/API mismatch.
+        A requester accepts a maker's quote; the selected maker must then
+        confirm it. The Retail API exposes the same confirmation route, but
+        account ownership is checked against creatorRfqUserId before any write.
+        A requester must wait for the maker and reconcile the resulting state.
         """
-        raise PolymarketUSError(
-            "Maker last-look is not supported by the Retail requester client; "
-            "use the documented maker-authenticated RFQ workflow"
-        )
+        env = self.env if env is None else env
+        if not live_trading_is_armed(env):
+            raise PolymarketUSError("Polymarket US live execution is locked")
+        if not all(isinstance(x, str) and x.strip() and len(x) <= 256
+                   for x in (rfq_id, quote_id)):
+            raise PolymarketUSError("Valid RFQ and quote IDs are required")
+        if not isinstance(accepted_quote_snapshot, dict):
+            raise PolymarketUSError("A fresh accepted quote snapshot is required")
+        if (accepted_quote_snapshot.get("id") != quote_id
+                or accepted_quote_snapshot.get("rfqId") != rfq_id
+                or accepted_quote_snapshot.get("status") != "QUOTE_STATUS_ACCEPTED"):
+            raise PolymarketUSError("A matching, freshly accepted quote is required")
+        maker_user_id = accepted_quote_snapshot.get("creatorRfqUserId")
+        if not isinstance(maker_user_id, str) or not maker_user_id.strip():
+            raise PolymarketUSError("Accepted quote omitted maker identity; refusing confirmation")
+        own_user_id = self.get_rfq_user_id()
+        if own_user_id != maker_user_id:
+            raise PolymarketUSError(
+                "This account is the RFQ requester, not the selected quote's maker; "
+                "wait for the maker to confirm and reconcile the quote"
+            )
+        path = f"/v1/rfqs/{quote(rfq_id, safe='')}/quotes/{quote(quote_id, safe='')}/confirm"
+        result = self._request("PUT", path, {})
+        return {"status": "maker_confirmation_submitted_reconciliation_required",
+                "rfq_id": rfq_id, "quote_id": quote_id, "response": result}
+
+    def reconcile_accepted_rfq_quote(self, rfq_id: str, quote_id: str) -> dict:
+        """Read current quote state and paired order IDs after requester acceptance."""
+        if not all(isinstance(x, str) and x.strip() and len(x) <= 256
+                   for x in (rfq_id, quote_id)):
+            raise PolymarketUSError("Valid RFQ and quote IDs are required")
+        result = self.get_rfqs_quotes(rfqId=rfq_id, quoteId=quote_id)
+        quotes = result.get("quotes")
+        if not isinstance(quotes, list):
+            raise PolymarketUSError("Quote reconciliation returned an unexpected response shape")
+        matches = [item for item in quotes if isinstance(item, dict)
+                   and item.get("id") == quote_id and item.get("rfqId") == rfq_id]
+        if len(matches) != 1:
+            raise PolymarketUSError("Could not uniquely reconcile the accepted RFQ quote")
+        current = matches[0]
+        status = current.get("status")
+        if status == "QUOTE_STATUS_EXECUTED":
+            requester_order_id = current.get("rfqCreatorOrderId")
+            maker_order_id = current.get("creatorOrderId")
+            if not all(isinstance(x, str) and x.strip()
+                       for x in (requester_order_id, maker_order_id)):
+                raise PolymarketUSError(
+                    "Executed quote omitted one or both paired order IDs; manual reconciliation required"
+                )
+            return {"status": "paired_orders_submitted_reconciliation_required",
+                    "rfq_id": rfq_id, "quote_id": quote_id,
+                    "requester_order_id": requester_order_id,
+                    "maker_order_id": maker_order_id,
+                    "quote": current}
+        if status == "QUOTE_STATUS_CONFIRMED":
+            return {"status": "maker_confirmed_execution_pending",
+                    "rfq_id": rfq_id, "quote_id": quote_id, "quote": current}
+        if status == "QUOTE_STATUS_ACCEPTED":
+            return {"status": "awaiting_maker_confirmation",
+                    "rfq_id": rfq_id, "quote_id": quote_id, "quote": current}
+        if status in ("QUOTE_STATUS_FAILED", "QUOTE_STATUS_EXPIRED",
+                      "QUOTE_STATUS_CANCELED", "QUOTE_STATUS_REJECTED"):
+            return {"status": "quote_not_executed", "rfq_id": rfq_id,
+                    "quote_id": quote_id, "quote": current}
+        return {"status": "quote_state_unrecognized_no_retry",
+                "rfq_id": rfq_id, "quote_id": quote_id, "quote": current}
 
     def get_portfolio_positions(self) -> dict:
         """Read-only account positions request for reconciliation."""
