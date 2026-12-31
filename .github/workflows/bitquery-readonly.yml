@@ -2,10 +2,12 @@ name: Bitquery Read-Only Tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
   push:
     branches:
       - "feature/**"
+      - "feat/**"
+      - "fix/**"
 
 permissions:
   contents: read
