@@ -68,6 +68,15 @@ class PolymarketUSCoordinator:
         result["account_preflight"] = "read_only_ok"
         position_rows = positions.get("positions")
         result["open_positions_reported"] = len(position_rows) if isinstance(position_rows, list) else None
+        # Re-evaluate with freshly reconciled positions so an opposing 1m or 5m
+        # signal can be surfaced as a SELL rather than another BUY.
+        signals = self.signal_provider(snapshots, balances, positions, {})
+        if signals is None:
+            signals = []
+        if not isinstance(signals, list):
+            raise CoordinatorBlocked("Strategy provider must return a list of signals")
+        result["qualified_signals"] = len(signals)
+        result["signal_actions"] = [item.get("action") for item in signals if isinstance(item, dict)]
 
         ledger = self.ledger or RiskLedger()
         ledger_snapshot = ledger.snapshot()
