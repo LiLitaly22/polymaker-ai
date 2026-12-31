@@ -15,13 +15,13 @@ class ComboStrategyTests(unittest.TestCase):
         self.assertEqual(combo_taker_fee(100, "0.75", "SELL"), Decimal("2.90"))
 
     def test_fee_uses_half_even_rounding_at_exact_half_cent_boundaries(self):
-        # At p=.50, fee = .25*theta + .001875 for one contract.
+        # At p=.50, the full formula is .25*theta + .0024609375 per contract.
         self.assertEqual(
-            combo_taker_fee(1, "0.50", "BUY", theta="0.0125"),
+            combo_taker_fee(1, "0.50", "BUY", theta="0.01015625"),
             Decimal("0.00"),
         )
         self.assertEqual(
-            combo_taker_fee(1, "0.50", "BUY", theta="0.0525"),
+            combo_taker_fee(1, "0.50", "BUY", theta="0.05015625"),
             Decimal("0.02"),
         )
 
@@ -66,7 +66,6 @@ class ComboStrategyTests(unittest.TestCase):
         self.assertTrue(result["net_return_ok"])
 
     def test_one_hundred_fee_cases_across_buy_and_sell_prices(self):
-        # 50 prices x 2 sides = 100 deterministic fee calculations.
         checked = 0
         for cents in range(1, 100, 2):
             price = Decimal(cents) / Decimal("100")
