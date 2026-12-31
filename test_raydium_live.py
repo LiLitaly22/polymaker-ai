@@ -125,7 +125,7 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
              patch.object(raydium_live, "_RPC_RATE_LIMIT_UNTIL", 0.0), \\
              patch.object(raydium_live, "_RPC_RATE_LIMIT_BACKOFF_SECONDS", 30.0), \\
              patch.object(raydium_live.requests, "post", return_value=response), \\
-             patch.object(raydium_live.time, "monotonic", side_effect=[100.0, 100.0]):
+             patch.object(raydium_live.time, "monotonic", return_value=100.0):
             with self.assertRaises(raydium_live.requests.HTTPError):
                 raydium_live._rpc("getBalance", ["wallet"])
             self.assertEqual(raydium_live._RPC_RATE_LIMIT_UNTIL, 145.0)
