@@ -53,6 +53,26 @@ class PumpFunManualCommandTests(unittest.TestCase):
         self.assertEqual(kwargs["amount"], "100%")
         self.assertFalse(kwargs["denominated_in_sol"])
 
+    def test_submission_status_distinguishes_failed_and_ambiguous(self):
+        self.assertIs(
+            pumpfun_manual.transaction_submission_status(
+                pumpfun_live.LiveTradingError("Submitted transaction failed on-chain")
+            ),
+            True,
+        )
+        self.assertEqual(
+            pumpfun_manual.transaction_submission_status(
+                pumpfun_live.LiveTradingError("Transaction was submitted but confirmation is unresolved")
+            ),
+            "unknown",
+        )
+        self.assertIs(
+            pumpfun_manual.transaction_submission_status(
+                pumpfun_live.LiveTradingError("Live trading is disabled; no transaction was submitted")
+            ),
+            False,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
