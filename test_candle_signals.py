@@ -8,6 +8,7 @@ import candle_signals
 class CandleSignalTests(unittest.TestCase):
     def setUp(self):
         candle_signals.clear_cache()
+        candle_signals._RATE_LIMIT_UNTIL = 0.0
 
     def response(self, rows):
         response = Mock()
@@ -34,6 +35,29 @@ class CandleSignalTests(unittest.TestCase):
         self.assertGreaterEqual(len(candles), candle_signals.MIN_CANDLES)
         self.assertEqual(candles, sorted(candles, key=lambda item: item["timestamp"]))
         self.assertNotEqual(candles[-1]["timestamp"], now)
+
+
+    def test_429_sets_shared_retry_after_cooldown(self):
+        import requests
+        now = 1_900_000_000.0
+        response = self.response([])
+        response.status_code = 429
+        response.headers = {"Retry-After": "45"}
+        response.raise_for_status.side_effect = requests.HTTPError("429", response=response)
+        with patch.object(candle_signals._SESSION, "get", return_value=response), patch.object(candle_signals, "_LAST_REQUEST", time.monotonic() - 10):
+            with self.assertRaises(requests.HTTPError):
+                candle_signals.fetch_closed_candles("pool", "mint", "1m", now=now)
+        self.assertGreaterEqual(candle_signals._RATE_LIMIT_UNTIL - time.monotonic(), 44)
+
+    def test_shared_cooldown_is_honored_before_next_interval_request(self):
+        now = 1_900_000_000.0
+        candle_signals._RATE_LIMIT_UNTIL = time.monotonic() + 45
+        response = self.response([])
+        with patch.object(candle_signals._SESSION, "get", return_value=response), patch.object(candle_signals.time, "sleep") as sleep, patch.object(candle_signals, "_LAST_REQUEST", time.monotonic()):
+            with self.assertRaises(candle_signals.CandleDataError):
+                candle_signals.fetch_closed_candles("pool", "mint", "5m", now=now)
+        self.assertTrue(sleep.called)
+        self.assertGreaterEqual(sleep.call_args.args[0], 44)
 
     def test_rejects_insufficient_completed_history(self):
         now = 1_900_000_000.0
