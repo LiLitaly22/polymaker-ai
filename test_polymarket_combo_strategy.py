@@ -43,7 +43,7 @@ class ComboStrategyTests(unittest.TestCase):
     def test_one_hundred_fee_cases_across_buy_and_sell_prices(self):
         # 50 prices x 2 sides = 100 deterministic fee calculations.
         checked = 0
-        for cents in range(5, 100, 2):
+        for cents in range(1, 100, 2):
             price = Decimal(cents) / Decimal("100")
             for side in ("BUY", "SELL"):
                 fee = combo_taker_fee(3, str(price), side)
