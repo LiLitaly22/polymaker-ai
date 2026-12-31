@@ -1,6 +1,6 @@
 """Authenticated manual Pump.fun mint command execution.
 
-The only accepted commands are BUY $3 USD and SELL 100% for a supplied mint.
+The only accepted commands are BUY $5 USD and SELL 100% for a supplied mint.
 Each request must carry a fresh UUID so retries cannot duplicate execution.
 """
 from __future__ import annotations
@@ -40,14 +40,15 @@ def execute_manual_command(payload):
             readiness.get("reason", "Pump.fun live preflight is not ready")
         )
     if action == "buy":
-        sol_amount = 3.0 / pumpfun_live._sol_usd()
+        sol_amount = 5.0 / pumpfun_live._sol_usd()
         if sol_amount > 0.05:
             raise pumpfun_live.LiveTradingError(
-                "A $3 buy exceeds the existing 0.05 SOL per-trade safety cap"
+                "A $5 buy exceeds the existing 0.05 SOL per-trade safety cap"
             )
         return pumpfun_live.execute_trade(
             action="buy", mint=mint, amount=sol_amount,
             denominated_in_sol=True, idempotency_key="manual:" + request_id,
+            max_trade_usd=5.0,
         )
     return pumpfun_live.execute_trade(
         action="sell", mint=mint, amount="100%",
