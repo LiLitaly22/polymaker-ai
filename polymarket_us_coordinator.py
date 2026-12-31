@@ -67,7 +67,9 @@ class PolymarketUSCoordinator:
         positions = client.get_portfolio_positions()
         result["account_preflight"] = "read_only_ok"
         position_rows = positions.get("positions")
-        result["open_positions_reported"] = len(position_rows) if isinstance(position_rows, list) else None
+        result["open_positions_reported"] = (
+            len(position_rows) if isinstance(position_rows, (list, dict)) else None
+        )
         # Re-evaluate with freshly reconciled positions so an opposing 1m or 5m
         # signal can be surfaced as a SELL rather than another BUY.
         signals = self.signal_provider(snapshots, balances, positions, {})
