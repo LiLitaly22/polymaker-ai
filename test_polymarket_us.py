@@ -158,6 +158,11 @@ class PolymarketUSTests(unittest.TestCase):
                        POLYMARKET_US_EXECUTION_ARMED="true")
         client = PolymarketUSClient(env, session=session)
         accepted = {"id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_ACCEPTED"}
+        # The requester accepts; only the selected maker confirms last look.
+        with self.assertRaises(PolymarketUSError):
+            client.confirm_accepted_rfq_quote("rfq-1", "q-1", accepted, env=env)
+        session.request.assert_not_called()
+        env["POLYMARKET_US_RFQ_ROLE"] = "MAKER"
         result = client.confirm_accepted_rfq_quote("rfq-1", "q-1", accepted, env=env)
         self.assertEqual(result["status"],
                          "quote_confirmed_orders_submitted_reconciliation_required")
