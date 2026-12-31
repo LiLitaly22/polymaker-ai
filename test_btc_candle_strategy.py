@@ -153,7 +153,7 @@ class BTCCandleStrategyTests(unittest.TestCase):
         fetcher = lambda interval: trend_candles(
             "short" if interval == "1m" else "long",
             interval=60 if interval == "1m" else 300)
-        positions = {"positions": [{"market_slug": "btc-window", "direction": "long"}]}
+        positions = {"positions": {"btc-window": {"netPositionDecimal": "2.5"}}, "eof": True}
         signals = build_btc_signals(snapshots, positions=positions, candle_fetcher=fetcher)
         self.assertEqual(len(signals), 1)
         self.assertEqual(signals[0]["action"], "SELL")
