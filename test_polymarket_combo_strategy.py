@@ -40,5 +40,18 @@ class ComboStrategyTests(unittest.TestCase):
         self.assertTrue(result["net_return_ok"])
 
 
+    def test_one_hundred_fee_cases_across_buy_and_sell_prices(self):
+        # 50 prices x 2 sides = 100 deterministic fee calculations.
+        checked = 0
+        for cents in range(5, 100, 2):
+            price = Decimal(cents) / Decimal("100")
+            for side in ("BUY", "SELL"):
+                fee = combo_taker_fee(3, str(price), side)
+                self.assertGreaterEqual(fee, Decimal("0"))
+                self.assertEqual(fee, fee.quantize(Decimal("0.01")))
+                checked += 1
+        self.assertEqual(checked, 100)
+
+
 if __name__ == "__main__":
     unittest.main()
