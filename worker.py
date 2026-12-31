@@ -12,12 +12,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from polymarket_us_scanner import fetch_btc_market_snapshots
+from polymarket_us_coordinator import PolymarketUSCoordinator
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
 from bitquery_readonly import BitqueryReadOnlyMonitor
 
 bitquery_monitor = BitqueryReadOnlyMonitor()
+polymarket_us_coordinator = PolymarketUSCoordinator()
 
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
@@ -278,7 +279,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             },
             "pumpfun_paper_enabled": False,
             "established_coin_monitor_enabled": not pumpfun_enabled,
-            "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "scanner_mode": "read_only", "paper_trading_enabled": False, "live_orders_enabled": False},
+            "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "coordinator": "connected_fail_closed", "strategy_configured": False, "paper_trading_enabled": False, "live_orders_enabled": False},
             "bitquery_read_only": bitquery_status,
         }).encode("utf-8")
         self.send_response(200)
@@ -394,10 +395,18 @@ def start_health_server():
 
 
 def scan_once():
-    """Read-only BTC Up/Down scan; never creates simulated or live orders."""
-    snapshots = fetch_btc_market_snapshots(window_minutes=20, limit=500)
-    print("POLYMARKET US BTC SCAN COMPLETE:", "markets=", len(snapshots), "mode=read_only", "paper_orders=0", "live_orders=0", flush=True)
-    return snapshots
+    """Run the fail-closed Polymarket US scan/preflight coordinator."""
+    result = polymarket_us_coordinator.tick()
+    print(
+        "POLYMARKET US COORDINATOR:",
+        "status=", result.get("status"),
+        "markets=", result.get("markets_seen"),
+        "live_armed=", result.get("live_armed"),
+        "orders_submitted=", result.get("orders_submitted"),
+        "blocked_reason=", result.get("execution_blocked_reason"),
+        flush=True,
+    )
+    return result
 
 
 def polymarket_scan_loop():
