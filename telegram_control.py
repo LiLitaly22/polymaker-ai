@@ -97,7 +97,7 @@ def handle_message(token, allowed_chat_id, message):
         if action == "buy":
             result = live_adapter.buy(mint, request_id, manual=True)
         else:
-            result = live_adapter.sell(mint, request_id)
+            result = live_adapter.sell(mint, request_id, manual=True)
         _reply(token, chat_id,
                f"{action.upper()} {result.get('status', 'submitted')}\n"
                f"Mint: {mint}\nSignature: {result.get('signature', 'unavailable')}")
