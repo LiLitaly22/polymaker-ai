@@ -64,6 +64,19 @@ class PolymarketUSTests(unittest.TestCase):
         self.assertEqual(session.request.call_args.args[:2],
                          ("GET", "https://api.polymarket.us/v1/portfolio/positions"))
 
+    def test_order_lookup_uses_documented_v2_read_endpoint(self):
+        session = Mock()
+        session.request.return_value = Response({"order": {
+            "id": "order-1", "state": "ORDER_STATE_FILLED",
+            "quantity": "3", "cumQuantity": "3", "leavesQuantity": "0",
+        }})
+        client = PolymarketUSClient(test_env(), session=session)
+        result = client.get_order("order-1")
+        self.assertEqual(result["order"]["state"], "ORDER_STATE_FILLED")
+        self.assertEqual(
+            session.request.call_args.args[:2],
+            ("GET", "https://api.polymarket.us/v2/order/order-1"))
+
     def test_signs_timestamp_method_and_path(self):
         session = Mock()
         session.request.return_value = Response({"balances": []})
