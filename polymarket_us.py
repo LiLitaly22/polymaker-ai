@@ -182,7 +182,8 @@ class PolymarketUSClient:
     def create_market_buy(self, market_slug: str, amount_usd: Any, signal_id: str,
                           ledger, env: Mapping[str, str] | None = None,
                           daily_loss_cap_usd: Any = 3.0,
-                          slippage_bips: int | None = None) -> dict:
+                          slippage_bips: int | None = None,
+                          direction: str = "long") -> dict:
         """Submit a capped market BUY after durable reservation.
 
         The ledger must provide reserve() and mark_submitted(). An ambiguous
@@ -194,6 +195,8 @@ class PolymarketUSClient:
             raise PolymarketUSError("Polymarket US live execution is locked; paper mode remains active")
         if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
             raise PolymarketUSError("A valid Polymarket US market slug is required")
+        if direction not in ("long", "short"):
+            raise PolymarketUSError("Order direction must be long or short")
         amount = validate_cash_order(amount_usd, env.get("POLYMARKET_US_MAX_ORDER_USD", "3"))
         daily_cap = _positive_number(daily_loss_cap_usd, "Daily loss cap")
         if slippage_bips is not None and (
@@ -208,7 +211,10 @@ class PolymarketUSClient:
             "marketSlug": market_slug.strip(),
             "type": "ORDER_TYPE_MARKET",
             "cashOrderQty": {"value": f"{amount:.2f}", "currency": "USD"},
-            "intent": "ORDER_INTENT_BUY_LONG",
+            "intent": (
+                "ORDER_INTENT_BUY_LONG" if direction == "long"
+                else "ORDER_INTENT_BUY_SHORT"
+            ),
             "tif": "TIME_IN_FORCE_IMMEDIATE_OR_CANCEL",
             "synchronousExecution": True,
             "maxBlockTime": str(int(env.get("POLYMARKET_US_MAX_BLOCK_TIME", "5"))),
