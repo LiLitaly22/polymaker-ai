@@ -289,7 +289,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         raydium_jupiter = {
             "provider": "Established Solana coins (metrics-gated) + Jupiter Swap API V2",
             "mode": "paper" if pumpfun_enabled else ("live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper"),
-            "paper_strategy_enabled": not pumpfun_enabled,
+            "paper_strategy_enabled": False,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
             "live_orders_enabled": bool(not pumpfun_enabled and wallet_status.get("enabled") and wallet_status.get("ready")),
