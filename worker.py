@@ -178,7 +178,8 @@ class HealthHandler(BaseHTTPRequestHandler):
                     ),
                     "live_adapter_position_symbol": (
                         next((coin["symbol"] for coin in established_strategy.ESTABLISHED_COINS
-                              if execution_state.get("position")                              and execution_state["position"].get("mint") == coin["mint"]), None)
+                              if execution_state.get("position")
+                              and execution_state["position"].get("mint") == coin["mint"]), None)
                     ),
                     "wallet_sol": live_adapter._wallet_sol(address),
                     "coins": positions,
@@ -383,7 +384,8 @@ class HealthHandler(BaseHTTPRequestHandler):
         return
 
 
-def start_health_server():    port = int(os.environ.get("PORT", "8080"))
+def start_health_server():
+    port = int(os.environ.get("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
