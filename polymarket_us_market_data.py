@@ -49,9 +49,10 @@ class PolymarketUSMarketData:
     def list_markets(self, **filters) -> dict:
         """List markets from the public gateway; caller controls pagination/filters."""
         allowed = {
-            "limit", "offset", "orderBy", "orderDirection", "ids", "active",
-            "closed", "archived", "minVolume", "startDateMin", "startDateMax",
-            "endDateMin", "endDateMax", "tagIds", "includeHidden",
+            "limit", "offset", "orderBy", "orderDirection", "id", "slug",
+            "active", "closed", "archived", "volumeNumMin", "volumeNumMax",
+            "startDateMin", "startDateMax", "endDateMin", "endDateMax",
+            "relatedTags",
         }
         if set(filters) - allowed:
             raise PublicMarketDataError("Unsupported public market-list filter")
