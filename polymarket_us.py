@@ -102,13 +102,14 @@ class PolymarketUSClient:
             "Accept": "application/json",
         }
 
-    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None,
+                 params: dict | None = None) -> dict:
         if not path.startswith("/v1/") or "?" in path or "#" in path:
             raise PolymarketUSError("Only fixed Polymarket US v1 API paths are allowed")
         try:
             response = self.session.request(
                 method.upper(), self.base_url + path,
-                headers=self._headers(method, path), json=payload,
+                headers=self._headers(method, path), json=payload, params=params,
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:
@@ -128,6 +129,118 @@ class PolymarketUSClient:
     def get_account_balances(self) -> dict:
         """Read-only account balance request."""
         return self._request("GET", BALANCES_PATH)
+
+    def check_rfq_access(self) -> dict:
+        """Read-only RFQ-beta access probe using the official SDK RFQ trades route.
+
+        This confirms access to RFQ trade history only; it does not prove that
+        requester-side Combo RFQ creation/acceptance endpoints are enabled.
+        """
+        try:
+            result = self._request("GET", "/v1/rfqs/trades", params={"limit": 1})
+            trades = result.get("trades")
+            if not isinstance(trades, list):
+                return {"status": "unknown_response", "access": False,
+                        "detail": "RFQ endpoint returned an unexpected response shape"}
+            return {"status": "accessible", "access": True,
+                    "trade_history_probe_count": len(trades),
+                    "requester_combo_workflow_verified": False}
+        except PolymarketUSError as exc:
+            message = str(exc)
+            if "HTTP 403" in message:
+                status = "not_authorized_or_beta_not_enabled"
+            elif "HTTP 401" in message or "credentials are missing" in message:
+                status = "authentication_failed"
+            elif "HTTP 429" in message:
+                status = "rate_limited"
+            else:
+                status = "unavailable"
+            return {"status": status, "access": False,
+                    "detail": message[:240],
+                    "requester_combo_workflow_verified": False}
+
+    def get_rfqs(self, **filters) -> dict:
+        """Read visible RFQs. Filters are passed as documented query parameters."""
+        allowed = {"limit", "cursor", "rfqId", "symbol", "status", "userFilter"}
+        if set(filters) - allowed:
+            raise PolymarketUSError("Unsupported RFQ query filter")
+        limit = filters.get("limit", 100)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise PolymarketUSError("RFQ query limit must be an integer from 1 to 100")
+        return self._request("GET", "/v1/rfqs", params=filters or {"limit": 100})
+
+    def get_rfqs_quotes(self, **filters) -> dict:
+        """Read visible quotes. The API requires rfqId or a self-filter."""
+        allowed = {"limit", "cursor", "quoteId", "rfqId", "status",
+                   "userFilter", "rfqUserFilter"}
+        if set(filters) - allowed:
+            raise PolymarketUSError("Unsupported quote query filter")
+        limit = filters.get("limit", 100)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise PolymarketUSError("Quote query limit must be an integer from 1 to 100")
+        if not filters.get("rfqId") and not (
+            filters.get("userFilter") == "USER_FILTER_SELF"
+            or filters.get("rfqUserFilter") == "USER_FILTER_SELF"
+        ):
+            raise PolymarketUSError("Quote query requires rfqId or a documented self filter")
+        return self._request("GET", "/v1/rfqs/quotes", params=filters)
+
+    def create_rfq(self, symbol: str, qty_decimal: str | None = None,
+                   cash_order_qty: str | None = None, rest_remainder: bool = False,
+                   env: Mapping[str, str] | None = None) -> dict:
+        """Create a requester RFQ. This is gated because it starts a live workflow."""
+        env = self.env if env is None else env
+        if not live_trading_is_armed(env):
+            raise PolymarketUSError("Polymarket US live execution is locked")
+        if not isinstance(symbol, str) or not symbol.strip() or len(symbol) > 256:
+            raise PolymarketUSError("A valid exact combo symbol is required")
+        if bool(qty_decimal) == bool(cash_order_qty):
+            raise PolymarketUSError("Provide exactly one of qty_decimal or cash_order_qty")
+        payload = {"symbol": symbol.strip(), "restRemainder": bool(rest_remainder)}
+        if qty_decimal is not None:
+            qty = _positive_number(qty_decimal, "RFQ quantity")
+            payload["qtyDecimal"] = format(qty, ".8f").rstrip("0").rstrip(".")
+        if cash_order_qty is not None:
+            amount = validate_cash_order(cash_order_qty)
+            payload["cashOrderQty"] = f"{amount:.2f}"
+        result = self._request("POST", "/v1/rfqs", payload)
+        rfq_id = result.get("rfqId")
+        if not isinstance(rfq_id, str) or not rfq_id.strip():
+            raise PolymarketUSError("RFQ response omitted rfqId; reconcile before retrying")
+        return {"status": "rfq_created_reconcile_required", "rfq_id": rfq_id,
+                "response": result}
+
+    def accept_rfq_quote(self, rfq_id: str, quote_id: str, accepted_side: str,
+                         rfq_snapshot: dict, quote_snapshot: dict,
+                         env: Mapping[str, str] | None = None) -> dict:
+        """Accept a freshly observed active quote after validating its RFQ and $3 cap.
+
+        Acceptance starts the maker's last-look workflow and can lead to paired
+        live orders after maker confirmation. The caller must pass fresh GET
+        snapshots; no blind retries are allowed.
+        """
+        env = self.env if env is None else env
+        if not live_trading_is_armed(env):
+            raise PolymarketUSError("Polymarket US live execution is locked")
+        if not all(isinstance(x, str) and x.strip() and len(x) <= 256
+                   for x in (rfq_id, quote_id)):
+            raise PolymarketUSError("Valid RFQ and quote IDs are required")
+        if accepted_side not in ("SIDE_BUY", "SIDE_SELL"):
+            raise PolymarketUSError("accepted_side must be SIDE_BUY or SIDE_SELL")
+        if not isinstance(rfq_snapshot, dict) or not isinstance(quote_snapshot, dict):
+            raise PolymarketUSError("Fresh RFQ and quote snapshots are required")
+        if rfq_snapshot.get("id") != rfq_id or quote_snapshot.get("rfqId") != rfq_id:
+            raise PolymarketUSError("RFQ and quote snapshots do not match the requested RFQ")
+        if quote_snapshot.get("id") != quote_id or quote_snapshot.get("status") != "QUOTE_STATUS_ACTIVE":
+            raise PolymarketUSError("A freshly reconciled active quote is required")
+        amount = rfq_snapshot.get("cashOrderQty")
+        if amount is None:
+            raise PolymarketUSError("RFQ cashOrderQty is missing; cannot enforce the $3 cap")
+        validate_cash_order(amount)
+        path = f"/v1/rfqs/{quote(rfq_id, safe='')}/quotes/{quote(quote_id, safe='')}/accept"
+        result = self._request("PUT", path, {"acceptedSide": accepted_side})
+        return {"status": "quote_accepted_last_look_reconciliation_required",
+                "rfq_id": rfq_id, "quote_id": quote_id, "response": result}
 
     def get_portfolio_positions(self) -> dict:
         """Read-only account positions request for reconciliation."""
