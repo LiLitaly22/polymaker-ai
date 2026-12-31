@@ -103,8 +103,11 @@ class PolymarketUSClient:
         }
 
     def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
-        if not path.startswith("/v1/") or "?" in path or "#" in path:
-            raise PolymarketUSError("Only fixed Polymarket US v1 API paths are allowed")
+        allowed_path = path.startswith("/v1/") or (
+            method.upper() == "GET" and path.startswith("/v2/")
+        )
+        if not allowed_path or "?" in path or "#" in path:
+            raise PolymarketUSError("Only fixed Polymarket US v1 paths and read-only v2 lookups are allowed")
         try:
             response = self.session.request(
                 method.upper(), self.base_url + path,
@@ -137,7 +140,9 @@ class PolymarketUSClient:
         """Read-only order lookup; use the exchange ID returned by create_market_buy."""
         if not isinstance(order_id, str) or not order_id.strip() or len(order_id) > 256:
             raise PolymarketUSError("A valid exchange order ID is required")
-        return self._request("GET", f"/v1/orders/{quote(order_id, safe='')}")
+        # The documented v2 read endpoint returns the current order snapshot,
+        # including state, cumQuantity and leavesQuantity for fill reconciliation.
+        return self._request("GET", f"/v2/order/{quote(order_id, safe='')}")
 
     def close_position(self, market_slug: str, position_confirmed: bool,
                        env: Mapping[str, str] | None = None,
