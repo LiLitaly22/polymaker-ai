@@ -448,10 +448,10 @@ class HealthHandler(BaseHTTPRequestHandler):
             except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as error:
                 self._send_json(400, {"error": str(error), "transaction_submitted": False})
             except Exception as error:
-                message = str(error).lower()
+                import pumpfun_manual
                 self._send_json(409, {
                     "error": str(error)[:250], "reason": type(error).__name__,
-                    "transaction_submitted": "unknown" if ("unresolved" in message or "reconciliation" in message) else False,
+                    "transaction_submitted": pumpfun_manual.transaction_submission_status(error),
                 })
             return
         if request_path not in ("/api/wallet/challenge", "/api/wallet/verify"):
