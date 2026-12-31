@@ -8,9 +8,14 @@ from btc_candle_strategy import (
 
 
 def trend_candles(direction, count=40, interval=60):
+    increments = [1.0, -0.5, 1.0, -0.5, -0.5] * 7 + [1.0, -0.5, 1.0]
+    if direction == "short":
+        increments = [-value for value in increments]
+    close = 100.0 if direction == "long" else 120.0
     rows = []
     for index in range(count):
-        close = 100.0 + index * 0.5 if direction == "long" else 120.0 - index * 0.5
+        if index:
+            close += increments[index - 1]
         rows.append({
             "timestamp": 1_900_000_000.0 + index * interval,
             "open": close - 0.1 if direction == "long" else close + 0.1,
