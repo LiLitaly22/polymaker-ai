@@ -101,6 +101,38 @@ class PolymarketUSTests(unittest.TestCase):
         self.assertEqual(result["order_id"], "us-order-123")
         self.assertEqual(ledger.submitted, [("signal-2", "us-order-123")])
 
+    def test_market_buy_maps_short_direction_to_buy_short_intent(self):
+        session = Mock()
+        session.request.return_value = Response({"id": "us-order-short-1", "executions": []})
+        env = test_env(
+            POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+            POLYMARKET_US_LIVE_KILL_SWITCH="false",
+            POLYMARKET_US_EXECUTION_ARMED="true",
+        )
+        client = PolymarketUSClient(env, session=session)
+        ledger = Ledger()
+        result = client.create_market_buy(
+            "market-slug", 3.00, "signal-short-1", ledger, direction="short")
+        payload = session.request.call_args.kwargs["json"]
+        self.assertEqual(payload["intent"], "ORDER_INTENT_BUY_SHORT")
+        self.assertEqual(result["amount_usd"], 3.0)
+
+    def test_market_buy_rejects_unknown_direction_before_reservation(self):
+        session = Mock()
+        client = PolymarketUSClient(test_env(), session=session)
+        ledger = Ledger()
+        with self.assertRaises(PolymarketUSError):
+            client.create_market_buy(
+                "market-slug", 1.0, "signal-invalid-side", ledger,
+                env=test_env(
+                    POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+                    POLYMARKET_US_LIVE_KILL_SWITCH="false",
+                    POLYMARKET_US_EXECUTION_ARMED="true",
+                ),
+                direction="sideways")
+        self.assertEqual(ledger.reservations, [])
+        session.request.assert_not_called()
+
     def test_close_requires_fresh_position_confirmation_and_live_gates(self):
         session = Mock()
         client = PolymarketUSClient(test_env(), session=session)
