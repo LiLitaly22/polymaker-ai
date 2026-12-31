@@ -1,13 +1,10 @@
 import unittest
 from unittest.mock import Mock
 
-from btc_candle_strategy import (
-    StrategyDataError, _rsi, build_btc_signals, evaluate_btc_strategy,
-    fetch_btc_candles,
-)
+from btc_candle_strategy import StrategyDataError, build_btc_signals, evaluate_btc_strategy, fetch_btc_candles
 
 
-def trend_candles(direction, count=40, interval=60, breakout=False):
+def trend_candles(direction, count=40, interval=60):
     increments = [1.0, -0.5, 1.0, -0.5, -0.5] * 7 + [1.0, -0.5, 1.0, -0.5]
     if direction == "short":
         increments = [-value for value in increments]
@@ -22,14 +19,6 @@ def trend_candles(direction, count=40, interval=60, breakout=False):
             "high": close + 0.2, "low": close - 0.2,
             "close": close, "volume": 10.0,
         })
-    if breakout:
-        previous = rows[-2]
-        close = previous["high"] + 0.8 if direction == "long" else previous["low"] - 0.8
-        rows[-1] = {
-            "timestamp": rows[-1]["timestamp"], "open": close - 0.3 if direction == "long" else close + 0.3,
-            "high": close + 0.2, "low": close - 0.2,
-            "close": close, "volume": 12.0,
-        }
     return rows
 
 
@@ -54,35 +43,29 @@ class BTCCandleStrategyTests(unittest.TestCase):
         with self.assertRaises(StrategyDataError):
             fetch_btc_candles("1m", now=1_900_000_000, session=Mock(get=Mock(return_value=response)))
 
-    def test_5m_signal_waits_for_confirming_1m_candle(self):
-        result = evaluate_btc_strategy(trend_candles("long"), trend_candles("long", interval=300))
+    def test_either_timeframe_can_trigger_buy(self):
+        result_1m = evaluate_btc_strategy(trend_candles("long"), trend_candles("short", interval=300))
+        result_5m = evaluate_btc_strategy(trend_candles("short"), trend_candles("long", interval=300))
+        self.assertEqual(result_1m["action"], "BUY")
+        self.assertEqual(result_1m["trigger_timeframes"], ["1m"])
+        self.assertEqual(result_5m["action"], "BUY")
+        self.assertEqual(result_5m["trigger_timeframes"], ["5m"])
+
+    def test_either_timeframe_opposing_signal_triggers_sell(self):
+        result_1m = evaluate_btc_strategy(
+            trend_candles("short"), trend_candles("long", interval=300), held_direction="long")
+        result_5m = evaluate_btc_strategy(
+            trend_candles("long"), trend_candles("short", interval=300), held_direction="long")
+        self.assertEqual(result_1m["action"], "SELL")
+        self.assertEqual(result_1m["trigger_timeframes"], ["1m"])
+        self.assertEqual(result_5m["action"], "SELL")
+        self.assertEqual(result_5m["trigger_timeframes"], ["5m"])
+
+    def test_conflicting_entry_signals_hold_without_existing_position(self):
+        result = evaluate_btc_strategy(
+            trend_candles("long"), trend_candles("short", interval=300))
         self.assertEqual(result["action"], "HOLD")
-        self.assertIsNone(result["direction"])
-        self.assertIn("waiting", result["reason"])
-
-    def test_5m_long_signal_triggers_on_1m_breakout_candle(self):
-        result = evaluate_btc_strategy(
-            trend_candles("long", breakout=True),
-            trend_candles("long", interval=300),
-        )
-        self.assertEqual(result["action"], "BUY")
-        self.assertEqual(result["direction"], "long")
-
-    def test_5m_short_signal_triggers_on_1m_breakdown_candle(self):
-        result = evaluate_btc_strategy(
-            trend_candles("short", breakout=True),
-            trend_candles("short", interval=300),
-        )
-        self.assertEqual(result["action"], "BUY")
-        self.assertEqual(result["direction"], "short")
-
-    def test_1m_opposite_candle_does_not_trigger_5m_signal(self):
-        result = evaluate_btc_strategy(
-            trend_candles("short", breakout=True),
-            trend_candles("long", interval=300),
-        )
-        self.assertEqual(result["action"], "HOLD")
-        self.assertIsNone(result["direction"])
+        self.assertIn("conflict", result["reason"])
 
     def test_market_side_mapping_is_explicit_and_signal_is_capped(self):
         snapshots = [{
@@ -92,17 +75,36 @@ class BTCCandleStrategyTests(unittest.TestCase):
                 {"identifier": "short-id", "long": False},
             ],
         }]
-        fetcher = lambda interval: trend_candles("short", interval=60 if interval == "1m" else 300, breakout=(interval == "1m"))
+        fetcher = lambda interval: trend_candles("short", interval=60 if interval == "1m" else 300)
         signals = build_btc_signals(snapshots, candle_fetcher=fetcher)
         self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0]["action"], "BUY")
         self.assertEqual(signals[0]["direction"], "short")
         self.assertEqual(signals[0]["side_identifier"], "short-id")
         self.assertEqual(signals[0]["amount_usd"], 3.0)
 
+    def test_open_position_gets_sell_signal_when_either_timeframe_flips(self):
+        snapshots = [{
+            "slug": "btc-window", "state": "MARKET_STATE_OPEN",
+            "market_sides": [
+                {"identifier": "long-id", "long": True},
+                {"identifier": "short-id", "long": False},
+            ],
+        }]
+        fetcher = lambda interval: trend_candles(
+            "short" if interval == "1m" else "long",
+            interval=60 if interval == "1m" else 300)
+        positions = {"positions": [{"market_slug": "btc-window", "direction": "long"}]}
+        signals = build_btc_signals(snapshots, positions=positions, candle_fetcher=fetcher)
+        self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0]["action"], "SELL")
+        self.assertEqual(signals[0]["direction"], "long")
+        self.assertNotIn("amount_usd", signals[0])
+
     def test_open_market_without_unambiguous_sides_is_skipped(self):
         snapshots = [{"slug": "bad", "state": "MARKET_STATE_OPEN",
                       "market_sides": [{"identifier": "x", "long": True}]}]
-        fetcher = lambda interval: trend_candles("long", interval=60 if interval == "1m" else 300, breakout=(interval == "1m"))
+        fetcher = lambda interval: trend_candles("long", interval=60 if interval == "1m" else 300)
         self.assertEqual(build_btc_signals(snapshots, candle_fetcher=fetcher), [])
 
 
