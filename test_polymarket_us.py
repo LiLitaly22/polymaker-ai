@@ -85,6 +85,71 @@ class PolymarketUSTests(unittest.TestCase):
         self.assertFalse(result["requester_combo_workflow_verified"])
         self.assertEqual(session.request.call_count, 1)
 
+    def test_rfqs_queries_use_documented_paths_and_filters(self):
+        session = Mock()
+        session.request.side_effect = [
+            Response({"rfqs": [], "cursor": ""}),
+            Response({"quotes": [], "cursor": ""}),
+        ]
+        client = PolymarketUSClient(test_env(), session=session, clock=lambda: 1700000000)
+        self.assertEqual(client.get_rfqs(limit=25, status="RFQ_STATUS_OPEN"), {"rfqs": [], "cursor": ""})
+        self.assertEqual(session.request.call_args_list[0].args[:2],
+                         ("GET", "https://api.polymarket.us/v1/rfqs"))
+        self.assertEqual(session.request.call_args_list[0].kwargs["params"],
+                         {"limit": 25, "status": "RFQ_STATUS_OPEN"})
+        self.assertEqual(client.get_rfqs_quotes(rfqId="rfq-1"), {"quotes": [], "cursor": ""})
+        self.assertEqual(session.request.call_args_list[1].kwargs["params"], {"rfqId": "rfq-1"})
+
+    def test_quote_query_requires_documented_filter(self):
+        client = PolymarketUSClient(test_env(), session=Mock())
+        with self.assertRaises(PolymarketUSError):
+            client.get_rfqs_quotes(limit=10)
+
+    def test_create_rfq_is_locked_without_live_gates_and_enforces_cap(self):
+        session = Mock()
+        client = PolymarketUSClient(test_env(), session=session)
+        with self.assertRaises(PolymarketUSError):
+            client.create_rfq("combo-symbol", cash_order_qty="2.00", env=test_env())
+        self.assertEqual(session.request.call_count, 0)
+        env = test_env(POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+                       POLYMARKET_US_LIVE_KILL_SWITCH="false",
+                       POLYMARKET_US_EXECUTION_ARMED="true")
+        with self.assertRaises(PolymarketUSError):
+            client.create_rfq("combo-symbol", cash_order_qty="3.01", env=env)
+        self.assertEqual(session.request.call_count, 0)
+
+    def test_create_rfq_uses_documented_payload_and_requires_returned_id(self):
+        session = Mock()
+        session.request.return_value = Response({"rfqId": "rfq-123"})
+        env = test_env(POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+                       POLYMARKET_US_LIVE_KILL_SWITCH="false",
+                       POLYMARKET_US_EXECUTION_ARMED="true")
+        client = PolymarketUSClient(env, session=session)
+        result = client.create_rfq("combo-symbol", cash_order_qty="2", env=env)
+        self.assertEqual(result["rfq_id"], "rfq-123")
+        self.assertEqual(session.request.call_args.kwargs["json"],
+                         {"symbol": "combo-symbol", "restRemainder": False, "cashOrderQty": "2.00"})
+
+    def test_accept_quote_requires_matching_fresh_active_quote_and_cap(self):
+        session = Mock()
+        session.request.return_value = Response({})
+        env = test_env(POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+                       POLYMARKET_US_LIVE_KILL_SWITCH="false",
+                       POLYMARKET_US_EXECUTION_ARMED="true")
+        client = PolymarketUSClient(env, session=session)
+        rfq = {"id": "rfq-1", "cashOrderQty": "2.00"}
+        quote = {"id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_ACTIVE"}
+        result = client.accept_rfq_quote("rfq-1", "q-1", "SIDE_BUY", rfq, quote, env=env)
+        self.assertEqual(result["status"], "quote_accepted_last_look_reconciliation_required")
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("PUT", "https://api.polymarket.us/v1/rfqs/rfq-1/quotes/q-1/accept"))
+        self.assertEqual(session.request.call_args.kwargs["json"], {"acceptedSide": "SIDE_BUY"})
+        session.reset_mock()
+        with self.assertRaises(PolymarketUSError):
+            client.accept_rfq_quote("rfq-1", "q-1", "SIDE_BUY",
+                                    {"id": "rfq-1", "cashOrderQty": "3.01"}, quote, env=env)
+        session.request.assert_not_called()
+
     def test_reads_portfolio_positions_from_official_us_endpoint(self):
         session = Mock()
         session.request.return_value = Response({"positions": []})
