@@ -594,6 +594,110 @@ def launchlab_sell(mint, pool_id, idempotency_key):
         return {"status": "confirmed", "signature": signature}
 
 
+
+def _pumpportal_manual_buy(mint, idempotency_key, signer, address, buy_sol, buy_lamports):
+    """Build and send a manual Pump.fun/PumpSwap buy using PAC-MAN's own signer."""
+    endpoint = "https://pumpportal.fun/api/trade-local"
+    payload = {
+        "publicKey": address,
+        "action": "buy",
+        "mint": mint,
+        "amount": float(buy_sol),
+        "denominatedInSol": "true",
+        "slippage": 15,
+        "priorityFee": 0.00001,
+        "pool": "auto",
+    }
+    try:
+        response = requests.post(endpoint, json=payload,
+                                 headers={"Content-Type": "application/json"},
+                                 timeout=25)
+    except requests.RequestException as exc:
+        raise LivePreSubmitError("PumpPortal buy build request failed; no transaction submitted") from exc
+    if response.status_code != 200 or not response.content:
+        detail = response.text[:160] if response.text else response.reason
+        raise LivePreSubmitError(f"PumpPortal could not build buy transaction: {detail}")
+    try:
+        unsigned = VersionedTransaction.from_bytes(response.content)
+        signed = VersionedTransaction(unsigned.message, [signer])
+        signed_b64 = base64.b64encode(bytes(signed)).decode("ascii")
+    except Exception as exc:
+        raise LivePreSubmitError("PumpPortal returned an unsupported or invalid buy transaction") from exc
+
+    state = _state()
+    balance_before = _token_balance_raw(address, mint)
+    state["pending"] = {
+        "id": idempotency_key, "action": "pumpportal_manual_buy",
+        "mint": mint, "amount_raw": str(buy_lamports),
+        "wallet_address": address,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "venue": "pumpportal_auto",
+    }
+    _save(state)
+    try:
+        signature = _rpc("sendTransaction", [
+            signed_b64,
+            {"encoding": "base64", "skipPreflight": False,
+             "preflightCommitment": "confirmed", "maxRetries": 3},
+        ])
+        if not isinstance(signature, str) or len(signature) < 32:
+            raise LiveExecutionError("Solana RPC returned no valid transaction signature")
+        state = _state(allow_pending=True)
+        state["pending"]["signature"] = signature
+        _save(state)
+        deadline = time.time() + 35
+        confirmed = False
+        while time.time() < deadline:
+            status_result = _rpc("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
+            rows = status_result.get("value") or []
+            status = rows[0] if rows else None
+            if status and status.get("err") is not None:
+                raise LiveExecutionError("PumpPortal buy transaction failed on-chain")
+            if status and status.get("confirmationStatus") in ("confirmed", "finalized"):
+                confirmed = True
+                break
+            time.sleep(1)
+        if not confirmed:
+            raise LiveExecutionError("PumpPortal buy submitted; confirmation pending and trading locked")
+    except LiveExecutionError:
+        raise
+    except Exception as exc:
+        raise LiveExecutionError("PumpPortal buy submission outcome is ambiguous; trading locked for reconciliation") from exc
+
+    balance_after = _token_balance_raw(address, mint)
+    acquired = balance_after - balance_before
+    if acquired <= 0:
+        state = _state(allow_pending=True)
+        state["pending"] = {
+            "id": idempotency_key, "action": "pumpportal_buy_balance_unverified",
+            "mint": mint, "signature": signature,
+            "balance_before_raw": str(balance_before),
+            "balance_after_raw": str(balance_after),
+            "venue": "pumpportal_auto",
+        }
+        _save(state)
+        raise LiveExecutionError("PumpPortal buy confirmed but acquired token balance is unverified; trading halted")
+
+    state = _state(allow_pending=True)
+    state["spent_sol"] = round(float(state.get("spent_sol", 0.0)) + buy_sol, 9)
+    state["position"] = {
+        "mint": mint, "token_amount_raw": str(acquired),
+        "entry_sol": buy_sol, "entry_signature": signature,
+        "opened_at": datetime.now(timezone.utc).isoformat(),
+        "route_type": "pumpportal",
+        "accounting_status": "pending",
+    }
+    state["pending"]["signature"] = signature
+    _save(state)
+    record_confirmed_transaction(state, signature, address, mint, "buy")
+    state["pending"] = None
+    state.setdefault("completed", []).append(idempotency_key)
+    state["completed"] = state["completed"][-1000:]
+    _save(state)
+    return {"status": "confirmed", "signature": signature,
+            "token_amount_raw": str(acquired), "entry_sol": buy_sol,
+            "venue": "pumpportal_auto"}
+
 def buy(mint, idempotency_key, pool_id=None, manual=False):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
@@ -626,6 +730,10 @@ def buy(mint, idempotency_key, pool_id=None, manual=False):
             raise LiveExecutionError("Wallet balance would breach the 0.02 SOL fee reserve")
         if float(state["spent_sol"]) + buy_sol > MAX_DAILY_SPEND_SOL:
             raise LiveExecutionError("Daily 0.10 SOL buy cap reached")
+        if manual:
+            return _pumpportal_manual_buy(
+                mint, idempotency_key, signer, address, buy_sol, buy_lamports
+            )
         # Recheck the exact buy output can be routed back to SOL before signing.
         order = _quote(SOL_MINT, mint, buy_lamports, address)
         token_out = int(order.get("outAmount", "0"))
