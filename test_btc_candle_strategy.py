@@ -112,7 +112,7 @@ class BTCCandleStrategyTests(unittest.TestCase):
             "long", interval=60 if interval == "1m" else 300)
         positions = {"positions": {
             "btc-window": {"netPositionDecimal": "2.5"}
-        }}
+        }, "eof": True}
         signals = build_btc_signals(
             snapshots, positions=positions, candle_fetcher=same_direction)
         self.assertEqual(signals, [])
@@ -137,7 +137,7 @@ class BTCCandleStrategyTests(unittest.TestCase):
             "short", interval=60 if interval == "1m" else 300)
         positions = {"positions": {
             "btc-window": {"netPositionDecimal": "-1.25"}
-        }}
+        }, "eof": True}
         signals = build_btc_signals(
             snapshots, positions=positions, candle_fetcher=fetcher)
         self.assertEqual(signals, [])
