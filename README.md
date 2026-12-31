@@ -1,22 +1,13 @@
 # polymaker-ai
-Automated Polymarket and Pump.fun market scanner and paper trading engine.
+Automated Solana established-coin trading worker with a separate read-only Polymarket US market scanner.
 
-## Always-on Railway paper worker
+## Railway production worker
 
-The Railway service runs the existing scanner and paper trader continuously. It is
-paper-only: the worker does not submit real orders and the live-trading preflight
-is not an execution adapter.
+The Railway worker runs the established-Solana-coin strategy. Live order execution is conditional on the production wallet, RPC, Jupiter credentials, and readiness checks; a health response reporting live readiness is not proof that an order was submitted or filled. The configured per-trade ceiling and daily spend/fee reserves are enforced by the live execution path.
 
-1. Create a Railway project from this GitHub repository and deploy the `main` branch.
-2. Add a Railway Volume mounted at `/data`.
-3. Set `POLYMAKER_STATE_PATH=/data/paper_state.json` and
-   `POLYMAKER_SCAN_INTERVAL_SECONDS=15`.
-4. Deploy the service. Railway checks `/health`; logs should show repeated
-   `WORKER CYCLE COMPLETE` messages.
+The Polymarket US subsystem is read-only and does not place orders. Pump.fun live execution is disabled in the current production configuration. Paper-trading workflows and manual paper-profile runners are disabled/removed; unit tests may still exercise paper-trader modules but do not represent production trading.
 
-The volume is required so the paper account survives container restarts and
-redeployments. Do not put API secrets, wallet private keys, or seed phrases in
-the repository.
+Keep API credentials and wallet private keys only in Railway's secret manager. Never commit them to this repository.
 
 ## Phantom wallet connection (public-address test only)
 

@@ -12,6 +12,20 @@ class BitqueryReadOnlyTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "token_missing")
 
+    def test_http_402_enters_cooldown_and_suppresses_repeat_requests(self):
+        from urllib.error import HTTPError
+        error = HTTPError(bitquery_readonly.ENDPOINT, 402, "Payment Required", {}, None)
+        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \
+             patch.object(bitquery_readonly, "_HTTP_402_COOLDOWN_UNTIL", 0.0), \
+             patch.object(bitquery_readonly.time, "monotonic", return_value=100.0), \
+             patch.object(bitquery_readonly, "urlopen", side_effect=error) as request:
+            first = bitquery_readonly.query_latest_solana_trade()
+            self.assertEqual(first["error"], "http_402")
+            second = bitquery_readonly.query_latest_solana_trade()
+            self.assertEqual(second["error"], "http_402")
+            self.assertTrue(second["cooldown"])
+            request.assert_called_once()
+
     def test_graphql_errors_are_sanitized(self):
         class Response:
             def __enter__(self): return self

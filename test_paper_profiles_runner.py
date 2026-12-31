@@ -1,64 +1,24 @@
-import tempfile
+import io
 import unittest
-from pathlib import Path
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
-import paper_trader
-import paper_profiles_runner
+import Scan_once
 
 
-class TwoPaperProfileTests(unittest.TestCase):
-    def test_profiles_use_independent_ledgers_and_each_obey_five_dollar_cap(self):
-        opportunity = {
-            "market_id": "shared-market-1",
-            "question": "BTC Up or Down test",
-            "token_id_1": "up-token",
-            "token_id_2": "down-token",
-            "outcome_1": "Up",
-            "outcome_2": "Down",
-            "price_1": 0.47,
-            "price_2": 0.48,
-            "size_1": 1000,
-            "size_2": 1000,
-        }
-        with tempfile.TemporaryDirectory() as directory:
-            paths = {
-                "dec25_profile": str(Path(directory) / "dec25.json"),
-                "dec30_profile": str(Path(directory) / "dec30.json"),
-            }
-            with patch.object(paper_trader, "STATE_PATH", "unused-original.json"):
-                with patch.object(paper_trader, "MAX_TRADE_BUDGET", 5.0):
-                    results = paper_profiles_runner.run_profiles(
-                        [opportunity], state_paths=paths
-                    )
-            first = results["dec25_profile"]
-            second = results["dec30_profile"]
-            self.assertEqual(len(first["trades"]), 1)
-            self.assertEqual(len(second["trades"]), 1)
-            self.assertLessEqual(first["trades"][0]["cost"], 5.0 + 1e-8)
-            self.assertLessEqual(second["trades"][0]["cost"], 5.0 + 1e-8)
-            self.assertNotEqual(paths["dec25_profile"], paths["dec30_profile"])
-            self.assertTrue(Path(paths["dec25_profile"]).exists())
-            self.assertTrue(Path(paths["dec30_profile"]).exists())
-            self.assertEqual(first["trades"][0]["market_id"], second["trades"][0]["market_id"])
-            self.assertAlmostEqual(first["cash"], second["cash"])
-            self.assertEqual(paper_trader.MAX_TRADE_BUDGET, 5.0)
-        self.assertEqual(paper_trader.STATE_PATH, "paper_state.json")
+class ReadOnlyScanTests(unittest.TestCase):
+    def test_scan_once_reports_results_without_trading(self):
+        expected = [{"symbol": "BTC", "status": "observed"}]
+        output = io.StringIO()
+        with patch.object(Scan_once, "scan_markets", return_value=expected) as scan:
+            with redirect_stdout(output):
+                Scan_once.main()
 
-    def test_profile_ledgers_do_not_share_seen_market_history(self):
-        with tempfile.TemporaryDirectory() as directory:
-            paths = {
-                "dec25_profile": str(Path(directory) / "dec25.json"),
-                "dec30_profile": str(Path(directory) / "dec30.json"),
-            }
-            paper_profiles_runner.run_profiles([], state_paths=paths)
-            a = paper_trader.load_state if False else None
-            import json
-            state_a = json.loads(Path(paths["dec25_profile"]).read_text())
-            state_b = json.loads(Path(paths["dec30_profile"]).read_text())
-            self.assertIsNot(state_a, state_b)
-            state_a["seen_markets"].append("only-in-a")
-            self.assertNotIn("only-in-a", state_b["seen_markets"])
+        scan.assert_called_once_with()
+        rendered = output.getvalue()
+        self.assertIn("READ-ONLY MARKET SCAN", rendered)
+        self.assertIn('"symbol": "BTC"', rendered)
+        self.assertIn("NO PAPER OR LIVE ORDERS SUBMITTED", rendered)
 
 
 if __name__ == "__main__":

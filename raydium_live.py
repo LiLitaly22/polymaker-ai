@@ -35,6 +35,10 @@ MAX_DAILY_SPEND_SOL = 0.10
 SOL_FEE_RESERVE = 0.02
 STATE_PATH = os.environ.get("RAYDIUM_LIVE_STATE_PATH", "/data/raydium_jupiter_live_state.json")
 LOCK = threading.RLock()
+_RPC_LOCK = threading.RLock()
+_RPC_RATE_LIMIT_UNTIL = 0.0
+_RPC_RATE_LIMIT_BACKOFF_SECONDS = 30.0
+_RPC_LAST_REQUEST_AT = 0.0
 
 
 class LiveExecutionError(RuntimeError):
@@ -112,17 +116,46 @@ def _wallet_keypair():
 
 
 def _rpc(method, params):
+    global _RPC_RATE_LIMIT_UNTIL, _RPC_RATE_LIMIT_BACKOFF_SECONDS, _RPC_LAST_REQUEST_AT
     endpoint = os.environ.get("SOLANA_RPC_URL", "").strip()
     if not endpoint.startswith("https://"):
         raise LiveExecutionError("A private HTTPS SOLANA_RPC_URL is required")
-    response = requests.post(endpoint, json={
-        "jsonrpc": "2.0", "id": 1, "method": method, "params": params
-    }, timeout=15)
-    response.raise_for_status()
-    payload = response.json()
-    if payload.get("error") or "result" not in payload:
-        raise LiveExecutionError("Solana RPC request failed")
-    return payload["result"]
+    # Serialize reads, honor the shared 429 cooldown, and apply the already
+    # configured provider request spacing to every RPC call.
+    with _RPC_LOCK:
+        now = time.monotonic()
+        if now < _RPC_RATE_LIMIT_UNTIL:
+            raise LiveExecutionError("Solana RPC rate-limit cooldown active")
+        try:
+            min_interval_ms = max(
+                0.0, float(os.environ.get("RAYDIUM_RPC_MIN_INTERVAL_MS", "250"))
+            )
+        except (TypeError, ValueError):
+            min_interval_ms = 250.0
+        wait_seconds = (_RPC_LAST_REQUEST_AT + min_interval_ms / 1000.0) - now
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+            now = time.monotonic()
+        _RPC_LAST_REQUEST_AT = now
+        response = requests.post(endpoint, json={
+            "jsonrpc": "2.0", "id": 1, "method": method, "params": params
+        }, timeout=15)
+        if response.status_code == 429:
+            retry_after = (getattr(response, "headers", {}) or {}).get("Retry-After", "")
+            try:
+                server_delay = max(0.0, float(retry_after))
+            except (TypeError, ValueError):
+                server_delay = 0.0
+            cooldown = min(300.0, max(30.0, server_delay,
+                                      _RPC_RATE_LIMIT_BACKOFF_SECONDS))
+            _RPC_RATE_LIMIT_UNTIL = time.monotonic() + cooldown
+            _RPC_RATE_LIMIT_BACKOFF_SECONDS = min(300.0, max(60.0, cooldown * 2.0))
+        response.raise_for_status()
+        _RPC_RATE_LIMIT_BACKOFF_SECONDS = 30.0
+        payload = response.json()
+        if payload.get("error") or "result" not in payload:
+            raise LiveExecutionError("Solana RPC request failed")
+        return payload["result"]
 
 
 def _headers():

@@ -23,12 +23,21 @@ query PolyMakerBitqueryHealth {
 }
 """
 
+_HTTP_402_COOLDOWN_SECONDS = 3600
+_HTTP_402_COOLDOWN_UNTIL = 0.0
+_HTTP_402_LOCK = threading.Lock()
+
 
 def query_latest_solana_trade(timeout=15):
     """Fetch one indexed Solana DEX trade; returns sanitized status only."""
+    global _HTTP_402_COOLDOWN_UNTIL
     token = os.environ.get("BITQUERY_ACCESS_TOKEN", "").strip()
     if not token:
         return {"configured": False, "ok": False, "error": "token_missing"}
+    with _HTTP_402_LOCK:
+        if time.monotonic() < _HTTP_402_COOLDOWN_UNTIL:
+            return {"configured": True, "ok": False, "error": "http_402",
+                    "cooldown": True}
     payload = json.dumps({"query": QUERY}).encode("utf-8")
     request = Request(
         ENDPOINT,
@@ -63,6 +72,15 @@ def query_latest_solana_trade(timeout=15):
             "checked_at": int(time.time()),
         }
     except HTTPError as error:
+        if error.code == 402:
+            # HTTP 402 is an account entitlement/billing/quota response, not a
+            # transient transport failure. Stop polling for an hour to avoid
+            # repeating a request that cannot succeed until the account changes.
+            with _HTTP_402_LOCK:
+                _HTTP_402_COOLDOWN_UNTIL = max(
+                    _HTTP_402_COOLDOWN_UNTIL,
+                    time.monotonic() + _HTTP_402_COOLDOWN_SECONDS,
+                )
         return {"configured": True, "ok": False, "error": "http_" + str(error.code)}
     except (URLError, TimeoutError):
         return {"configured": True, "ok": False, "error": "network_error"}

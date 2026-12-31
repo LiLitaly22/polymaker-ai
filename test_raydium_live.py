@@ -118,6 +118,48 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(raydium_live.LiveExecutionError, "unresolved"):
                     raydium_live._state()
 
+    def test_rpc_429_sets_shared_cooldown_and_honors_retry_after(self):
+        response = unittest.mock.Mock(status_code=429, headers={"Retry-After": "45"})
+        response.raise_for_status.side_effect = raydium_live.requests.HTTPError(response=response)
+        with patch.dict(os.environ, {"SOLANA_RPC_URL": "https://rpc.example"}), \
+             patch.object(raydium_live, "_RPC_RATE_LIMIT_UNTIL", 0.0), \
+             patch.object(raydium_live, "_RPC_RATE_LIMIT_BACKOFF_SECONDS", 30.0), \
+             patch.object(raydium_live.requests, "post", return_value=response), \
+             patch.object(raydium_live.time, "monotonic", return_value=100.0):
+            with self.assertRaises(raydium_live.requests.HTTPError):
+                raydium_live._rpc("getBalance", ["wallet"])
+            self.assertEqual(raydium_live._RPC_RATE_LIMIT_UNTIL, 145.0)
+            with self.assertRaisesRegex(raydium_live.LiveExecutionError, "cooldown"):
+                raydium_live._rpc("getBalance", ["wallet"])
+            raydium_live.requests.post.assert_called_once()
+
+    def test_rpc_honors_configured_minimum_request_interval(self):
+        response = unittest.mock.Mock(status_code=200)
+        response.json.return_value = {"result": {"value": 1}}
+        with patch.dict(os.environ, {
+            "SOLANA_RPC_URL": "https://rpc.example",
+            "RAYDIUM_RPC_MIN_INTERVAL_MS": "250",
+        }), \
+             patch.object(raydium_live, "_RPC_LAST_REQUEST_AT", 0.0), \
+             patch.object(raydium_live, "_RPC_RATE_LIMIT_UNTIL", 0.0), \
+             patch.object(raydium_live.time, "monotonic",
+                          side_effect=[100.0, 100.0, 100.25]), \
+             patch.object(raydium_live.time, "sleep") as sleep, \
+             patch.object(raydium_live.requests, "post", return_value=response) as post:
+            raydium_live._rpc("getBalance", ["wallet"])
+            raydium_live._rpc("getBalance", ["wallet"])
+        sleep.assert_called_once_with(0.25)
+        self.assertEqual(post.call_count, 2)
+
+    def test_rpc_cooldown_suppresses_requests_until_window_expires(self):
+        with patch.dict(os.environ, {"SOLANA_RPC_URL": "https://rpc.example"}), \
+             patch.object(raydium_live, "_RPC_RATE_LIMIT_UNTIL", 200.0), \
+             patch.object(raydium_live.time, "monotonic", return_value=150.0), \
+             patch.object(raydium_live.requests, "post") as post:
+            with self.assertRaisesRegex(raydium_live.LiveExecutionError, "cooldown"):
+                raydium_live._rpc("getTokenAccountsByOwner", ["wallet", {}, {}])
+            post.assert_not_called()
+
     def test_hard_caps_are_preserved(self):
         self.assertEqual(raydium_live.MAX_TRADE_USD, 3.00)
         self.assertEqual(raydium_live.MAX_DAILY_SPEND_SOL, 0.10)
