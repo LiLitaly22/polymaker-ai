@@ -102,7 +102,7 @@ class PolymarketUSClient:
             "Accept": "application/json",
         }
 
-    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None,\n                 params: dict | None = None) -> dict:
         allowed_path = path.startswith("/v1/") or (
             method.upper() == "GET" and path.startswith("/v2/")
         )
