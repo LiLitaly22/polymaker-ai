@@ -198,11 +198,25 @@ class HealthHandler(BaseHTTPRequestHandler):
                 self._send_json(401, {"error": "Unauthorized."})
                 return
             try:
-                # Authenticated, read-only account snapshot. This route never submits orders.
-                from polymarket_us import PolymarketUSClient
-                client = PolymarketUSClient()
-                balances = client.get_account_balances()
-                positions = client.get_portfolio_positions()
+                # Authenticated, read-only account snapshot using the official US SDK.
+                # This route never creates, modifies, or submits orders.
+                key_id = os.environ.get("POLYMARKET_US_API_KEY_ID", "").strip()
+                secret_key = os.environ.get("POLYMARKET_US_SECRET_KEY", "").strip()
+                if not key_id or not secret_key:
+                    self._send_json(503, {
+                        "status": "credentials_missing",
+                        "error": "Polymarket US API Key ID and Secret Key are not configured.",
+                        "orders_submitted": False,
+                        "state_mutated": False,
+                    })
+                    return
+                from polymarket_us import PolymarketUS
+                client = PolymarketUS(key_id=key_id, secret_key=secret_key)
+                try:
+                    balances = client.account.balances()
+                    positions = client.portfolio.positions()
+                finally:
+                    client.close()
                 self._send_json(200, {
                     "status": "read_only_account_snapshot",
                     "balances": balances,
