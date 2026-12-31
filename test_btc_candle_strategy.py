@@ -1,0 +1,82 @@
+import unittest
+from unittest.mock import Mock
+
+from btc_candle_strategy import (
+    StrategyDataError, _rsi, build_btc_signals, evaluate_btc_strategy,
+    fetch_btc_candles,
+)
+
+
+def trend_candles(direction, count=40, interval=60):
+    rows = []
+    for index in range(count):
+        close = 100.0 + index * 0.5 if direction == "long" else 120.0 - index * 0.5
+        rows.append({
+            "timestamp": 1_900_000_000.0 + index * interval,
+            "open": close - 0.1 if direction == "long" else close + 0.1,
+            "high": close + 0.2, "low": close - 0.2,
+            "close": close, "volume": 10.0,
+        })
+    return rows
+
+
+class BTCCandleStrategyTests(unittest.TestCase):
+    def test_only_completed_candles_are_returned_and_sorted(self):
+        now = 1_900_000_000.0 + 60 * 50
+        rows = [[now, 99, 101, 100, 100.5, 10]]
+        rows += [[now - 60 * i, 99, 101, 100, 100.5, 10] for i in range(1, 41)]
+        response = Mock()
+        response.json.return_value = rows
+        response.raise_for_status.return_value = None
+        session = Mock()
+        session.get.return_value = response
+        candles = fetch_btc_candles("1m", now=now, session=session)
+        self.assertEqual(candles, sorted(candles, key=lambda item: item["timestamp"]))
+        self.assertNotEqual(candles[-1]["timestamp"], now)
+
+    def test_rejects_insufficient_history(self):
+        response = Mock()
+        response.json.return_value = [[1_900_000_000 - 60 * i, 99, 101, 100, 100.5, 10] for i in range(5)]
+        response.raise_for_status.return_value = None
+        with self.assertRaises(StrategyDataError):
+            fetch_btc_candles("1m", now=1_900_000_000, session=Mock(get=Mock(return_value=response)))
+
+    def test_requires_both_timeframes_to_agree(self):
+        result = evaluate_btc_strategy(trend_candles("long"), trend_candles("short", interval=300))
+        self.assertEqual(result["action"], "HOLD")
+        self.assertIsNone(result["direction"])
+
+    def test_aligned_uptrend_produces_long_signal(self):
+        result = evaluate_btc_strategy(trend_candles("long"), trend_candles("long", interval=300))
+        self.assertEqual(result["action"], "BUY")
+        self.assertEqual(result["direction"], "long")
+
+    def test_aligned_downtrend_produces_short_signal(self):
+        result = evaluate_btc_strategy(trend_candles("short"), trend_candles("short", interval=300))
+        self.assertEqual(result["action"], "BUY")
+        self.assertEqual(result["direction"], "short")
+
+    def test_market_side_mapping_is_explicit_and_signal_is_capped(self):
+        snapshots = [{
+            "slug": "btc-window", "state": "MARKET_STATE_OPEN",
+            "market_sides": [
+                {"identifier": "long-id", "long": True},
+                {"identifier": "short-id", "long": False},
+            ],
+        }]
+        fetcher = lambda interval: trend_candles("short", interval=60 if interval == "1m" else 300)
+        signals = build_btc_signals(snapshots, candle_fetcher=fetcher)
+        self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0]["direction"], "short")
+        self.assertEqual(signals[0]["side_identifier"], "short-id")
+        self.assertEqual(signals[0]["amount_usd"], 3.0)
+
+    def test_open_market_without_unambiguous_sides_is_skipped(self):
+        snapshots = [{"slug": "bad", "state": "MARKET_STATE_OPEN",
+                      "market_sides": [{"identifier": "x", "long": True}]}]
+        fetcher = lambda interval: trend_candles("long", interval=60 if interval == "1m" else 300)
+        self.assertEqual(build_btc_signals(snapshots, candle_fetcher=fetcher), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
