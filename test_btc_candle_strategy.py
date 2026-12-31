@@ -160,6 +160,39 @@ class BTCCandleStrategyTests(unittest.TestCase):
         self.assertEqual(signals[0]["direction"], "long")
         self.assertNotIn("amount_usd", signals[0])
 
+
+    def test_incomplete_positions_snapshot_fails_closed(self):
+        snapshots = [{
+            "slug": "btc-window", "state": "MARKET_STATE_OPEN",
+            "market_sides": [
+                {"identifier": "long-id", "long": True},
+                {"identifier": "short-id", "long": False},
+            ],
+        }]
+        fetcher = lambda interval: trend_candles(
+            "long", interval=60 if interval == "1m" else 300)
+        with self.assertRaises(StrategyDataError):
+            build_btc_signals(
+                snapshots, positions={"positions": {}, "eof": False},
+                candle_fetcher=fetcher)
+
+    def test_position_without_exact_decimal_quantity_fails_closed(self):
+        snapshots = [{
+            "slug": "btc-window", "state": "MARKET_STATE_OPEN",
+            "market_sides": [
+                {"identifier": "long-id", "long": True},
+                {"identifier": "short-id", "long": False},
+            ],
+        }]
+        fetcher = lambda interval: trend_candles(
+            "long", interval=60 if interval == "1m" else 300)
+        with self.assertRaises(StrategyDataError):
+            build_btc_signals(
+                snapshots,
+                positions={"positions": {"btc-window": {"netPosition": "2"}},
+                           "eof": True},
+                candle_fetcher=fetcher)
+
     def test_open_market_without_unambiguous_sides_is_skipped(self):
         snapshots = [{"slug": "bad", "state": "MARKET_STATE_OPEN",
                       "market_sides": [{"identifier": "x", "long": True}]}]
