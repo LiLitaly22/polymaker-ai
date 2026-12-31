@@ -61,11 +61,12 @@ class BTCCandleStrategyTests(unittest.TestCase):
         self.assertEqual(result_5m["action"], "SELL")
         self.assertEqual(result_5m["trigger_timeframes"], ["5m"])
 
-    def test_conflicting_entry_signals_hold_without_existing_position(self):
+    def test_1m_entry_signal_wins_when_5m_disagrees(self):
         result = evaluate_btc_strategy(
             trend_candles("long"), trend_candles("short", interval=300))
-        self.assertEqual(result["action"], "HOLD")
-        self.assertIn("conflict", result["reason"])
+        self.assertEqual(result["action"], "BUY")
+        self.assertEqual(result["direction"], "long")
+        self.assertEqual(result["trigger_timeframes"], ["1m"])
 
     def test_market_side_mapping_is_explicit_and_signal_is_capped(self):
         snapshots = [{
