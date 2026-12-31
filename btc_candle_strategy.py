@@ -218,11 +218,16 @@ def build_btc_signals(snapshots: list[dict], balances: dict | None = None,
         return []
     candles_1m = candle_fetcher("1m")
     candles_5m = candle_fetcher("5m")
-    if not isinstance(positions, dict) or not isinstance(positions.get("positions"), dict):
+    if positions is None or positions == {}:
+        # The coordinator's preflight strategy pass is signal-only and has not
+        # queried account data yet. The authenticated pass always supplies eof=true.
+        position_rows = {}
+    elif (not isinstance(positions, dict)
+          or not isinstance(positions.get("positions"), dict)
+          or positions.get("eof") is not True):
         raise StrategyDataError("Unrecognized or incomplete Polymarket US positions response")
-    if positions.get("eof") is not True:
-        raise StrategyDataError("Polymarket US positions were not fully paginated")
-    position_rows = positions["positions"]
+    else:
+        position_rows = positions["positions"]
     held_by_slug: dict[str, list[str]] = {}
     for position_slug, position in position_rows.items():
         if not isinstance(position_slug, str) or not position_slug or not isinstance(position, dict):
