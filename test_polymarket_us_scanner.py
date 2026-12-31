@@ -45,11 +45,15 @@ class FakeClient:
 
 class PolymarketUSScannerTests(unittest.TestCase):
     def test_discovers_only_btc_binary_tradable_markets_ending_within_window(self):
+        non_binary = market("not-binary")
+        non_binary["marketSides"] = non_binary["marketSides"] + [
+            {"identifier": "extra", "description": "Extra", "long": True, "tradable": True}
+        ]
         client = FakeClient([
             market(),
             market("eth-window", "eth"),
             market("too-late", "btc", "2026-12-31T12:25:00Z"),
-            {**market("not-binary"), "marketSides": market("not-binary")["marketSides"] + [\n                {"identifier": "extra", "description": "Extra", "long": True, "tradable": True}\n            ]},
+            non_binary,
         ])
         result = discover_btc_markets(client, NOW)
         self.assertEqual([item["slug"] for item in result], ["btc-window"])
