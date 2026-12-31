@@ -1,6 +1,4 @@
 import unittest
-from types import SimpleNamespace
-
 from polymarket_us_market_data import (
     PUBLIC_GATEWAY,
     PolymarketUSMarketData,
@@ -34,7 +32,6 @@ class PublicMarketDataTests(unittest.TestCase):
         self.assertEqual(result["markets"][0]["slug"], "btc-up-down")
         self.assertEqual(session.calls[0][0], PUBLIC_GATEWAY + "/v1/markets")
         self.assertEqual(session.calls[0][1]["params"], {"active": True, "closed": False})
-        self.assertNotIn("headers", session.calls[0][1]) if False else None
 
     def test_bbo_and_book_use_encoded_exact_slug(self):
         session = FakeSession(FakeResponse({"marketData": {}}))
