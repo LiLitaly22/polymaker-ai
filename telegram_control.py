@@ -88,10 +88,25 @@ def handle_message(token, allowed_chat_id, message):
                "No trade is submitted by /status.")
         return
     parts = text.split()
-    if len(parts) != 2 or parts[0].upper() not in {"BUY", "SELL"} or not _MINT_RE.fullmatch(parts[1]):
-        _reply(token, chat_id, "Use exactly: BUY <mint> or SELL <mint>")
+    if not parts or parts[0].upper() not in {"BUY", "SELL"}:
+        _reply(token, chat_id, "Send BUY <mint>, SELL <mint>, or SELL to close the currently tracked position.")
         return
-    action, mint = parts[0].lower(), parts[1]
+    action = parts[0].lower()
+    if len(parts) == 1 and action == "sell":
+        try:
+            position = live_adapter.get_position()
+            mint = position.get("mint") if isinstance(position, dict) else None
+            if not isinstance(mint, str) or not _MINT_RE.fullmatch(mint):
+                _reply(token, chat_id, "SELL blocked: PAC-MAN has no valid tracked open position. Send SELL <mint> only if that exact token is in the configured wallet.")
+                return
+        except Exception as exc:
+            _reply(token, chat_id, f"SELL blocked: could not read tracked position ({type(exc).__name__}).")
+            return
+    elif len(parts) == 2 and _MINT_RE.fullmatch(parts[1]):
+        mint = parts[1]
+    else:
+        _reply(token, chat_id, "Use BUY <mint> or SELL <mint>. Bare SELL closes the currently tracked position.")
+        return
     request_id = f"telegram-{action}-{uuid.uuid4().hex}"
     try:
         if action == "buy":
