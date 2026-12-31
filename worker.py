@@ -16,6 +16,7 @@ from polymarket_us_scanner import fetch_btc_market_snapshots
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
 from bitquery_readonly import BitqueryReadOnlyMonitor
+from massive_market_data import MassiveDataError, verify_connection as verify_massive_connection
 
 bitquery_monitor = BitqueryReadOnlyMonitor()
 
@@ -212,6 +213,35 @@ class HealthHandler(BaseHTTPRequestHandler):
             except Exception as error:
                 self._send_json(503, {
                     "error": "Polymarket US read-only account check unavailable.",
+                    "reason": type(error).__name__,
+                    "orders_submitted": False,
+                    "state_mutated": False,
+                })
+            return
+        if request_path == "/api/diagnostics/massive-market-data":
+            expected_token = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
+            if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
+                self._send_json(401, {"error": "Unauthorized."})
+                return
+            try:
+                # Read-only credential and aggregate check; never feeds trading decisions.
+                result = verify_massive_connection()
+                self._send_json(200, {
+                    "status": "verified",
+                    **result,
+                    "orders_submitted": False,
+                    "state_mutated": False,
+                })
+            except MassiveDataError as error:
+                self._send_json(503, {
+                    "status": "unverified",
+                    "reason": str(error),
+                    "orders_submitted": False,
+                    "state_mutated": False,
+                })
+            except Exception as error:
+                self._send_json(503, {
+                    "status": "unverified",
                     "reason": type(error).__name__,
                     "orders_submitted": False,
                     "state_mutated": False,
