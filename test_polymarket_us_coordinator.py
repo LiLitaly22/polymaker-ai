@@ -56,7 +56,7 @@ class CoordinatorTests(unittest.TestCase):
             signal_provider=lambda *args: calls.append(args) or [],
         )
         result = coordinator.tick()
-        self.assertEqual(result["status"], "paper_locked")
+        self.assertEqual(result["status"], "live_execution_locked")
         self.assertEqual(result["qualified_signals"], 0)
         self.assertEqual(len(calls), 1)
 
@@ -67,7 +67,7 @@ class CoordinatorTests(unittest.TestCase):
             signal_provider=lambda *args: [],
         )
         result = coordinator.tick()
-        self.assertEqual(result["status"], "paper_locked")
+        self.assertEqual(result["status"], "live_execution_locked")
         self.assertEqual(result["orders_submitted"], 0)
 
 
