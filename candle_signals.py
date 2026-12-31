@@ -20,6 +20,7 @@ _SESSION = requests.Session()
 _LOCK = threading.RLock()
 _CACHE: dict[tuple[str, str, str], tuple[float, list[dict[str, float]]]] = {}
 _LAST_REQUEST = 0.0
+_RATE_LIMIT_UNTIL = 0.0
 
 
 class CandleDataError(RuntimeError):
@@ -29,7 +30,7 @@ class CandleDataError(RuntimeError):
 def fetch_closed_candles(pool_address: str, token_mint: str, interval: str,
                          now: float | None = None) -> list[dict[str, float]]:
     """Return oldest-to-newest completed OHLCV candles for 1m or 5m."""
-    global _LAST_REQUEST
+    global _LAST_REQUEST, _RATE_LIMIT_UNTIL
     if interval not in ("1m", "5m"):
         raise ValueError("Only 1m and 5m candles are supported")
     if not isinstance(pool_address, str) or not pool_address:
@@ -41,7 +42,9 @@ def fetch_closed_candles(pool_address: str, token_mint: str, interval: str,
         ttl = CACHE_SECONDS[interval]
         if cached and observed_now - cached[0] < ttl:
             return list(cached[1])
-        delay = 10.0 - (time.monotonic() - _LAST_REQUEST)
+        monotonic_now = time.monotonic()
+        delay = max(10.0 - (monotonic_now - _LAST_REQUEST),
+                    _RATE_LIMIT_UNTIL - monotonic_now)
         if delay > 0:
             time.sleep(delay)
         aggregate = 1 if interval == "1m" else 5
@@ -52,6 +55,17 @@ def fetch_closed_candles(pool_address: str, token_mint: str, interval: str,
             headers={"Accept": "application/json"}, timeout=TIMEOUT,
         )
         _LAST_REQUEST = time.monotonic()
+        if response.status_code == 429:
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                cooldown = float(retry_after)
+            except (TypeError, ValueError):
+                cooldown = 30.0
+            # Share cooldown across 1m/5m requests; never fall back to stale candles.
+            _RATE_LIMIT_UNTIL = max(
+                _RATE_LIMIT_UNTIL,
+                time.monotonic() + max(30.0, min(cooldown, 120.0)),
+            )
     response.raise_for_status()
     payload: Any = response.json()
     try:
