@@ -133,6 +133,24 @@ class RaydiumLiveSafetyTests(unittest.TestCase):
                 raydium_live._rpc("getBalance", ["wallet"])
             raydium_live.requests.post.assert_called_once()
 
+    def test_rpc_honors_configured_minimum_request_interval(self):
+        response = unittest.mock.Mock(status_code=200)
+        response.json.return_value = {"result": {"value": 1}}
+        with patch.dict(os.environ, {
+            "SOLANA_RPC_URL": "https://rpc.example",
+            "RAYDIUM_RPC_MIN_INTERVAL_MS": "250",
+        }), \
+             patch.object(raydium_live, "_RPC_LAST_REQUEST_AT", 0.0), \
+             patch.object(raydium_live, "_RPC_RATE_LIMIT_UNTIL", 0.0), \
+             patch.object(raydium_live.time, "monotonic",
+                          side_effect=[100.0, 100.0, 100.25]), \
+             patch.object(raydium_live.time, "sleep") as sleep, \
+             patch.object(raydium_live.requests, "post", return_value=response) as post:
+            raydium_live._rpc("getBalance", ["wallet"])
+            raydium_live._rpc("getBalance", ["wallet"])
+        sleep.assert_called_once_with(0.25)
+        self.assertEqual(post.call_count, 2)
+
     def test_rpc_cooldown_suppresses_requests_until_window_expires(self):
         with patch.dict(os.environ, {"SOLANA_RPC_URL": "https://rpc.example"}), \
              patch.object(raydium_live, "_RPC_RATE_LIMIT_UNTIL", 200.0), \
