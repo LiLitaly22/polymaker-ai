@@ -594,12 +594,16 @@ def launchlab_sell(mint, pool_id, idempotency_key):
         return {"status": "confirmed", "signature": signature}
 
 
-def buy(mint, idempotency_key, pool_id=None):
+def buy(mint, idempotency_key, pool_id=None, manual=False):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
-    if not _is_tradable_mint(mint):
+    if manual:
+        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        if not isinstance(mint, str) or not 32 <= len(mint) <= 44 or any(ch not in alphabet for ch in mint):
+            raise LiveExecutionError("Invalid Solana mint address")
+    elif not _is_tradable_mint(mint):
         raise LiveExecutionError("Token mint is not permitted for this live strategy")
-    if not _is_jupiter_mint(mint):
+    if not manual and not _is_jupiter_mint(mint):
         if not pool_id:
             raise LiveExecutionError("LaunchLab pool id is required for native live execution")
         return launchlab_buy(mint, pool_id, idempotency_key)
