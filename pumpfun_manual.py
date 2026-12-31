@@ -53,3 +53,13 @@ def execute_manual_command(payload):
         action="sell", mint=mint, amount="100%",
         denominated_in_sol=False, idempotency_key="manual:" + request_id,
     )
+
+
+def transaction_submission_status(error):
+    """Classify whether a failed command reached Solana; never guess on ambiguity."""
+    message = str(error).lower()
+    if "submitted transaction failed on-chain" in message:
+        return True
+    if "unresolved" in message or "reconciliation" in message:
+        return "unknown"
+    return False
