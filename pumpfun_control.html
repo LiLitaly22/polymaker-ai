@@ -22,7 +22,7 @@ a{color:#9ec8ff}
 <body>
 <main>
 <h1>PolyMaker Manual Control</h1>
-<p>Manual orders only. BUY submits a fixed $3 USD purchase. SELL requests 100% of the supplied mint balance. Nothing runs automatically from this page.</p>
+<p>Manual orders only. BUY submits a fixed $5 USD purchase. SELL requests 100% of the supplied mint balance. Nothing runs automatically from this page.</p>
 <p class="warning"><strong>Real-money warning:</strong> pressing BUY or SELL sends a live order if Railway live trading is enabled and preflight passes. Check the mint carefully.</p>
 <label for="token">Private command token</label>
 <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste Railway PUMP_FUN_COMMAND_TOKEN">
@@ -30,7 +30,7 @@ a{color:#9ec8ff}
 <div id="status" role="status">Not connected.</div>
 <label for="mint">Solana token mint address</label>
 <input id="mint" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste token mint address">
-<button class="buy" id="buy">BUY $3</button>
+<button class="buy" id="buy">BUY $5</button>
 <button class="sell" id="sell">SELL 100%</button>
 <div id="result" role="status">No order submitted.</div>
 <p class="small">The token is kept only in this browser tab's session storage and is not sent anywhere except this same PolyMaker server. Clear it with the Disconnect button.</p>
@@ -62,7 +62,7 @@ a{color:#9ec8ff}
    const mint=mintEl.value.trim();
    if(!auth()){resultEl.textContent="Enter the private command token first.";return;}
    if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)){resultEl.textContent="Enter a valid Solana mint address.";return;}
-   const promptText=action==="buy"?"Submit a LIVE $3 USD BUY for this mint?":"Submit a LIVE SELL of 100% of this mint balance?";
+   const promptText=action==="buy"?"Submit a LIVE $5 USD BUY for this mint?":"Submit a LIVE SELL of 100% of this mint balance?";
    if(!window.confirm(promptText+"\n\n"+mint+"\n\nThis cannot be undone.")) return;
    resultEl.textContent="Submitting "+action.toUpperCase()+"… Do not retry if the result is unresolved.";
    try{
