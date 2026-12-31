@@ -19,6 +19,7 @@ import requests
 API_BASE = "https://api.polymarket.us"
 BALANCES_PATH = "/v1/account/balances"
 ORDERS_PATH = "/v1/orders"
+CLOSE_POSITION_PATH = "/v1/order/close-position"
 DEFAULT_MAX_ORDER_USD = 3.00
 
 
@@ -133,6 +134,46 @@ class PolymarketUSClient:
         if not isinstance(order_id, str) or not order_id.strip() or len(order_id) > 256:
             raise PolymarketUSError("A valid exchange order ID is required")
         return self._request("GET", f"/v1/orders/{quote(order_id, safe='')}")
+
+    def close_position(self, market_slug: str, position_confirmed: bool,
+                       env: Mapping[str, str] | None = None,
+                       slippage_bips: int | None = None) -> dict:
+        """Close the entire position for a market using the official US endpoint.
+
+        position_confirmed must come from a fresh account-position reconciliation.
+        The response is not treated as a fill; reconcile executions before updating P&L.
+        """
+        env = self.env if env is None else env
+        if not live_trading_is_armed(env):
+            raise PolymarketUSError("Polymarket US live execution is locked; paper mode remains active")
+        if position_confirmed is not True:
+            raise PolymarketUSError("A freshly reconciled open position is required before closing")
+        if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
+            raise PolymarketUSError("A valid Polymarket US market slug is required")
+        if slippage_bips is not None and (
+            isinstance(slippage_bips, bool) or not isinstance(slippage_bips, int)
+            or not 1 <= slippage_bips <= 1000
+        ):
+            raise PolymarketUSError("Slippage must be an integer from 1 to 1000 basis points")
+        payload = {
+            "marketSlug": market_slug.strip(),
+            "synchronousExecution": True,
+            "maxBlockTime": str(int(env.get("POLYMARKET_US_MAX_BLOCK_TIME", "5"))),
+            "manualOrderIndicator": "MANUAL_ORDER_INDICATOR_AUTOMATIC",
+        }
+        if slippage_bips is not None:
+            payload["slippageTolerance"] = {"bips": slippage_bips}
+        result = self._request("POST", CLOSE_POSITION_PATH, payload)
+        order_id = result.get("id")
+        if not isinstance(order_id, str) or not order_id.strip():
+            raise PolymarketUSError("Close response lacked an exchange ID; reconcile account positions manually")
+        return {
+            "order_id": order_id,
+            "status": "close_submitted_execution_reconciliation_required",
+            "market_slug": market_slug.strip(),
+            "mode": "live",
+            "response": result,
+        }
 
     def create_market_buy(self, market_slug: str, amount_usd: Any, signal_id: str,
                           ledger, env: Mapping[str, str] | None = None,
