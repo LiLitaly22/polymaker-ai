@@ -174,15 +174,10 @@ def evaluate_btc_strategy(candles_1m: list[dict[str, float]],
             ],
             "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
         }
-    # If both timeframes signal opposite directions, do not open a new position.
-    if len(set(biases)) > 1:
-        return {
-            "action": "HOLD", "direction": None,
-            "reason": "1m and 5m signals conflict; waiting for alignment",
-            "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
-        }
-    if biases:
-        direction = biases[0]
+    # Either timeframe is independently sufficient. If both disagree, use
+    # the faster 1m signal for entry; an opposing signal still exits a held trade.
+    if bias_1m is not None or bias_5m is not None:
+        direction = bias_1m if bias_1m is not None else bias_5m
         return {
             "action": "BUY", "direction": direction,
             "reason": "Qualified directional signal on " + " and ".join(
