@@ -26,6 +26,13 @@ class Response:
         return self.body
 
 
+class ResponseWithStatus(Response):
+    def __init__(self, body, status_code):
+        super().__init__(body)
+        self.status_code = status_code
+        self.ok = 200 <= status_code < 300
+
+
 class Ledger:
     def __init__(self):
         self.reservations = []
@@ -55,6 +62,28 @@ class PolymarketUSTests(unittest.TestCase):
             with self.subTest(amount=amount):
                 with self.assertRaises(PolymarketUSError):
                     validate_cash_order(amount)
+
+    def test_rfq_access_probe_uses_official_read_only_trades_endpoint(self):
+        session = Mock()
+        session.request.return_value = Response({"trades": []})
+        client = PolymarketUSClient(test_env(), session=session, clock=lambda: 1700000000)
+        result = client.check_rfq_access()
+        self.assertEqual(result["status"], "accessible")
+        self.assertTrue(result["access"])
+        self.assertFalse(result["requester_combo_workflow_verified"])
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("GET", "https://api.polymarket.us/v1/rfqs/trades"))
+        self.assertEqual(session.request.call_args.kwargs["params"], {"limit": 1})
+
+    def test_rfq_access_probe_reports_beta_permission_denial_without_orders(self):
+        session = Mock()
+        session.request.return_value = ResponseWithStatus({"message": "forbidden"}, 403)
+        client = PolymarketUSClient(test_env(), session=session, clock=lambda: 1700000000)
+        result = client.check_rfq_access()
+        self.assertEqual(result["status"], "not_authorized_or_beta_not_enabled")
+        self.assertFalse(result["access"])
+        self.assertFalse(result["requester_combo_workflow_verified"])
+        self.assertEqual(session.request.call_count, 1)
 
     def test_reads_portfolio_positions_from_official_us_endpoint(self):
         session = Mock()

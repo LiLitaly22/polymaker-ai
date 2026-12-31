@@ -102,13 +102,14 @@ class PolymarketUSClient:
             "Accept": "application/json",
         }
 
-    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None,
+                 params: dict | None = None) -> dict:
         if not path.startswith("/v1/") or "?" in path or "#" in path:
             raise PolymarketUSError("Only fixed Polymarket US v1 API paths are allowed")
         try:
             response = self.session.request(
                 method.upper(), self.base_url + path,
-                headers=self._headers(method, path), json=payload,
+                headers=self._headers(method, path), json=payload, params=params,
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:
@@ -128,6 +129,35 @@ class PolymarketUSClient:
     def get_account_balances(self) -> dict:
         """Read-only account balance request."""
         return self._request("GET", BALANCES_PATH)
+
+    def check_rfq_access(self) -> dict:
+        """Read-only RFQ-beta access probe using the official SDK RFQ trades route.
+
+        This confirms access to RFQ trade history only; it does not prove that
+        requester-side Combo RFQ creation/acceptance endpoints are enabled.
+        """
+        try:
+            result = self._request("GET", "/v1/rfqs/trades", params={"limit": 1})
+            trades = result.get("trades")
+            if not isinstance(trades, list):
+                return {"status": "unknown_response", "access": False,
+                        "detail": "RFQ endpoint returned an unexpected response shape"}
+            return {"status": "accessible", "access": True,
+                    "trade_history_probe_count": len(trades),
+                    "requester_combo_workflow_verified": False}
+        except PolymarketUSError as exc:
+            message = str(exc)
+            if "HTTP 403" in message:
+                status = "not_authorized_or_beta_not_enabled"
+            elif "HTTP 401" in message or "credentials are missing" in message:
+                status = "authentication_failed"
+            elif "HTTP 429" in message:
+                status = "rate_limited"
+            else:
+                status = "unavailable"
+            return {"status": status, "access": False,
+                    "detail": message[:240],
+                    "requester_combo_workflow_verified": False}
 
     def get_portfolio_positions(self) -> dict:
         """Read-only account positions request for reconciliation."""
