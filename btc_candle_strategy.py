@@ -218,39 +218,32 @@ def build_btc_signals(snapshots: list[dict], balances: dict | None = None,
         return []
     candles_1m = candle_fetcher("1m")
     candles_5m = candle_fetcher("5m")
-    position_rows = positions.get("positions", []) if isinstance(positions, dict) else []
+    if not isinstance(positions, dict) or not isinstance(positions.get("positions"), dict):
+        raise StrategyDataError("Unrecognized or incomplete Polymarket US positions response")
+    if positions.get("eof") is not True:
+        raise StrategyDataError("Polymarket US positions were not fully paginated")
+    position_rows = positions["positions"]
     held_by_slug: dict[str, list[str]] = {}
-    if isinstance(position_rows, dict):
-        # Polymarket US portfolio positions are keyed by market slug. The
-        # signed netPositionDecimal is positive for YES/long and negative for
-        # NO/short; zero and malformed quantities are not treated as holdings.
-        for position_slug, position in position_rows.items():
-            if not isinstance(position_slug, str) or not isinstance(position, dict):
-                continue
-            raw_net = position.get("netPositionDecimal")
-            try:
-                net = float(raw_net)
-            except (TypeError, ValueError, OverflowError):
-                continue
-            if math.isfinite(net) and net != 0:
-                held_by_slug.setdefault(position_slug, []).append(
-                    "long" if net > 0 else "short"
-                )
-    elif isinstance(position_rows, list):
-        for position in position_rows:
-            if not isinstance(position, dict):
-                continue
-            position_slug = position.get("market_slug", position.get("marketSlug"))
-            if not isinstance(position_slug, str) or not position_slug:
-                continue
-            direction = position.get("direction")
-            if direction not in ("long", "short") and isinstance(position.get("long"), bool):
-                direction = "long" if position["long"] else "short"
-            if direction in ("long", "short"):
-                held_by_slug.setdefault(position_slug, []).append(direction)
-    else:
-        # Unknown position response shape: fail closed rather than assume flat.
-        raise StrategyDataError("Unrecognized Polymarket US positions response")
+    for position_slug, position in position_rows.items():
+        if not isinstance(position_slug, str) or not position_slug or not isinstance(position, dict):
+            raise StrategyDataError("Malformed Polymarket US position row")
+        if position.get("expired") is True:
+            continue
+        if position.get("comboLegDetails"):
+            # Combo legs need their own contract-level ownership mapping.
+            raise StrategyDataError("Combo positions are not supported by the directional BTC strategy")
+        raw_net = position.get("netPositionDecimal")
+        if isinstance(raw_net, bool) or raw_net is None:
+            raise StrategyDataError("Position is missing exact netPositionDecimal")
+        try:
+            net = float(raw_net)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise StrategyDataError("Position has invalid netPositionDecimal") from exc
+        if not math.isfinite(net):
+            raise StrategyDataError("Position has non-finite netPositionDecimal")
+        # Official Polymarket US position semantics: positive = YES, negative = NO.
+        if net != 0:
+            held_by_slug[position_slug] = ["long" if net > 0 else "short"]
 
     signals = []
     for market in snapshots:
