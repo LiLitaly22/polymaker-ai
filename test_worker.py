@@ -75,11 +75,18 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(worker.reconcile_stale_jup_paper_position_once())
         save.assert_not_called()
 
-    def test_scan_once_returns_live_btc_snapshots_without_paper_trading(self):
-        snapshots = [{"slug": "btc-window", "asset": "BTC"}]
-        with patch.object(worker, "fetch_btc_market_snapshots", return_value=snapshots), \
+    def test_scan_once_returns_fail_closed_coordinator_result(self):
+        result = {
+            "status": "strategy_not_configured",
+            "markets_seen": 1,
+            "orders_submitted": 0,
+            "live_armed": False,
+            "execution_blocked_reason": "No verified strategy.",
+        }
+        with patch.object(worker.polymarket_us_coordinator, "tick",
+                          return_value=result), \
              patch("builtins.print") as output:
-            self.assertEqual(worker.scan_once(), snapshots)
+            self.assertEqual(worker.scan_once(), result)
         output.assert_called_once()
         self.assertFalse(hasattr(worker, "process_opportunities"))
 

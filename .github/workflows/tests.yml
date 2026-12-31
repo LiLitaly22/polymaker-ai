@@ -2,10 +2,12 @@ name: PolyMaker AI Tests
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, "feat/**"]
   push:
     branches:
       - "feature/**"
+      - "feat/**"
+      - "fix/**"
       - "live-trading-prep"
       - "replace/**"
 
