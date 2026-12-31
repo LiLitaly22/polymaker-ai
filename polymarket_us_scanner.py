@@ -61,7 +61,11 @@ def discover_btc_markets(
     now = now.astimezone(timezone.utc)
     cutoff = now + timedelta(minutes=window_minutes)
 
-    response = client.list_markets(limit=limit, active=True, closed=False, archived=False)
+    # Narrow the first page to crypto markets; otherwise unrelated categories can
+    # crowd BTC markets out of the broad public feed.
+    response = client.list_markets(
+        limit=limit, categories="crypto", active=True, closed=False, archived=False
+    )
     markets = response.get("markets")
     if not isinstance(markets, list):
         raise MarketScanError("Market list response is missing a markets array")

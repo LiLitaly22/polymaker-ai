@@ -50,7 +50,7 @@ class PolymarketUSMarketData:
         """List markets from the public gateway; caller controls pagination/filters."""
         allowed = {
             "limit", "offset", "orderBy", "orderDirection", "id", "slug",
-            "active", "closed", "archived", "volumeNumMin", "volumeNumMax",
+            "active", "closed", "archived", "categories", "volumeNumMin", "volumeNumMax",
             "startDateMin", "startDateMax", "endDateMin", "endDateMax",
             "relatedTags",
         }

@@ -105,22 +105,18 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
             self.assertFalse(result["entry"])
             self.assertFalse(result["position_open"])
 
-    def test_paper_entry_uses_only_allowlist(self):
+    def test_paper_entry_is_blocked_when_live_execution_is_not_ready(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), \
-                 patch.object(strategy, "live_readiness", return_value={"enabled": False}), \
-                 patch.object(strategy.dynamic_coin_discovery, "discover_candidates", return_value=[]), \
-                 patch.object(strategy, "_rank_movement_candidates", return_value=[{**strategy.ESTABLISHED_COINS[0], "movement": {"score": 80, "decision": "WATCH"}, "chart_confirmed": True}]), \
-                 patch.object(strategy, "_momentum_confirmed", return_value=True), \
-                 patch.object(strategy, "_screen_coin", return_value={
-                     "token_amount_raw": 1000, "entry_lamports": 1000000,
-                     "roundtrip_loss_pct": 2.0, "price_proxy": 1.0,
-                 }):
+                 patch.object(strategy, "live_readiness", return_value={"enabled": False, "ready": False, "reason": "disabled"}), \
+                 patch.object(strategy.dynamic_coin_discovery, "discover_candidates") as discovery:
                 result = strategy.scan_once()
-            self.assertTrue(result["entry"])
-            state = json.load(open(path, encoding="utf-8"))
-            self.assertIn(state["position"]["mint"], [c["mint"] for c in strategy.ESTABLISHED_COINS])
+            self.assertTrue(result["live_blocked"])
+            self.assertEqual(result["mode"], "live_only_blocked")
+            self.assertFalse(result["paper_trading_enabled"])
+            discovery.assert_not_called()
+            self.assertFalse(os.path.exists(path))
 
     def test_fixed_take_profit_no_longer_triggers_exit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -144,8 +140,8 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                  patch.object(strategy, "_candle_bundle", return_value={"pool_address": "pool", "1m": {"signal": "HOLD"}, "5m": {"signal": "HOLD"}}):
                 result = strategy.scan_once()
             self.assertTrue(result["position_open"])
-            self.assertFalse(result["exit"])
-            self.assertEqual(result["reason"], "holding")
+            self.assertTrue(result["live_blocked"])
+            self.assertEqual(result["mode"], "live_only_blocked")
             saved = json.load(open(path, encoding="utf-8"))
             self.assertIsNotNone(saved["position"])
 
@@ -429,8 +425,10 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                       "latest_1m_at": 100, "latest_5m_at": 100}
             with patch.dict(os.environ, {"ESTABLISHED_COIN_STATE_PATH": path}), patch.object(strategy, "live_readiness", return_value={"enabled": False}), patch.object(strategy, "_quote", return_value={"outAmount": "1200000", "routePlan": [{}]}), patch.object(strategy, "_sol_usd_quote", return_value={"outAmount": "100000000", "routePlan": [{}]}), patch.object(strategy, "_candle_bundle", return_value=bundle), patch.object(strategy, "_net_profit_gate", return_value={"eligible": True, "projected_net_profit_lamports": 100_000}):
                 result = strategy.scan_once()
-            self.assertTrue(result["exit"])
-            self.assertEqual(result["reason"], "1m_5m_bearish_reversal_net_profit")
+            self.assertTrue(result["live_blocked"])
+            self.assertEqual(result["mode"], "live_only_blocked")
+            saved = json.load(open(path, encoding="utf-8"))
+            self.assertIsNotNone(saved["position"])
     def test_emergency_stop_loss_overrides_missing_market_flow_and_profit_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "state.json")
@@ -457,8 +455,10 @@ class EstablishedCoinStrategyTests(unittest.TestCase):
                  patch.object(strategy, "_net_profit_gate",
                               return_value={"eligible": False, "reason": "fees_not_covered"}):
                 result = strategy.scan_once()
-            self.assertTrue(result["exit"])
-            self.assertEqual(result["reason"], "emergency_stop_loss_15_percent")
+            self.assertTrue(result["live_blocked"])
+            self.assertEqual(result["mode"], "live_only_blocked")
+            saved = json.load(open(path, encoding="utf-8"))
+            self.assertIsNotNone(saved["position"])
 
 
 

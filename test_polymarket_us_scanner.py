@@ -58,7 +58,8 @@ class PolymarketUSScannerTests(unittest.TestCase):
         result = discover_btc_markets(client, NOW)
         self.assertEqual([item["slug"] for item in result], ["btc-window"])
         self.assertEqual(client.list_calls, [{
-            "limit": 500, "active": True, "closed": False, "archived": False
+            "limit": 500, "categories": "crypto", "active": True,
+            "closed": False, "archived": False
         }])
 
     def test_rejects_naive_clock_and_invalid_window(self):

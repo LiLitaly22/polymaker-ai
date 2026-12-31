@@ -46,28 +46,43 @@ class PolymarketUSCoordinator:
             )
             return result
 
+        # Run the read-only strategy even with live execution locked, so health
+        # diagnostics can show whether the market currently qualifies.
+        signals = self.signal_provider(snapshots, {}, {}, {})
+        if signals is None:
+            signals = []
+        if not isinstance(signals, list):
+            raise CoordinatorBlocked("Strategy provider must return a list of signals")
+        result["qualified_signals"] = len(signals)
+
+        if not live_trading_is_armed(self.env):
+            result.update(
+                status="live_execution_locked",
+                execution_blocked_reason="All three Polymarket US live gates are not armed.",
+            )
+            return result
+
         client = self.client or PolymarketUSClient(self.env)
         balances = client.get_account_balances()
         positions = client.get_portfolio_positions()
         result["account_preflight"] = "read_only_ok"
         position_rows = positions.get("positions")
-        result["open_positions_reported"] = len(position_rows) if isinstance(position_rows, list) else None
-
-        if not live_trading_is_armed(self.env):
-            result.update(
-                status="paper_locked",
-                execution_blocked_reason="All three Polymarket US live gates are not armed.",
-            )
-            return result
-
-        ledger = self.ledger or RiskLedger()
-        ledger_snapshot = ledger.snapshot()
-        result["risk_ledger"] = ledger_snapshot
-        signals = self.signal_provider(snapshots, balances, positions, ledger_snapshot)
+        result["open_positions_reported"] = (
+            len(position_rows) if isinstance(position_rows, (list, dict)) else None
+        )
+        # Re-evaluate with freshly reconciled positions so an opposing 1m or 5m
+        # signal can be surfaced as a SELL rather than another BUY.
+        signals = self.signal_provider(snapshots, balances, positions, {})
         if signals is None:
             signals = []
         if not isinstance(signals, list):
             raise CoordinatorBlocked("Strategy provider must return a list of signals")
+        result["qualified_signals"] = len(signals)
+        result["signal_actions"] = [item.get("action") for item in signals if isinstance(item, dict)]
+
+        ledger = self.ledger or RiskLedger()
+        ledger_snapshot = ledger.snapshot()
+        result["risk_ledger"] = ledger_snapshot
         if not signals:
             result["status"] = "no_qualified_signal"
             return result

@@ -102,13 +102,17 @@ class PolymarketUSClient:
             "Accept": "application/json",
         }
 
-    def _request(self, method: str, path: str, payload: dict | None = None) -> dict:
-        if not path.startswith("/v1/") or "?" in path or "#" in path:
-            raise PolymarketUSError("Only fixed Polymarket US v1 API paths are allowed")
+    def _request(self, method: str, path: str, payload: dict | None = None,
+                 params: dict | None = None) -> dict:
+        allowed_path = path.startswith("/v1/") or (
+            method.upper() == "GET" and path.startswith("/v2/")
+        )
+        if not allowed_path or "?" in path or "#" in path:
+            raise PolymarketUSError("Only fixed Polymarket US v1 paths and read-only v2 lookups are allowed")
         try:
             response = self.session.request(
                 method.upper(), self.base_url + path,
-                headers=self._headers(method, path), json=payload,
+                headers=self._headers(method, path), json=payload, params=params,
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:
@@ -130,14 +134,47 @@ class PolymarketUSClient:
         return self._request("GET", BALANCES_PATH)
 
     def get_portfolio_positions(self) -> dict:
-        """Read-only account positions request for reconciliation."""
-        return self._request("GET", "/v1/portfolio/positions")
+        """Read every authenticated position page; fail closed on incomplete data.
+
+        Polymarket US returns positions keyed by market slug and uses nextCursor/eof
+        pagination. A partial first page must never be mistaken for the full account.
+        Query parameters are sent separately while the signature remains over the
+        documented path, matching the official SDK request implementation.
+        """
+        path = "/v1/portfolio/positions"
+        merged = {}
+        cursor = None
+        seen_cursors = set()
+        for _ in range(100):
+            params = {"limit": 100}
+            if cursor is not None:
+                params["cursor"] = cursor
+            page = self._request("GET", path, params=params)
+            positions = page.get("positions")
+            if not isinstance(positions, dict):
+                raise PolymarketUSError("Polymarket US positions response has an invalid shape")
+            for slug, position in positions.items():
+                if (not isinstance(slug, str) or not slug
+                        or not isinstance(position, dict) or slug in merged):
+                    raise PolymarketUSError("Polymarket US positions page contains invalid or duplicate rows")
+                merged[slug] = position
+            if page.get("eof") is True:
+                return {**page, "positions": merged, "eof": True}
+            next_cursor = page.get("nextCursor")
+            if (not isinstance(next_cursor, str) or not next_cursor
+                    or next_cursor in seen_cursors):
+                raise PolymarketUSError("Polymarket US positions pagination is incomplete or repeated")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        raise PolymarketUSError("Polymarket US positions exceeded the safe pagination limit")
 
     def get_order(self, order_id: str) -> dict:
         """Read-only order lookup; use the exchange ID returned by create_market_buy."""
         if not isinstance(order_id, str) or not order_id.strip() or len(order_id) > 256:
             raise PolymarketUSError("A valid exchange order ID is required")
-        return self._request("GET", f"/v1/orders/{quote(order_id, safe='')}")
+        # The documented v2 read endpoint returns the current order snapshot,
+        # including state, cumQuantity and leavesQuantity for fill reconciliation.
+        return self._request("GET", f"/v2/order/{quote(order_id, safe='')}")
 
     def close_position(self, market_slug: str, position_confirmed: bool,
                        env: Mapping[str, str] | None = None,
@@ -149,7 +186,7 @@ class PolymarketUSClient:
         """
         env = self.env if env is None else env
         if not live_trading_is_armed(env):
-            raise PolymarketUSError("Polymarket US live execution is locked; paper mode remains active")
+            raise PolymarketUSError("Polymarket US live execution is locked; no paper trades are performed")
         if position_confirmed is not True:
             raise PolymarketUSError("A freshly reconciled open position is required before closing")
         if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
@@ -182,7 +219,8 @@ class PolymarketUSClient:
     def create_market_buy(self, market_slug: str, amount_usd: Any, signal_id: str,
                           ledger, env: Mapping[str, str] | None = None,
                           daily_loss_cap_usd: Any = 3.0,
-                          slippage_bips: int | None = None) -> dict:
+                          slippage_bips: int | None = None,
+                          direction: str = "long") -> dict:
         """Submit a capped market BUY after durable reservation.
 
         The ledger must provide reserve() and mark_submitted(). An ambiguous
@@ -191,9 +229,11 @@ class PolymarketUSClient:
         """
         env = self.env if env is None else env
         if not live_trading_is_armed(env):
-            raise PolymarketUSError("Polymarket US live execution is locked; paper mode remains active")
+            raise PolymarketUSError("Polymarket US live execution is locked; no paper trades are performed")
         if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
             raise PolymarketUSError("A valid Polymarket US market slug is required")
+        if direction not in ("long", "short"):
+            raise PolymarketUSError("Order direction must be long or short")
         amount = validate_cash_order(amount_usd, env.get("POLYMARKET_US_MAX_ORDER_USD", "3"))
         daily_cap = _positive_number(daily_loss_cap_usd, "Daily loss cap")
         if slippage_bips is not None and (
@@ -208,7 +248,10 @@ class PolymarketUSClient:
             "marketSlug": market_slug.strip(),
             "type": "ORDER_TYPE_MARKET",
             "cashOrderQty": {"value": f"{amount:.2f}", "currency": "USD"},
-            "intent": "ORDER_INTENT_BUY_LONG",
+            "intent": (
+                "ORDER_INTENT_BUY_LONG" if direction == "long"
+                else "ORDER_INTENT_BUY_SHORT"
+            ),
             "tif": "TIME_IN_FORCE_IMMEDIATE_OR_CANCEL",
             "synchronousExecution": True,
             "maxBlockTime": str(int(env.get("POLYMARKET_US_MAX_BLOCK_TIME", "5"))),

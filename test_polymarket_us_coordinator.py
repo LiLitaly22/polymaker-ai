@@ -48,6 +48,18 @@ class CoordinatorTests(unittest.TestCase):
         self.assertEqual(result["orders_submitted"], 0)
         self.assertEqual(result["qualified_signals"], 1)
 
+    def test_strategy_is_evaluated_while_live_execution_is_locked(self):
+        calls = []
+        coordinator = PolymarketUSCoordinator(
+            env={},
+            scanner=lambda **kwargs: [{"slug": "btc-up-down"}],
+            signal_provider=lambda *args: calls.append(args) or [],
+        )
+        result = coordinator.tick()
+        self.assertEqual(result["status"], "live_execution_locked")
+        self.assertEqual(result["qualified_signals"], 0)
+        self.assertEqual(len(calls), 1)
+
     def test_without_live_gates_only_read_only_preflight_runs(self):
         coordinator = PolymarketUSCoordinator(
             client=FakeClient(), env={},
@@ -55,7 +67,7 @@ class CoordinatorTests(unittest.TestCase):
             signal_provider=lambda *args: [],
         )
         result = coordinator.tick()
-        self.assertEqual(result["status"], "paper_locked")
+        self.assertEqual(result["status"], "live_execution_locked")
         self.assertEqual(result["orders_submitted"], 0)
 
 
