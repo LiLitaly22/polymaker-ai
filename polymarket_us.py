@@ -245,31 +245,17 @@ class PolymarketUSClient:
     def confirm_accepted_rfq_quote(self, rfq_id: str, quote_id: str,
                                     accepted_quote_snapshot: dict,
                                     env: Mapping[str, str] | None = None) -> dict:
-        """Maker-side last-look confirmation; requester accounts must never call it.
+        """Fail closed: this Retail API client cannot perform maker last-look.
 
-        Polymarket US assigns confirmation to the selected maker after the requester
-        accepts a quote. Confirming schedules paired order submission, so this method
-        requires an explicit maker role as well as all live gates.
+        Polymarket US assigns last-look confirmation to the quoting maker, using
+        the maker's authenticated RFQ workflow. This client is authenticated as
+        the Retail requester. Reusing its Retail credentials or guessing a
+        requester-side /confirm route would be an unsafe role/API mismatch.
         """
-        env = self.env if env is None else env
-        if env.get("POLYMARKET_US_RFQ_ROLE") != "MAKER":
-            raise PolymarketUSError("Only the selected RFQ maker may confirm an accepted quote")
-        if not live_trading_is_armed(env):
-            raise PolymarketUSError("Polymarket US live execution is locked")
-        if not all(isinstance(x, str) and x.strip() and len(x) <= 256
-                   for x in (rfq_id, quote_id)):
-            raise PolymarketUSError("Valid RFQ and quote IDs are required")
-        if not isinstance(accepted_quote_snapshot, dict):
-            raise PolymarketUSError("Fresh accepted-quote snapshot is required")
-        if (accepted_quote_snapshot.get("rfqId") != rfq_id
-                or accepted_quote_snapshot.get("id") != quote_id
-                or accepted_quote_snapshot.get("status") != "QUOTE_STATUS_ACCEPTED"):
-            raise PolymarketUSError("Quote must be freshly observed in accepted last-look state")
-        path = (f"/v1/rfqs/{quote(rfq_id, safe='')}/quotes/"
-                f"{quote(quote_id, safe='')}/confirm")
-        result = self._request("PUT", path, {})
-        return {"status": "quote_confirmed_orders_submitted_reconciliation_required",
-                "rfq_id": rfq_id, "quote_id": quote_id, "response": result}
+        raise PolymarketUSError(
+            "Maker last-look is not supported by the Retail requester client; "
+            "use the documented maker-authenticated RFQ workflow"
+        )
 
     def get_portfolio_positions(self) -> dict:
         """Read-only account positions request for reconciliation."""
