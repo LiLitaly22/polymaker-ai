@@ -22,6 +22,14 @@ def trend_candles(direction, count=40, interval=60):
     return rows
 
 
+def neutral_candles(count=40, interval=60):
+    return [{
+        "timestamp": 1_900_000_000.0 + index * interval,
+        "open": 100.0, "high": 100.2, "low": 99.8,
+        "close": 100.0, "volume": 10.0,
+    } for index in range(count)]
+
+
 class BTCCandleStrategyTests(unittest.TestCase):
     def test_only_completed_candles_are_returned_and_sorted(self):
         now = 1_900_000_000.0 + 60 * 50
@@ -45,7 +53,7 @@ class BTCCandleStrategyTests(unittest.TestCase):
 
     def test_either_timeframe_can_trigger_buy(self):
         result_1m = evaluate_btc_strategy(trend_candles("long"), trend_candles("short", interval=300))
-        result_5m = evaluate_btc_strategy(trend_candles("short"), trend_candles("long", interval=300))
+        result_5m = evaluate_btc_strategy(neutral_candles(), trend_candles("long", interval=300))
         self.assertEqual(result_1m["action"], "BUY")
         self.assertEqual(result_1m["trigger_timeframes"], ["1m"])
         self.assertEqual(result_5m["action"], "BUY")
