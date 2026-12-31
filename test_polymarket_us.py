@@ -93,6 +93,27 @@ class PolymarketUSTests(unittest.TestCase):
         self.assertEqual(result["order_id"], "us-order-123")
         self.assertEqual(ledger.submitted, [("signal-2", "us-order-123")])
 
+    def test_close_requires_fresh_position_confirmation_and_live_gates(self):
+        session = Mock()
+        client = PolymarketUSClient(test_env(), session=session)
+        with self.assertRaises(PolymarketUSError):
+            client.close_position("market-slug", True, env=test_env())
+        self.assertEqual(session.request.call_count, 0)
+
+    def test_close_uses_documented_us_endpoint_and_does_not_claim_a_fill(self):
+        session = Mock()
+        session.request.return_value = Response({"id": "close-order-9", "executions": []})
+        env = test_env(
+            POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+            POLYMARKET_US_LIVE_KILL_SWITCH="false",
+            POLYMARKET_US_EXECUTION_ARMED="true",
+        )
+        client = PolymarketUSClient(env, session=session)
+        result = client.close_position("market-slug", True)
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("POST", "https://api.polymarket.us/v1/order/close-position"))
+        self.assertEqual(result["status"], "close_submitted_execution_reconciliation_required")
+
     def test_reservation_is_retained_if_exchange_response_is_ambiguous(self):
         session = Mock()
         session.request.return_value = Response({"executions": []})
