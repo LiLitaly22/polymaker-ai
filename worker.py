@@ -322,7 +322,10 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "monitor": pumpfun_monitor_status,
             },
             "pumpfun_paper_enabled": False,
-            "established_coin_monitor_enabled": False,\n            "automatic_execution": False,\n            "manual_command_only": True,\n            "telegram_configured": bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_ALLOWED_CHAT_ID")),
+            "established_coin_monitor_enabled": False,
+            "automatic_execution": False,
+            "manual_command_only": True,
+            "telegram_configured": bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_ALLOWED_CHAT_ID")),
             "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "scanner_mode": "read_only", "paper_trading_enabled": False, "live_orders_enabled": False},
             "bitquery_read_only": bitquery_status,
         }).encode("utf-8")
