@@ -58,11 +58,38 @@ class PolymarketUSTests(unittest.TestCase):
 
     def test_reads_portfolio_positions_from_official_us_endpoint(self):
         session = Mock()
-        session.request.return_value = Response({"positions": []})
+        session.request.return_value = Response({"positions": {}, "eof": True})
         client = PolymarketUSClient(test_env(), session=session, clock=lambda: 1700000000)
-        self.assertEqual(client.get_portfolio_positions(), {"positions": []})
+        self.assertEqual(client.get_portfolio_positions(), {"positions": {}, "eof": True})
+        self.assertEqual(session.request.call_args.kwargs["params"], {"limit": 100})
         self.assertEqual(session.request.call_args.args[:2],
                          ("GET", "https://api.polymarket.us/v1/portfolio/positions"))
+
+
+    def test_positions_are_paginated_until_eof(self):
+        session = Mock()
+        session.request.side_effect = [
+            Response({"positions": {"market-a": {"netPositionDecimal": "1.5"}}, "eof": False,
+                      "nextCursor": "cursor-2"}),
+            Response({"positions": {"market-b": {"netPositionDecimal": "-2"}}, "eof": True}),
+        ]
+        client = PolymarketUSClient(test_env(), session=session)
+        result = client.get_portfolio_positions()
+        self.assertEqual(set(result["positions"]), {"market-a", "market-b"})
+        self.assertTrue(result["eof"])
+        self.assertEqual(session.request.call_args.kwargs["params"],
+                         {"limit": 100, "cursor": "cursor-2"})
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_positions_reject_repeated_cursor(self):
+        session = Mock()
+        session.request.side_effect = [
+            Response({"positions": {}, "eof": False, "nextCursor": "same"}),
+            Response({"positions": {}, "eof": False, "nextCursor": "same"}),
+        ]
+        client = PolymarketUSClient(test_env(), session=session)
+        with self.assertRaises(PolymarketUSError):
+            client.get_portfolio_positions()
 
     def test_order_lookup_uses_documented_v2_read_endpoint(self):
         session = Mock()
