@@ -1,0 +1,44 @@
+import unittest
+from decimal import Decimal
+
+from polymarket_combo_strategy import (
+    ComboStrategyError,
+    combo_taker_fee,
+    evaluate_combo_round_trip,
+)
+
+
+class ComboStrategyTests(unittest.TestCase):
+    def test_official_combo_fee_examples(self):
+        self.assertEqual(combo_taker_fee(100, "0.10", "BUY"), Decimal("1.02"))
+        self.assertEqual(combo_taker_fee(100, "0.25", "BUY"), Decimal("1.78"))
+        self.assertEqual(combo_taker_fee(100, "0.75", "SELL"), Decimal("2.90"))
+
+    def test_fee_uses_half_even_rounding(self):
+        fee = combo_taker_fee(1, "0.50", "BUY", theta="0")
+        self.assertEqual(fee, fee.quantize(Decimal("0.01")))
+
+    def test_round_trip_includes_both_taker_fees_and_no_rebate(self):
+        result = evaluate_combo_round_trip("0.40", "0.45", 5)
+        self.assertEqual(result["rebate_assumed_usd"], "0.00")
+        self.assertEqual(result["live_execution"], False)
+        self.assertLess(Decimal(result["net_profit_usd"]), Decimal(result["gross_profit_usd"]))
+
+    def test_rejects_order_above_hard_three_dollar_cap(self):
+        with self.assertRaises(ComboStrategyError):
+            evaluate_combo_round_trip("0.50", "0.55", 7, max_notional_usd=50)
+
+    def test_rejects_invalid_inputs_and_sides(self):
+        for args in ((0, "0.50", "BUY"), (1, "1.00", "BUY"), (1, "0.50", "HOLD")):
+            with self.subTest(args=args):
+                with self.assertRaises(ComboStrategyError):
+                    combo_taker_fee(*args)
+
+    def test_profitable_after_fees_candidate_can_qualify(self):
+        result = evaluate_combo_round_trip("0.30", "0.50", 5)
+        self.assertTrue(result["eligible"])
+        self.assertTrue(result["net_return_ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()
