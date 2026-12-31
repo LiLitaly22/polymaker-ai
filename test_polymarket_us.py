@@ -91,6 +91,25 @@ class PolymarketUSTests(unittest.TestCase):
         with self.assertRaises(PolymarketUSError):
             client.get_portfolio_positions()
 
+
+    def test_positions_reject_incomplete_pagination(self):
+        session = Mock()
+        session.request.return_value = Response({"positions": {}, "eof": False})
+        client = PolymarketUSClient(test_env(), session=session)
+        with self.assertRaises(PolymarketUSError):
+            client.get_portfolio_positions()
+
+    def test_positions_reject_duplicate_market_across_pages(self):
+        session = Mock()
+        session.request.side_effect = [
+            Response({"positions": {"market-a": {"netPositionDecimal": "1"}},
+                      "eof": False, "nextCursor": "cursor-2"}),
+            Response({"positions": {"market-a": {"netPositionDecimal": "2"}}, "eof": True}),
+        ]
+        client = PolymarketUSClient(test_env(), session=session)
+        with self.assertRaises(PolymarketUSError):
+            client.get_portfolio_positions()
+
     def test_order_lookup_uses_documented_v2_read_endpoint(self):
         session = Mock()
         session.request.return_value = Response({"order": {
