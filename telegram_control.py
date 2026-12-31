@@ -6,6 +6,7 @@ import re
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import requests
 
@@ -89,7 +90,11 @@ def poll_forever():
     info = _call(token, "getWebhookInfo")
     if (info or {}).get("url"):
         raise RuntimeError("Telegram webhook is already set; remove or migrate it before polling")
-    offset = None
+    offset_path = Path(os.environ.get("TELEGRAM_UPDATE_OFFSET_PATH", "/data/telegram_update_offset.txt"))
+    try:
+        offset = int(offset_path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        offset = None
     _reply(token, allowed_chat_id, "PolyMaker Telegram connected. Send /help for commands.")
     while not _STOP.is_set():
         try:
@@ -99,6 +104,10 @@ def poll_forever():
             updates = _call(token, "getUpdates", payload, timeout=40) or []
             for update in updates:
                 offset = int(update["update_id"]) + 1
+                offset_path.parent.mkdir(parents=True, exist_ok=True)
+                temp_path = offset_path.with_suffix(".tmp")
+                temp_path.write_text(str(offset), encoding="utf-8")
+                temp_path.replace(offset_path)
                 message = update.get("message")
                 if isinstance(message, dict):
                     try:
