@@ -8,7 +8,7 @@ from btc_candle_strategy import (
 
 
 def trend_candles(direction, count=40, interval=60):
-    increments = [1.0, -0.5, 1.0, -0.5, -0.5] * 7 + [1.0, -0.5, 1.0]
+    increments = [1.0, -0.5, 1.0, -0.5, -0.5] * 7 + [1.0, -0.5, 1.0, -0.5]
     if direction == "short":
         increments = [-value for value in increments]
     close = 100.0 if direction == "long" else 120.0
