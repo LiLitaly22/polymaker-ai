@@ -102,7 +102,8 @@ class PolymarketUSClient:
             "Accept": "application/json",
         }
 
-    def _request(self, method: str, path: str, payload: dict | None = None,\n                 params: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, payload: dict | None = None,
+                 params: dict | None = None) -> dict:
         allowed_path = path.startswith("/v1/") or (
             method.upper() == "GET" and path.startswith("/v2/")
         )
@@ -111,7 +112,7 @@ class PolymarketUSClient:
         try:
             response = self.session.request(
                 method.upper(), self.base_url + path,
-                headers=self._headers(method, path), json=payload,
+                headers=self._headers(method, path), json=payload, params=params,
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:
@@ -133,8 +134,39 @@ class PolymarketUSClient:
         return self._request("GET", BALANCES_PATH)
 
     def get_portfolio_positions(self) -> dict:
-        """Read-only account positions request for reconciliation."""
-        return self._request("GET", "/v1/portfolio/positions")
+        """Read every authenticated position page; fail closed on incomplete data.
+
+        Polymarket US returns positions keyed by market slug and uses nextCursor/eof
+        pagination. A partial first page must never be mistaken for the full account.
+        Query parameters are sent separately while the signature remains over the
+        documented path, matching the official SDK request implementation.
+        """
+        path = "/v1/portfolio/positions"
+        merged = {}
+        cursor = None
+        seen_cursors = set()
+        for _ in range(100):
+            params = {"limit": 100}
+            if cursor is not None:
+                params["cursor"] = cursor
+            page = self._request("GET", path, params=params)
+            positions = page.get("positions")
+            if not isinstance(positions, dict):
+                raise PolymarketUSError("Polymarket US positions response has an invalid shape")
+            for slug, position in positions.items():
+                if (not isinstance(slug, str) or not slug
+                        or not isinstance(position, dict) or slug in merged):
+                    raise PolymarketUSError("Polymarket US positions page contains invalid or duplicate rows")
+                merged[slug] = position
+            if page.get("eof") is True:
+                return {**page, "positions": merged, "eof": True}
+            next_cursor = page.get("nextCursor")
+            if (not isinstance(next_cursor, str) or not next_cursor
+                    or next_cursor in seen_cursors):
+                raise PolymarketUSError("Polymarket US positions pagination is incomplete or repeated")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        raise PolymarketUSError("Polymarket US positions exceeded the safe pagination limit")
 
     def get_order(self, order_id: str) -> dict:
         """Read-only order lookup; use the exchange ID returned by create_market_buy."""
