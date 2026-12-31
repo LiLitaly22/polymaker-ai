@@ -245,12 +245,15 @@ class PolymarketUSClient:
     def confirm_accepted_rfq_quote(self, rfq_id: str, quote_id: str,
                                     accepted_quote_snapshot: dict,
                                     env: Mapping[str, str] | None = None) -> dict:
-        """Confirm a quote only after the authenticated account observes acceptance.
+        """Maker-side last-look confirmation; requester accounts must never call it.
 
-        This is the final requester last-look action and can cause paired exchange
-        orders to be submitted. It is never called automatically by this adapter.
+        Polymarket US assigns confirmation to the selected maker after the requester
+        accepts a quote. Confirming schedules paired order submission, so this method
+        requires an explicit maker role as well as all live gates.
         """
         env = self.env if env is None else env
+        if env.get("POLYMARKET_US_RFQ_ROLE") != "MAKER":
+            raise PolymarketUSError("Only the selected RFQ maker may confirm an accepted quote")
         if not live_trading_is_armed(env):
             raise PolymarketUSError("Polymarket US live execution is locked")
         if not all(isinstance(x, str) and x.strip() and len(x) <= 256
