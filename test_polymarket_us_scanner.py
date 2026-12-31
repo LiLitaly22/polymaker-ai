@@ -1,0 +1,123 @@
+import unittest
+from datetime import datetime, timezone
+
+from polymarket_us_scanner import (
+    MarketScanError,
+    discover_btc_markets,
+    fetch_btc_market_snapshots,
+)
+
+
+NOW = datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc)
+
+
+def market(slug="btc-window", symbol="btc", end="2026-12-31T12:10:00Z"):
+    return {
+        "id": "123",
+        "slug": slug,
+        "question": "Bitcoin Up or Down?",
+        "active": True,
+        "closed": False,
+        "archived": False,
+        "assetPriceTerms": {"asset": {"symbol": symbol}, "windowEnd": end},
+        "marketSides": [
+            {"identifier": "yes", "description": "Up", "long": True, "tradable": True},
+            {"identifier": "no", "description": "Down", "long": False, "tradable": True},
+        ],
+    }
+
+
+class FakeClient:
+    def __init__(self, markets, bbo=None):
+        self.markets = markets
+        self.bbo = bbo or {}
+        self.list_calls = []
+        self.bbo_calls = []
+
+    def list_markets(self, **filters):
+        self.list_calls.append(filters)
+        return {"markets": self.markets}
+
+    def get_bbo(self, slug):
+        self.bbo_calls.append(slug)
+        return self.bbo[slug]
+
+
+class PolymarketUSScannerTests(unittest.TestCase):
+    def test_discovers_only_btc_binary_tradable_markets_ending_within_window(self):
+        non_binary = market("not-binary")
+        non_binary["marketSides"] = non_binary["marketSides"] + [
+            {"identifier": "extra", "description": "Extra", "long": True, "tradable": True}
+        ]
+        client = FakeClient([
+            market(),
+            market("eth-window", "eth"),
+            market("too-late", "btc", "2026-12-31T12:25:00Z"),
+            non_binary,
+        ])
+        result = discover_btc_markets(client, NOW)
+        self.assertEqual([item["slug"] for item in result], ["btc-window"])
+        self.assertEqual(client.list_calls, [{
+            "limit": 500, "active": True, "closed": False, "archived": False
+        }])
+
+    def test_rejects_naive_clock_and_invalid_window(self):
+        with self.assertRaises(ValueError):
+            discover_btc_markets(FakeClient([]), datetime(2026, 12, 31, 12))
+        with self.assertRaises(ValueError):
+            discover_btc_markets(FakeClient([]), NOW, window_minutes=0)
+
+    def test_missing_markets_array_fails_closed(self):
+        class BadClient:
+            def list_markets(self, **filters):
+                return {}
+        with self.assertRaises(MarketScanError):
+            discover_btc_markets(BadClient(), NOW)
+
+    def test_fetches_bbo_and_marks_snapshot_observational_only(self):
+        slug = "btc-window"
+        client = FakeClient([market(slug)], {
+            slug: {"marketData": {
+                "marketSlug": slug,
+                "state": "MARKET_STATE_OPEN",
+                "bestBid": {"value": 0.48, "currency": "USD"},
+                "bestAsk": {"value": 0.52, "currency": "USD"},
+                "longQuote": {"value": 0.50, "currency": "USD"},
+                "shortQuote": {"value": 0.50, "currency": "USD"},
+                "lastTradePx": {"value": 0.51, "currency": "USD"},
+                "bidDepth": 12,
+                "askDepth": 9,
+                "lastPriceSample": {"ts": "2026-12-31T11:59:59Z"},
+            }}
+        })
+        result = fetch_btc_market_snapshots(client, NOW)
+        self.assertEqual(client.bbo_calls, [slug])
+        self.assertEqual(result[0]["best_bid_usd"], "0.48")
+        self.assertEqual(result[0]["best_ask_usd"], "0.52")
+        self.assertEqual(result[0]["bid_depth"], 12)
+        self.assertFalse(result[0]["paper_trade_eligible"])
+
+    def test_skips_wrong_slug_or_non_open_market(self):
+        slug = "btc-window"
+        for data in (
+            {"marketSlug": "wrong", "state": "MARKET_STATE_OPEN"},
+            {"marketSlug": slug, "state": "MARKET_STATE_SUSPENDED"},
+        ):
+            client = FakeClient([market(slug)], {slug: {"marketData": data}})
+            self.assertEqual(fetch_btc_market_snapshots(client, NOW), [])
+
+    def test_bad_prices_are_not_converted(self):
+        slug = "btc-window"
+        client = FakeClient([market(slug)], {slug: {"marketData": {
+            "marketSlug": slug,
+            "state": "MARKET_STATE_OPEN",
+            "bestBid": {"value": "NaN", "currency": "USD"},
+            "bestAsk": {"value": 1.2, "currency": "USD"},
+        }}})
+        result = fetch_btc_market_snapshots(client, NOW)
+        self.assertIsNone(result[0]["best_bid_usd"])
+        self.assertIsNone(result[0]["best_ask_usd"])
+
+
+if __name__ == "__main__":
+    unittest.main()
