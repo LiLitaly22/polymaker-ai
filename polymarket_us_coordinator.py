@@ -46,12 +46,14 @@ class PolymarketUSCoordinator:
             )
             return result
 
-        client = self.client or PolymarketUSClient(self.env)
-        balances = client.get_account_balances()
-        positions = client.get_portfolio_positions()
-        result["account_preflight"] = "read_only_ok"
-        position_rows = positions.get("positions")
-        result["open_positions_reported"] = len(position_rows) if isinstance(position_rows, list) else None
+        # Run the read-only strategy even with live execution locked, so health
+        # diagnostics can show whether the market currently qualifies.
+        signals = self.signal_provider(snapshots, {}, {}, {})
+        if signals is None:
+            signals = []
+        if not isinstance(signals, list):
+            raise CoordinatorBlocked("Strategy provider must return a list of signals")
+        result["qualified_signals"] = len(signals)
 
         if not live_trading_is_armed(self.env):
             result.update(
@@ -60,14 +62,16 @@ class PolymarketUSCoordinator:
             )
             return result
 
+        client = self.client or PolymarketUSClient(self.env)
+        balances = client.get_account_balances()
+        positions = client.get_portfolio_positions()
+        result["account_preflight"] = "read_only_ok"
+        position_rows = positions.get("positions")
+        result["open_positions_reported"] = len(position_rows) if isinstance(position_rows, list) else None
+
         ledger = self.ledger or RiskLedger()
         ledger_snapshot = ledger.snapshot()
         result["risk_ledger"] = ledger_snapshot
-        signals = self.signal_provider(snapshots, balances, positions, ledger_snapshot)
-        if signals is None:
-            signals = []
-        if not isinstance(signals, list):
-            raise CoordinatorBlocked("Strategy provider must return a list of signals")
         if not signals:
             result["status"] = "no_qualified_signal"
             return result
