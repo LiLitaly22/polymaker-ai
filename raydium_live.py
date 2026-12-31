@@ -663,6 +663,99 @@ def buy(mint, idempotency_key, pool_id=None, manual=False):
                 "token_amount_raw": str(balance_raw), "entry_sol": buy_sol}
 
 
+
+def _pumpportal_manual_sell(mint, idempotency_key, signer, address, amount):
+    """Build and send a full-balance Pump.fun/PumpSwap sell through PumpPortal Local API."""
+    endpoint = "https://pumpportal.fun/api/trade-local"
+    payload = {
+        "publicKey": address,
+        "action": "sell",
+        "mint": mint,
+        "amount": "100%",
+        "denominatedInSol": "false",
+        "slippage": 15,
+        "priorityFee": 0.00001,
+        "pool": "auto",
+    }
+    try:
+        response = requests.post(endpoint, json=payload,
+                                 headers={"Content-Type": "application/json"},
+                                 timeout=25)
+    except requests.RequestException as exc:
+        raise LivePreSubmitError("PumpPortal transaction build request failed; no transaction submitted") from exc
+    if response.status_code != 200 or not response.content:
+        detail = response.text[:160] if response.text else response.reason
+        raise LivePreSubmitError(f"PumpPortal could not build sell transaction: {detail}")
+    try:
+        unsigned = VersionedTransaction.from_bytes(response.content)
+        signed = VersionedTransaction(unsigned.message, [signer])
+        signed_b64 = base64.b64encode(bytes(signed)).decode("ascii")
+    except Exception as exc:
+        raise LivePreSubmitError("PumpPortal returned an unsupported or invalid transaction") from exc
+
+    state = _state()
+    state["pending"] = {
+        "id": idempotency_key, "action": "pumpportal_manual_sell",
+        "mint": mint, "amount_raw": str(amount),
+        "wallet_address": address,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "venue": "pumpportal_auto",
+    }
+    _save(state)
+    try:
+        signature = _rpc("sendTransaction", [
+            signed_b64,
+            {"encoding": "base64", "skipPreflight": False,
+             "preflightCommitment": "confirmed", "maxRetries": 3},
+        ])
+        if not isinstance(signature, str) or len(signature) < 32:
+            raise LiveExecutionError("Solana RPC returned no valid transaction signature")
+        state = _state(allow_pending=True)
+        state["pending"]["signature"] = signature
+        _save(state)
+        deadline = time.time() + 35
+        confirmed = False
+        while time.time() < deadline:
+            status_result = _rpc("getSignatureStatuses", [[signature], {"searchTransactionHistory": True}])
+            rows = status_result.get("value") or []
+            status = rows[0] if rows else None
+            if status and status.get("err") is not None:
+                raise LiveExecutionError("PumpPortal sell transaction failed on-chain")
+            if status and status.get("confirmationStatus") in ("confirmed", "finalized"):
+                confirmed = True
+                break
+            time.sleep(1)
+        if not confirmed:
+            raise LiveExecutionError("PumpPortal sell submitted; confirmation pending and trading locked")
+    except LiveExecutionError:
+        raise
+    except Exception as exc:
+        raise LiveExecutionError("PumpPortal sell submission outcome is ambiguous; trading locked for reconciliation") from exc
+
+    remaining = _token_balance_raw(address, mint)
+    if remaining != 0:
+        state = _state(allow_pending=True)
+        state["pending"] = {
+            "id": idempotency_key, "action": "pumpportal_sell_balance_nonzero",
+            "mint": mint, "signature": signature, "remaining_raw": str(remaining),
+            "venue": "pumpportal_auto",
+        }
+        _save(state)
+        raise LiveExecutionError("PumpPortal sell confirmed but tokens remain; trading halted")
+    state = _state(allow_pending=True)
+    record_confirmed_transaction(state, signature, address, mint, "sell")
+    state["pending"] = None
+    if isinstance(state.get("position"), dict) and state["position"].get("mint") == mint:
+        state["position"] = None
+    state.setdefault("completed", []).append(idempotency_key)
+    state["completed"] = state["completed"][-1000:]
+    state["last_exit_signature"] = signature
+    _save(state)
+    return {"status": "confirmed", "signature": signature,
+            "token_amount_raw": str(amount), "venue": "pumpportal_auto"}
+
+
+
 def sell(mint, idempotency_key, pool_id=None, manual=False):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
@@ -682,30 +775,7 @@ def sell(mint, idempotency_key, pool_id=None, manual=False):
             amount = _token_balance_raw(address, mint)
             if amount <= 0:
                 raise LiveExecutionError("Configured wallet has zero token balance for this mint")
-            order = _quote(mint, SOL_MINT, amount, address)
-            if (int(order.get("outAmount", "0")) <= 0 or not order.get("routePlan")
-                    or not order.get("transaction")):
-                raise LiveExecutionError("No executable Jupiter sell route; no transaction submitted")
-            result = _execute_order(order, signer, idempotency_key, "manual_sell", mint, amount)
-            remaining = _token_balance_raw(address, mint)
-            if remaining != 0:
-                state = _state(allow_pending=True)
-                state["pending"] = {"id": idempotency_key, "action": "manual_sell_balance_nonzero",
-                                    "mint": mint, "signature": result["signature"],
-                                    "remaining_raw": str(remaining)}
-                _save(state)
-                raise LiveExecutionError("Sell confirmed but tokens remain; trading halted")
-            state = _state(allow_pending=True)
-            record_confirmed_transaction(state, result["signature"], address, mint, "sell")
-            state["pending"] = None
-            if isinstance(state.get("position"), dict) and state["position"].get("mint") == mint:
-                state["position"] = None
-            state["completed"].append(idempotency_key)
-            state["completed"] = state["completed"][-1000:]
-            state["last_exit_signature"] = result["signature"]
-            _save(state)
-            return {"status": "confirmed", "signature": result["signature"],
-                    "token_amount_raw": str(amount)}
+            return _pumpportal_manual_sell(mint, idempotency_key, signer, address, amount)
     tracked = _state(allow_pending=True).get("position")
     tracked_jupiter_position = (
         isinstance(tracked, dict) and tracked.get("mint") == mint
