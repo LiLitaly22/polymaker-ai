@@ -56,6 +56,14 @@ class PolymarketUSTests(unittest.TestCase):
                 with self.assertRaises(PolymarketUSError):
                     validate_cash_order(amount)
 
+    def test_reads_portfolio_positions_from_official_us_endpoint(self):
+        session = Mock()
+        session.request.return_value = Response({"positions": []})
+        client = PolymarketUSClient(test_env(), session=session, clock=lambda: 1700000000)
+        self.assertEqual(client.get_portfolio_positions(), {"positions": []})
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("GET", "https://api.polymarket.us/v1/portfolio/positions"))
+
     def test_signs_timestamp_method_and_path(self):
         session = Mock()
         session.request.return_value = Response({"balances": []})
