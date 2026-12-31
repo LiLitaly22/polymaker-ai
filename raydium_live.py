@@ -675,9 +675,8 @@ def sell(mint, idempotency_key, pool_id=None, manual=False):
             address = str(signer.pubkey())
             state = _state()
             position = state.get("position")
-            if position is not None and (
-                    not isinstance(position, dict) or position.get("mint") != mint):
-                raise LiveExecutionError("A different live position is already open; manual sell blocked")
+            # Manual SELL is scoped to the exact requested mint and wallet balance.
+            # Preserve any separately tracked position; never overwrite it here.
             if idempotency_key in state["completed"]:
                 raise LiveExecutionError("Duplicate live sell blocked")
             amount = _token_balance_raw(address, mint)
