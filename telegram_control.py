@@ -59,11 +59,33 @@ def handle_message(token, allowed_chat_id, message):
         ready = live_adapter.readiness()
         state = live_adapter._state(allow_pending=True)
         position = state.get("position")
+        position_line = "Open position: none"
+        if isinstance(position, dict) and position.get("mint"):
+            mint = position["mint"]
+            try:
+                signer = live_adapter._wallet_keypair()
+                actual_raw = live_adapter._token_balance_raw(str(signer.pubkey()), mint)
+                if actual_raw <= 0 and state.get("pending") is None:
+                    # Clear only after the configured wallet confirms zero token balance.
+                    state["position"] = None
+                    live_adapter._save(state)
+                    position_line = "Saved position: stale entry cleared; wallet token balance is zero"
+                elif actual_raw > 0:
+                    position_line = (f"Wallet token balance: {actual_raw} raw units\\n"
+                                     f"Tracked mint: {mint}\\n"
+                                     "Entry transaction: not verified by /status")
+                else:
+                    position_line = (f"Tracked mint: {mint}\\n"
+                                     "Wallet token balance: zero; pending transaction prevents cleanup")
+            except Exception as exc:
+                position_line = (f"Tracked mint: {mint}\\n"
+                                 f"Wallet balance check unavailable ({type(exc).__name__}); no state changed")
         _reply(token, chat_id,
-               "Manual-only status\n"
-               f"Live ready: {bool(ready.get('ready'))}\n"
-               f"Pending transaction: {state.get('pending') is not None}\n"
-               f"Open position mint: {(position or {}).get('mint', 'none')}")
+               "Manual-only status\\n"
+               f"Live ready: {bool(ready.get('ready'))}\\n"
+               f"Pending transaction: {state.get('pending') is not None}\\n"
+               f"{position_line}\\n"
+               "No trade is submitted by /status.")
         return
     parts = text.split()
     if len(parts) != 2 or parts[0].upper() not in {"BUY", "SELL"} or not _MINT_RE.fullmatch(parts[1]):
