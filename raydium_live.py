@@ -663,9 +663,50 @@ def buy(mint, idempotency_key, pool_id=None, manual=False):
                 "token_amount_raw": str(balance_raw), "entry_sol": buy_sol}
 
 
-def sell(mint, idempotency_key, pool_id=None):
+def sell(mint, idempotency_key, pool_id=None, manual=False):
     if not _enabled():
         raise LiveExecutionError("Raydium live trading is disabled")
+    if manual:
+        alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+        if not isinstance(mint, str) or not 32 <= len(mint) <= 44 or any(ch not in alphabet for ch in mint):
+            raise LiveExecutionError("Invalid Solana mint address")
+        with LOCK:
+            signer = _wallet_keypair()
+            address = str(signer.pubkey())
+            state = _state()
+            position = state.get("position")
+            if position is not None and (
+                    not isinstance(position, dict) or position.get("mint") != mint):
+                raise LiveExecutionError("A different live position is already open; manual sell blocked")
+            if idempotency_key in state["completed"]:
+                raise LiveExecutionError("Duplicate live sell blocked")
+            amount = _token_balance_raw(address, mint)
+            if amount <= 0:
+                raise LiveExecutionError("Configured wallet has zero token balance for this mint")
+            order = _quote(mint, SOL_MINT, amount, address)
+            if (int(order.get("outAmount", "0")) <= 0 or not order.get("routePlan")
+                    or not order.get("transaction")):
+                raise LiveExecutionError("No executable Jupiter sell route; no transaction submitted")
+            result = _execute_order(order, signer, idempotency_key, "manual_sell", mint, amount)
+            remaining = _token_balance_raw(address, mint)
+            if remaining != 0:
+                state = _state(allow_pending=True)
+                state["pending"] = {"id": idempotency_key, "action": "manual_sell_balance_nonzero",
+                                    "mint": mint, "signature": result["signature"],
+                                    "remaining_raw": str(remaining)}
+                _save(state)
+                raise LiveExecutionError("Sell confirmed but tokens remain; trading halted")
+            state = _state(allow_pending=True)
+            record_confirmed_transaction(state, result["signature"], address, mint, "sell")
+            state["pending"] = None
+            if isinstance(state.get("position"), dict) and state["position"].get("mint") == mint:
+                state["position"] = None
+            state["completed"].append(idempotency_key)
+            state["completed"] = state["completed"][-1000:]
+            state["last_exit_signature"] = result["signature"]
+            _save(state)
+            return {"status": "confirmed", "signature": result["signature"],
+                    "token_amount_raw": str(amount)}
     tracked = _state(allow_pending=True).get("position")
     tracked_jupiter_position = (
         isinstance(tracked, dict) and tracked.get("mint") == mint
