@@ -150,6 +150,31 @@ class PolymarketUSTests(unittest.TestCase):
                                     {"id": "rfq-1", "cashOrderQty": "3.01"}, quote, env=env)
         session.request.assert_not_called()
 
+    def test_confirm_quote_requires_fresh_accepted_state_and_live_gates(self):
+        session = Mock()
+        session.request.return_value = Response({})
+        env = test_env(POLYMARKET_US_LIVE_TRADING_ENABLED="true",
+                       POLYMARKET_US_LIVE_KILL_SWITCH="false",
+                       POLYMARKET_US_EXECUTION_ARMED="true")
+        client = PolymarketUSClient(env, session=session)
+        accepted = {"id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_ACCEPTED"}
+        result = client.confirm_accepted_rfq_quote("rfq-1", "q-1", accepted, env=env)
+        self.assertEqual(result["status"],
+                         "quote_confirmed_orders_submitted_reconciliation_required")
+        self.assertEqual(session.request.call_args.args[:2],
+                         ("PUT", "https://api.polymarket.us/v1/rfqs/rfq-1/quotes/q-1/confirm"))
+        self.assertEqual(session.request.call_args.kwargs["json"], {})
+        session.reset_mock()
+        with self.assertRaises(PolymarketUSError):
+            client.confirm_accepted_rfq_quote(
+                "rfq-1", "q-1",
+                {"id": "q-1", "rfqId": "rfq-1", "status": "QUOTE_STATUS_ACTIVE"},
+                env=env)
+        session.request.assert_not_called()
+        with self.assertRaises(PolymarketUSError):
+            client.confirm_accepted_rfq_quote("rfq-1", "q-1", accepted, env=test_env())
+        session.request.assert_not_called()
+
     def test_reads_portfolio_positions_from_official_us_endpoint(self):
         session = Mock()
         session.request.return_value = Response({"positions": []})
