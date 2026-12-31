@@ -219,8 +219,39 @@ def build_btc_signals(snapshots: list[dict], balances: dict | None = None,
     candles_1m = candle_fetcher("1m")
     candles_5m = candle_fetcher("5m")
     position_rows = positions.get("positions", []) if isinstance(positions, dict) else []
-    if not isinstance(position_rows, list):
-        position_rows = []
+    held_by_slug: dict[str, list[str]] = {}
+    if isinstance(position_rows, dict):
+        # Polymarket US portfolio positions are keyed by market slug. The
+        # signed netPositionDecimal is positive for YES/long and negative for
+        # NO/short; zero and malformed quantities are not treated as holdings.
+        for position_slug, position in position_rows.items():
+            if not isinstance(position_slug, str) or not isinstance(position, dict):
+                continue
+            raw_net = position.get("netPositionDecimal")
+            try:
+                net = float(raw_net)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(net) and net != 0:
+                held_by_slug.setdefault(position_slug, []).append(
+                    "long" if net > 0 else "short"
+                )
+    elif isinstance(position_rows, list):
+        for position in position_rows:
+            if not isinstance(position, dict):
+                continue
+            position_slug = position.get("market_slug", position.get("marketSlug"))
+            if not isinstance(position_slug, str) or not position_slug:
+                continue
+            direction = position.get("direction")
+            if direction not in ("long", "short") and isinstance(position.get("long"), bool):
+                direction = "long" if position["long"] else "short"
+            if direction in ("long", "short"):
+                held_by_slug.setdefault(position_slug, []).append(direction)
+    else:
+        # Unknown position response shape: fail closed rather than assume flat.
+        raise StrategyDataError("Unrecognized Polymarket US positions response")
+
     signals = []
     for market in snapshots:
         if not isinstance(market, dict) or market.get("state") != "MARKET_STATE_OPEN":
@@ -231,18 +262,7 @@ def build_btc_signals(snapshots: list[dict], balances: dict | None = None,
         slug = market.get("slug")
         if not isinstance(slug, str) or not slug:
             continue
-        held = []
-        for position in position_rows:
-            if not isinstance(position, dict):
-                continue
-            position_slug = position.get("market_slug", position.get("marketSlug"))
-            if position_slug != slug:
-                continue
-            direction = position.get("direction")
-            if direction not in ("long", "short") and isinstance(position.get("long"), bool):
-                direction = "long" if position["long"] else "short"
-            if direction in ("long", "short"):
-                held.append(direction)
+        held = held_by_slug.get(slug, [])
         if len(set(held)) > 1:
             continue
         held_direction = held[0] if held else None
