@@ -255,13 +255,13 @@ class HealthHandler(BaseHTTPRequestHandler):
         else:
             pumpfun_readiness = {"enabled": False, "ready": False, "mode": "disabled"}
             pumpfun_monitor_status = {"connected": False, "last_error": "live_mode_disabled"}
-            active_mode = "established_coins_live" if wallet_status.get("enabled") and wallet_status.get("ready") else "established_coins_paper"
-            active_live_orders = bool(wallet_status.get("enabled") and wallet_status.get("ready"))
+            active_mode = "established_coins_live" if wallet_status.get("ready") else "established_coins_blocked"
+            active_live_orders = bool(wallet_status.get("ready"))
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Established Solana coins (metrics-gated) + Jupiter Swap API V2",
-            "mode": "paper" if pumpfun_enabled else ("live" if wallet_status.get("enabled") and wallet_status.get("ready") else "paper"),
-            "paper_strategy_enabled": not pumpfun_enabled,
+            "mode": "live" if (not pumpfun_enabled and wallet_status.get("ready")) else "blocked",
+            "paper_strategy_enabled": False,
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
             "live_orders_enabled": bool(not pumpfun_enabled and wallet_status.get("enabled") and wallet_status.get("ready")),
@@ -280,7 +280,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             },
             "pumpfun_paper_enabled": False,
             "established_coin_monitor_enabled": not pumpfun_enabled,
-            "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "coordinator": "connected_fail_closed", "strategy_configured": False, "paper_trading_enabled": False, "live_orders_enabled": False},
+            "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "coordinator": "connected_fail_closed", "strategy_configured": True, "paper_trading_enabled": False, "live_orders_enabled": False, "execution_blocked": True},
             "bitquery_read_only": bitquery_status,
         }).encode("utf-8")
         self.send_response(200)
