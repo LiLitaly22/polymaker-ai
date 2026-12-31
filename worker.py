@@ -1,4 +1,4 @@
-"""Always-on Railway runner for PolyMaker paper traders and wallet connection page.
+"""Always-on Railway runner for PolyMaker live strategies and wallet connection page.
 
 Wallet ownership is verified by one-time message signatures. Only public addresses
 and verification timestamps are stored; no private keys or transactions are handled.
@@ -12,8 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from Bot import scan_markets
-from paper_trader import process_opportunities
+from polymarket_us_scanner import fetch_btc_market_snapshots
 import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
 from bitquery_readonly import BitqueryReadOnlyMonitor
@@ -279,6 +278,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             },
             "pumpfun_paper_enabled": False,
             "established_coin_monitor_enabled": not pumpfun_enabled,
+            "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "scanner_mode": "read_only", "paper_trading_enabled": False, "live_orders_enabled": False},
             "bitquery_read_only": bitquery_status,
         }).encode("utf-8")
         self.send_response(200)
@@ -394,11 +394,21 @@ def start_health_server():
 
 
 def scan_once():
-    print("POLYMAKER CONTINUOUS PAPER WORKER - READ ONLY", flush=True)
-    opportunities = scan_markets()
-    process_opportunities(opportunities)
-    print("WORKER CYCLE COMPLETE", flush=True)
-    return len(opportunities)
+    """Read-only BTC Up/Down scan; never creates simulated or live orders."""
+    snapshots = fetch_btc_market_snapshots(window_minutes=20, limit=500)
+    print("POLYMARKET US BTC SCAN COMPLETE:", "markets=", len(snapshots), "mode=read_only", "paper_orders=0", "live_orders=0", flush=True)
+    return snapshots
+
+
+def polymarket_scan_loop():
+    """Continuously refresh the Dec 25 BTC Up/Down market filter."""
+    interval = scan_interval_seconds()
+    while True:
+        try:
+            scan_once()
+        except Exception as error:
+            print("POLYMARKET US BTC SCAN FAILED CLOSED:", type(error).__name__, flush=True)
+        time.sleep(interval)
 
 
 def pumpfun_live_mode_requested(env=None):
@@ -528,6 +538,9 @@ def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
+    polymarket_thread = threading.Thread(target=polymarket_scan_loop, name="polymarket-us-btc-scanner", daemon=True)
+    polymarket_thread.start()
+    print("POLYMARKET US BTC SCANNER STARTED:", bool(polymarket_thread.is_alive()), flush=True)
     bitquery_thread = bitquery_monitor.start()
     print("BITQUERY READ-ONLY MONITOR STARTED:", bool(bitquery_thread), flush=True)
     pumpfun_enabled = os.environ.get("PUMP_FUN_LIVE_TRADING_ENABLED", "").strip().lower() == "true"

@@ -75,12 +75,13 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(worker.reconcile_stale_jup_paper_position_once())
         save.assert_not_called()
 
-    def test_scan_once_passes_scanner_results_to_paper_trader(self):
-        opportunities = [{"market_id": "paper-test"}]
-        with patch.object(worker, "scan_markets", return_value=opportunities), \
-             patch.object(worker, "process_opportunities") as process:
-            self.assertEqual(worker.scan_once(), 1)
-        process.assert_called_once_with(opportunities)
+    def test_scan_once_returns_live_btc_snapshots_without_paper_trading(self):
+        snapshots = [{"slug": "btc-window", "asset": "BTC"}]
+        with patch.object(worker, "fetch_btc_market_snapshots", return_value=snapshots), \
+             patch("builtins.print") as output:
+            self.assertEqual(worker.scan_once(), snapshots)
+        output.assert_called_once()
+        self.assertFalse(hasattr(worker, "process_opportunities"))
 
 
 if __name__ == "__main__":
