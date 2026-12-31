@@ -129,6 +129,10 @@ class PolymarketUSClient:
         """Read-only account balance request."""
         return self._request("GET", BALANCES_PATH)
 
+    def get_portfolio_positions(self) -> dict:
+        """Read-only account positions request for reconciliation."""
+        return self._request("GET", "/v1/portfolio/positions")
+
     def get_order(self, order_id: str) -> dict:
         """Read-only order lookup; use the exchange ID returned by create_market_buy."""
         if not isinstance(order_id, str) or not order_id.strip() or len(order_id) > 256:
