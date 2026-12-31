@@ -57,7 +57,7 @@ class PolymarketUSCoordinator:
 
         if not live_trading_is_armed(self.env):
             result.update(
-                status="paper_locked",
+                status="live_execution_locked",
                 execution_blocked_reason="All three Polymarket US live gates are not armed.",
             )
             return result
