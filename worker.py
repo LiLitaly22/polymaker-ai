@@ -203,10 +203,12 @@ class HealthHandler(BaseHTTPRequestHandler):
                 client = PolymarketUSClient()
                 balances = client.get_account_balances()
                 positions = client.get_portfolio_positions()
+                rfq_access = client.check_rfq_access()
                 self._send_json(200, {
                     "status": "read_only_account_snapshot",
                     "balances": balances,
                     "positions": positions,
+                    "rfq_access": rfq_access,
                     "orders_submitted": False,
                     "state_mutated": False,
                 })
