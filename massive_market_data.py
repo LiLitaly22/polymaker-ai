@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import time
-from datetime import datetime, timezone
 
 import requests
 
@@ -65,6 +64,8 @@ def fetch_completed_bars(interval_minutes: int, ticker: str = "X:BTCUSD",
     if not isinstance(payload, dict):
         raise MassiveDataError("provider_response_invalid")
     status = str(payload.get("status") or "").upper()
+    if status == "DELAYED":
+        raise MassiveDataError("provider_data_delayed")
     if status == "ERROR":
         raise MassiveDataError("provider_rejected_request")
     rows = payload.get("results")
@@ -100,8 +101,10 @@ def fetch_completed_bars(interval_minutes: int, ticker: str = "X:BTCUSD",
     bars = [unique[key] for key in sorted(unique)]
     if len(bars) < MIN_COMPLETED_BARS:
         raise MassiveDataError("insufficient_completed_bars")
-    if observed_now - (bars[-1]["timestamp"] + interval_minutes * 60) > interval_minutes * 60 * 3:
-        raise MassiveDataError("aggregate_bars_stale")
+    stale_after_seconds = interval_minutes * 60 * 3
+    latest_bar_close = bars[-1]["timestamp"] + interval_minutes * 60
+    if observed_now - latest_bar_close > stale_after_seconds:
+        raise MassiveDataError(f"aggregate_bars_stale_{interval_minutes}m")
     return bars
 
 

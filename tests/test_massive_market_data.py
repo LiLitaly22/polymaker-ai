@@ -13,15 +13,15 @@ class MassiveMarketDataTests(unittest.TestCase):
     def tearDown(self):
         self.env.stop()
 
-    def _response(self, now_ms, count=40):
+    def _response(self, now_ms, count=40, status="OK", age_minutes=3):
         rows = []
         for index in range(count):
-            timestamp = now_ms - (count - index + 2) * 60_000
+            timestamp = now_ms - (count - index + age_minutes) * 60_000
             rows.append({"t": timestamp, "o": 100, "h": 102,
                          "l": 99, "c": 101, "v": 10})
         response = Mock()
         response.status_code = 200
-        response.json.return_value = {"status": "OK", "results": rows}
+        response.json.return_value = {"status": status, "results": rows}
         response.raise_for_status.return_value = None
         return response
 
@@ -35,6 +35,24 @@ class MassiveMarketDataTests(unittest.TestCase):
             "timestamp", "open", "high", "low", "close", "volume"
         })
         self.assertEqual(get.call_args.kwargs["params"]["apiKey"], "test-key")
+
+    @patch.object(massive_market_data.SESSION, "get")
+    def test_delayed_provider_status_is_reported_separately(self, get):
+        now = 1_800_000_000
+        get.return_value = self._response(now * 1000, status="DELAYED")
+        with self.assertRaisesRegex(
+            massive_market_data.MassiveDataError, "provider_data_delayed"
+        ):
+            massive_market_data.fetch_completed_bars(1, now=now)
+
+    @patch.object(massive_market_data.SESSION, "get")
+    def test_stale_error_identifies_the_interval(self, get):
+        now = 1_800_000_000
+        get.return_value = self._response(now * 1000, age_minutes=20)
+        with self.assertRaisesRegex(
+            massive_market_data.MassiveDataError, "aggregate_bars_stale_1m"
+        ):
+            massive_market_data.fetch_completed_bars(1, now=now)
 
     @patch.object(massive_market_data.SESSION, "get")
     def test_auth_failure_is_sanitized(self, get):
