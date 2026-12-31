@@ -23,6 +23,7 @@ bitquery_monitor = BitqueryReadOnlyMonitor()
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
+
 wallet_links = WalletLinkManager()
 
 # JUP is not an allowed trading asset. This exact legacy mint is recognized only
@@ -177,8 +178,7 @@ class HealthHandler(BaseHTTPRequestHandler):
                     ),
                     "live_adapter_position_symbol": (
                         next((coin["symbol"] for coin in established_strategy.ESTABLISHED_COINS
-                              if execution_state.get("position")
-                              and execution_state["position"].get("mint") == coin["mint"]), None)
+                              if execution_state.get("position")                              and execution_state["position"].get("mint") == coin["mint"]), None)
                     ),
                     "wallet_sol": live_adapter._wallet_sol(address),
                     "coins": positions,
@@ -188,6 +188,32 @@ class HealthHandler(BaseHTTPRequestHandler):
                 self._send_json(503, {
                     "error": "Read-only reconciliation unavailable.",
                     "reason": type(error).__name__,
+                    "state_mutated": False,
+                })
+            return
+        if request_path == "/api/diagnostics/polymarket-us":
+            expected_token = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
+            if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
+                self._send_json(401, {"error": "Unauthorized."})
+                return
+            try:
+                # Authenticated, read-only account snapshot. This route never submits orders.
+                from polymarket_us import PolymarketUSClient
+                client = PolymarketUSClient()
+                balances = client.get_account_balances()
+                positions = client.get_portfolio_positions()
+                self._send_json(200, {
+                    "status": "read_only_account_snapshot",
+                    "balances": balances,
+                    "positions": positions,
+                    "orders_submitted": False,
+                    "state_mutated": False,
+                })
+            except Exception as error:
+                self._send_json(503, {
+                    "error": "Polymarket US read-only account check unavailable.",
+                    "reason": type(error).__name__,
+                    "orders_submitted": False,
                     "state_mutated": False,
                 })
             return
@@ -357,8 +383,7 @@ class HealthHandler(BaseHTTPRequestHandler):
         return
 
 
-def start_health_server():
-    port = int(os.environ.get("PORT", "8080"))
+def start_health_server():    port = int(os.environ.get("PORT", "8080"))
     server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
