@@ -33,6 +33,25 @@ class PublicMarketDataTests(unittest.TestCase):
         self.assertEqual(session.calls[0][0], PUBLIC_GATEWAY + "/v1/markets")
         self.assertEqual(session.calls[0][1]["params"], {"active": True, "closed": False})
 
+    def test_market_list_accepts_documented_filter_names(self):
+        session = FakeSession()
+        client = PolymarketUSMarketData(session=session)
+        client.list_markets(
+            id=[101], slug=["btc-up-down"], volumeNumMin=100,
+            volumeNumMax=500, relatedTags=["crypto"],
+        )
+        self.assertEqual(session.calls[0][1]["params"], {
+            "id": [101], "slug": ["btc-up-down"], "volumeNumMin": 100,
+            "volumeNumMax": 500, "relatedTags": ["crypto"],
+        })
+
+    def test_market_list_rejects_undocumented_legacy_filter_names(self):
+        client = PolymarketUSMarketData(session=FakeSession())
+        for filters in ({"ids": [101]}, {"minVolume": 100}, {"tagIds": ["crypto"]}):
+            with self.subTest(filters=filters):
+                with self.assertRaises(PublicMarketDataError):
+                    client.list_markets(**filters)
+
     def test_bbo_and_book_use_encoded_exact_slug(self):
         session = FakeSession(FakeResponse({"marketData": {}}))
         client = PolymarketUSMarketData(session=session)
