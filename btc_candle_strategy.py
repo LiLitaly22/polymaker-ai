@@ -1,7 +1,7 @@
-"""BTC short-window directional strategy for Polymarket US.
+"""BTC 5m directional setup with a completed 1m candle entry trigger.
 
-Uses only completed Coinbase BTC-USD candles. Both 1m and 5m trends must
-agree; missing, malformed, insufficient or stale data produces no signal.
+The 5m timeframe establishes direction; a confirming 1m candle triggers
+entry. Missing, malformed, insufficient or stale data produces no signal.
 This module generates signals only and never places orders.
 """
 from __future__ import annotations
@@ -127,18 +127,51 @@ def _timeframe_bias(candles: list[dict[str, float]]) -> tuple[str | None, dict[s
     }
 
 
+def _one_minute_entry_trigger(candles: list[dict[str, float]],
+                              direction: str) -> tuple[bool, dict[str, float]]:
+    """Require the latest completed 1m candle to break the prior candle range."""
+    if len(candles) < MIN_CANDLES:
+        raise StrategyDataError("Insufficient 1m candles for entry trigger")
+    closes = [float(candle["close"]) for candle in candles]
+    ema9 = _ema(closes, 9)[-1]
+    current = candles[-1]
+    previous = candles[-2]
+    if direction == "long":
+        triggered = (
+            current["close"] > current["open"]
+            and current["close"] > previous["high"]
+            and current["close"] > ema9
+        )
+    else:
+        triggered = (
+            current["close"] < current["open"]
+            and current["close"] < previous["low"]
+            and current["close"] < ema9
+        )
+    return triggered, {
+        "open": current["open"], "high": current["high"],
+        "low": current["low"], "close": current["close"], "ema9": ema9,
+    }
+
+
 def evaluate_btc_strategy(candles_1m: list[dict[str, float]],
                           candles_5m: list[dict[str, float]]) -> dict:
-    """Return an aligned 1m/5m directional signal or an explicit HOLD."""
-    bias_1m, metrics_1m = _timeframe_bias(candles_1m)
+    """Use 5m as the setup; the next confirming completed 1m candle triggers BUY."""
     bias_5m, metrics_5m = _timeframe_bias(candles_5m)
-    direction = bias_1m if bias_1m is not None and bias_1m == bias_5m else None
+    if bias_5m is None:
+        return {
+            "action": "HOLD", "direction": None,
+            "reason": "No qualified 5m BTC directional signal",
+            "timeframes": {"1m": {}, "5m": metrics_5m},
+        }
+    triggered, metrics_1m = _one_minute_entry_trigger(candles_1m, bias_5m)
+    direction = bias_5m if triggered else None
     return {
         "action": "BUY" if direction else "HOLD",
         "direction": direction,
         "reason": (
-            "1m and 5m BTC trends agree"
-            if direction else "1m and 5m BTC trends do not agree"
+            "5m directional signal confirmed by completed 1m breakout candle"
+            if direction else "5m signal active; waiting for confirming 1m candle"
         ),
         "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
     }
