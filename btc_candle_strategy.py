@@ -155,24 +155,49 @@ def _one_minute_entry_trigger(candles: list[dict[str, float]],
 
 
 def evaluate_btc_strategy(candles_1m: list[dict[str, float]],
-                          candles_5m: list[dict[str, float]]) -> dict:
-    """Use 5m as the setup; the next confirming completed 1m candle triggers BUY."""
+                          candles_5m: list[dict[str, float]],
+                          held_direction: str | None = None) -> dict:
+    """Either timeframe may trigger entry; either opposing signal triggers exit."""
+    if held_direction not in (None, "long", "short"):
+        raise ValueError("held_direction must be long, short, or None")
+    bias_1m, metrics_1m = _timeframe_bias(candles_1m)
     bias_5m, metrics_5m = _timeframe_bias(candles_5m)
-    if bias_5m is None:
+    biases = [bias for bias in (bias_1m, bias_5m) if bias is not None]
+
+    if held_direction is not None and any(bias != held_direction for bias in biases):
+        return {
+            "action": "SELL", "direction": held_direction,
+            "reason": "Opposing completed-candle signal detected on 1m or 5m",
+            "trigger_timeframes": [
+                timeframe for timeframe, bias in (("1m", bias_1m), ("5m", bias_5m))
+                if bias is not None and bias != held_direction
+            ],
+            "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
+        }
+    # If both timeframes signal opposite directions, do not open a new position.
+    if len(set(biases)) > 1:
         return {
             "action": "HOLD", "direction": None,
-            "reason": "No qualified 5m BTC directional signal",
-            "timeframes": {"1m": {}, "5m": metrics_5m},
+            "reason": "1m and 5m signals conflict; waiting for alignment",
+            "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
         }
-    triggered, metrics_1m = _one_minute_entry_trigger(candles_1m, bias_5m)
-    direction = bias_5m if triggered else None
+    if biases:
+        direction = biases[0]
+        return {
+            "action": "BUY", "direction": direction,
+            "reason": "Qualified directional signal on " + " and ".join(
+                timeframe for timeframe, bias in (("1m", bias_1m), ("5m", bias_5m))
+                if bias == direction
+            ),
+            "trigger_timeframes": [
+                timeframe for timeframe, bias in (("1m", bias_1m), ("5m", bias_5m))
+                if bias == direction
+            ],
+            "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
+        }
     return {
-        "action": "BUY" if direction else "HOLD",
-        "direction": direction,
-        "reason": (
-            "5m directional signal confirmed by completed 1m breakout candle"
-            if direction else "5m signal active; waiting for confirming 1m candle"
-        ),
+        "action": "HOLD", "direction": None,
+        "reason": "No qualified 1m or 5m BTC directional signal",
         "timeframes": {"1m": metrics_1m, "5m": metrics_5m},
     }
 
@@ -180,14 +205,18 @@ def evaluate_btc_strategy(candles_1m: list[dict[str, float]],
 def build_btc_signals(snapshots: list[dict], balances: dict | None = None,
                       positions: dict | None = None, ledger_snapshot: dict | None = None,
                       candle_fetcher=fetch_btc_candles) -> list[dict]:
-    """Attach an aligned BTC direction to each eligible binary market snapshot."""
+    """Generate entry or exit signals from either completed BTC timeframe.
+
+    Position rows are accepted only with explicit market_slug/marketSlug and
+    direction (long/short) or a boolean long field. Unknown shapes fail closed.
+    """
     if not isinstance(snapshots, list) or not snapshots:
         return []
     candles_1m = candle_fetcher("1m")
     candles_5m = candle_fetcher("5m")
-    decision = evaluate_btc_strategy(candles_1m, candles_5m)
-    if decision["action"] != "BUY":
-        return []
+    position_rows = positions.get("positions", []) if isinstance(positions, dict) else []
+    if not isinstance(position_rows, list):
+        position_rows = []
     signals = []
     for market in snapshots:
         if not isinstance(market, dict) or market.get("state") != "MARKET_STATE_OPEN":
@@ -195,19 +224,46 @@ def build_btc_signals(snapshots: list[dict], balances: dict | None = None,
         sides = market.get("market_sides")
         if not isinstance(sides, list) or len(sides) != 2:
             continue
+        slug = market.get("slug")
+        if not isinstance(slug, str) or not slug:
+            continue
+        held = []
+        for position in position_rows:
+            if not isinstance(position, dict):
+                continue
+            position_slug = position.get("market_slug", position.get("marketSlug"))
+            if position_slug != slug:
+                continue
+            direction = position.get("direction")
+            if direction not in ("long", "short") and isinstance(position.get("long"), bool):
+                direction = "long" if position["long"] else "short"
+            if direction in ("long", "short"):
+                held.append(direction)
+        if len(set(held)) > 1:
+            continue
+        held_direction = held[0] if held else None
+        decision = evaluate_btc_strategy(candles_1m, candles_5m, held_direction)
+        if decision["action"] == "HOLD":
+            continue
+        direction = decision["direction"]
         matching = [
             side for side in sides
-            if isinstance(side, dict) and side.get("long") is (decision["direction"] == "long")
+            if isinstance(side, dict) and side.get("long") is (direction == "long")
             and isinstance(side.get("identifier"), str) and side["identifier"].strip()
         ]
         if len(matching) != 1:
             continue
-        signals.append({
-            "market_slug": market.get("slug"),
-            "direction": decision["direction"],
+        signal = {
+            "action": decision["action"],
+            "market_slug": slug,
+            "direction": direction,
             "side_identifier": matching[0]["identifier"],
-            "amount_usd": 3.0,
-            "strategy": "btc_1m_5m_ema_rsi_v1",
+            "strategy": "btc_1m_5m_ema_rsi_v2",
+            "trigger_timeframes": decision.get("trigger_timeframes", []),
             "timeframes": decision["timeframes"],
-        })
+        }
+        if decision["action"] == "BUY":
+            signal["amount_usd"] = 3.0
+        signals.append(signal)
     return signals
+
