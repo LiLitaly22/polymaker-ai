@@ -76,6 +76,14 @@ class BTCCandleStrategyTests(unittest.TestCase):
         self.assertEqual(result["direction"], "long")
         self.assertEqual(result["trigger_timeframes"], ["1m"])
 
+    def test_same_direction_signal_does_not_add_to_existing_position(self):
+        result = evaluate_btc_strategy(
+            trend_candles("long"), neutral_candles(interval=300),
+            held_direction="long")
+        self.assertEqual(result["action"], "HOLD")
+        self.assertEqual(result["direction"], "long")
+        self.assertIn("no pyramiding", result["reason"])
+
     def test_market_side_mapping_is_explicit_and_signal_is_capped(self):
         snapshots = [{
             "slug": "btc-window", "state": "MARKET_STATE_OPEN",
