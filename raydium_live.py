@@ -38,6 +38,7 @@ LOCK = threading.RLock()
 _RPC_LOCK = threading.RLock()
 _RPC_RATE_LIMIT_UNTIL = 0.0
 _RPC_RATE_LIMIT_BACKOFF_SECONDS = 30.0
+_RPC_LAST_REQUEST_AT = 0.0
 
 
 class LiveExecutionError(RuntimeError):
@@ -115,16 +116,27 @@ def _wallet_keypair():
 
 
 def _rpc(method, params):
-    global _RPC_RATE_LIMIT_UNTIL, _RPC_RATE_LIMIT_BACKOFF_SECONDS
+    global _RPC_RATE_LIMIT_UNTIL, _RPC_RATE_LIMIT_BACKOFF_SECONDS, _RPC_LAST_REQUEST_AT
     endpoint = os.environ.get("SOLANA_RPC_URL", "").strip()
     if not endpoint.startswith("https://"):
         raise LiveExecutionError("A private HTTPS SOLANA_RPC_URL is required")
-    # Serialize reads and honor a shared cooldown so a 5-second scan loop cannot
-    # hammer a rate-limited RPC while wallet reconciliation is already failing.
+    # Serialize reads, honor the shared 429 cooldown, and apply the already
+    # configured provider request spacing to every RPC call.
     with _RPC_LOCK:
         now = time.monotonic()
         if now < _RPC_RATE_LIMIT_UNTIL:
             raise LiveExecutionError("Solana RPC rate-limit cooldown active")
+        try:
+            min_interval_ms = max(
+                0.0, float(os.environ.get("RAYDIUM_RPC_MIN_INTERVAL_MS", "250"))
+            )
+        except (TypeError, ValueError):
+            min_interval_ms = 250.0
+        wait_seconds = (_RPC_LAST_REQUEST_AT + min_interval_ms / 1000.0) - now
+        if wait_seconds > 0:
+            time.sleep(wait_seconds)
+            now = time.monotonic()
+        _RPC_LAST_REQUEST_AT = now
         response = requests.post(endpoint, json={
             "jsonrpc": "2.0", "id": 1, "method": method, "params": params
         }, timeout=15)
