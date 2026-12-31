@@ -11,6 +11,12 @@ class FakeClient:
         return {"positions": []}
 
 
+class FakeLedger:
+    def snapshot(self):
+        return {"utc_day": "test", "realized_loss_usd": 0.0,
+                "reserved_usd": 0.0, "order_count": 0}
+
+
 class CoordinatorTests(unittest.TestCase):
     def test_no_strategy_never_submits_orders_even_when_live_gates_are_armed(self):
         env = {
@@ -33,7 +39,7 @@ class CoordinatorTests(unittest.TestCase):
             "POLYMARKET_US_EXECUTION_ARMED": "true",
         }
         coordinator = PolymarketUSCoordinator(
-            client=FakeClient(), env=env,
+            client=FakeClient(), ledger=FakeLedger(), env=env,
             scanner=lambda **kwargs: [{"slug": "btc-up-down"}],
             signal_provider=lambda *args: [{"market_slug": "btc-up-down", "side": "yes", "amount_usd": 3}],
         )
