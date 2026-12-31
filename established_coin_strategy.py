@@ -714,12 +714,21 @@ def _clear_verified_stale_paper_position(state, position):
 
 def scan_once():
     status = live_readiness()
-    if status.get("enabled") and not status.get("ready"):
-        print("ESTABLISHED COIN LIVE MODE BLOCKED:", status.get("reason", "preflight_failed"), flush=True)
-        return {"position_open": False, "live_blocked": True}
-
     state = _load_state()
     position = state.get("position")
+    # Real-money-only operation: never fall back to simulated entries or exits.
+    # If live execution is not fully ready, preserve all saved state and stop.
+    if not status.get("ready"):
+        reason = status.get("reason", "live_execution_not_ready")
+        print("ESTABLISHED COIN REAL-MONEY-ONLY MODE BLOCKED:",
+              reason, "paper_trading=disabled", flush=True)
+        return {
+            "position_open": bool(position),
+            "live_blocked": True,
+            "mode": "live_only_blocked",
+            "reason": reason,
+            "paper_trading_enabled": False,
+        }
     if position and position.get("live") and position.get("mint") not in live_adapter.ESTABLISHED_MINTS and position.get("route_type") not in ("jupiter", "launchlab"):
         print("UNREVIEWED LIVE POSITION DETECTED; manual reconciliation required",
               position.get("symbol"), flush=True)
