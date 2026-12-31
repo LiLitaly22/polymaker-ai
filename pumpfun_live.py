@@ -140,8 +140,8 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
         raise LiveTradingError("Token mint is malformed")
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise LiveTradingError("A unique idempotency key is required")
-    if max_trade_usd != 3.0:
-        raise LiveTradingError("Initial live trade cap is fixed at $3 USD")
+    if max_trade_usd not in (3.0, 5.0):
+        raise LiveTradingError("Live trade cap must be the existing $3 or approved $5 limit")
     if action == "buy":
         try:
             sol_amount = float(amount)
@@ -165,8 +165,10 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             raise LiveTradingError("Duplicate trade request blocked")
         if action == "buy":
             sol_usd = _sol_usd()
-            if float(amount) * sol_usd > 3.0:
-                raise LiveTradingError("Buy exceeds the $3 USD per-trade cap at the current SOL price")
+            if float(amount) * sol_usd > max_trade_usd:
+                raise LiveTradingError(
+                    f"Buy exceeds the ${max_trade_usd:.0f} USD per-trade cap at the current SOL price"
+                )
             balance = _wallet_balance_sol(address)
             reserve = 0.02
             if balance < float(amount) + reserve:
