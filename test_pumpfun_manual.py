@@ -30,15 +30,15 @@ class PumpFunManualCommandTests(unittest.TestCase):
     @patch.object(pumpfun_live, "execute_trade")
     @patch.object(pumpfun_live, "_sol_usd", return_value=150.0)
     @patch.object(pumpfun_live, "live_readiness", return_value={"enabled": True, "ready": True})
-    def test_buy_is_exactly_three_usd_in_sol(self, _ready, _price, execute):
+    def test_buy_is_exactly_five_usd_in_sol(self, _ready, _price, execute):
         execute.return_value = {"status": "confirmed", "signature": "sig",
                                 "explorer_url": "https://solscan.io/tx/sig"}
         pumpfun_manual.execute_manual_command({
             "action": "buy", "mint": "So11111111111111111111111111111111111111112",
             "request_id": "11111111-1111-4111-8111-111111111111"})
         kwargs = execute.call_args.kwargs
-        self.assertAlmostEqual(kwargs["amount"], 0.02)
-        self.assertEqual(kwargs["max_trade_usd"] if "max_trade_usd" in kwargs else 3.0, 3.0)
+        self.assertAlmostEqual(kwargs["amount"], 5.0 / 150.0)
+        self.assertEqual(kwargs["max_trade_usd"], 5.0)
         self.assertEqual(kwargs["action"], "buy")
 
     @patch.object(pumpfun_live, "execute_trade")
