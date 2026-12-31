@@ -49,7 +49,7 @@ class PolymarketUSScannerTests(unittest.TestCase):
             market(),
             market("eth-window", "eth"),
             market("too-late", "btc", "2026-12-31T12:25:00Z"),
-            market("not-binary"),
+            {**market("not-binary"), "marketSides": market("not-binary")["marketSides"] + [\n                {"identifier": "extra", "description": "Extra", "long": True, "tradable": True}\n            ]},
         ])
         result = discover_btc_markets(client, NOW)
         self.assertEqual([item["slug"] for item in result], ["btc-window"])
