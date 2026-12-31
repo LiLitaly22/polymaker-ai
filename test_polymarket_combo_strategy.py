@@ -15,13 +15,13 @@ class ComboStrategyTests(unittest.TestCase):
         self.assertEqual(combo_taker_fee(100, "0.75", "SELL"), Decimal("2.90"))
 
     def test_fee_uses_half_even_rounding_at_exact_half_cent_boundaries(self):
-        # Exact unrounded fees are $0.005 and $0.015 respectively.
+        # At p=.50, fee = .25*theta + .001875 for one contract.
         self.assertEqual(
-            combo_taker_fee(1, "0.50", "BUY", theta="0.00265625"),
+            combo_taker_fee(1, "0.50", "BUY", theta="0.0125"),
             Decimal("0.00"),
         )
         self.assertEqual(
-            combo_taker_fee(1, "0.50", "BUY", theta="0.04265625"),
+            combo_taker_fee(1, "0.50", "BUY", theta="0.0525"),
             Decimal("0.02"),
         )
 
