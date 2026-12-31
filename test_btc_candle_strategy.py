@@ -100,6 +100,48 @@ class BTCCandleStrategyTests(unittest.TestCase):
         self.assertEqual(signals[0]["side_identifier"], "short-id")
         self.assertEqual(signals[0]["amount_usd"], 3.0)
 
+    def test_market_slug_keyed_positions_prevent_duplicate_buy_and_trigger_exit(self):
+        snapshots = [{
+            "slug": "btc-window", "state": "MARKET_STATE_OPEN",
+            "market_sides": [
+                {"identifier": "long-id", "long": True},
+                {"identifier": "short-id", "long": False},
+            ],
+        }]
+        same_direction = lambda interval: trend_candles(
+            "long", interval=60 if interval == "1m" else 300)
+        positions = {"positions": {
+            "btc-window": {"netPositionDecimal": "2.5"}
+        }}
+        signals = build_btc_signals(
+            snapshots, positions=positions, candle_fetcher=same_direction)
+        self.assertEqual(signals, [])
+
+        opposing = lambda interval: trend_candles(
+            "short", interval=60 if interval == "1m" else 300)
+        signals = build_btc_signals(
+            snapshots, positions=positions, candle_fetcher=opposing)
+        self.assertEqual(len(signals), 1)
+        self.assertEqual(signals[0]["action"], "SELL")
+        self.assertEqual(signals[0]["direction"], "long")
+
+    def test_negative_market_slug_keyed_position_is_short(self):
+        snapshots = [{
+            "slug": "btc-window", "state": "MARKET_STATE_OPEN",
+            "market_sides": [
+                {"identifier": "long-id", "long": True},
+                {"identifier": "short-id", "long": False},
+            ],
+        }]
+        fetcher = lambda interval: trend_candles(
+            "short", interval=60 if interval == "1m" else 300)
+        positions = {"positions": {
+            "btc-window": {"netPositionDecimal": "-1.25"}
+        }}
+        signals = build_btc_signals(
+            snapshots, positions=positions, candle_fetcher=fetcher)
+        self.assertEqual(signals, [])
+
     def test_open_position_gets_sell_signal_when_either_timeframe_flips(self):
         snapshots = [{
             "slug": "btc-window", "state": "MARKET_STATE_OPEN",
