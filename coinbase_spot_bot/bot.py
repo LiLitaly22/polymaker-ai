@@ -43,12 +43,10 @@ state=load()
 def api(path,params=None):
     r=session.get(API+path,params=params,timeout=12); r.raise_for_status(); return r.json()
 def candles(product):
-    data=api(f"/market/products/{product}/candles",{" granularity":"ONE_MINUTE","limit":60})
+    end=int(time.time()); start=end-3600
+    data=api(f"/market/products/{product}/candles",{"granularity":"ONE_MINUTE","start":str(start),"end":str(end)})
     rows=data.get("candles",[])
     return sorted(rows,key=lambda x:int(x["start"]))
-def price(product):
-    d=api(f"/market/products/{product}",None)
-    return float(d["price"])
 
 def ema(vals,n):
     if len(vals)<n: return None
@@ -56,7 +54,6 @@ def ema(vals,n):
     for x in vals[n:]: v=x*k+v*(1-k)
     return v
 def signal(rows):
-    # API returns completed/current candles; omit newest potentially incomplete candle.
     if len(rows)<30: return False, None
     done=rows[:-1]
     closes=[float(x["close"]) for x in done]
@@ -75,8 +72,8 @@ def close_pos(s,product,px,reason):
     fee=(px*float(p["qty"])+float(p["entry"])*float(p["qty"]))*FEE
     net=gross-fee
     s["cash"]+=px*float(p["qty"])-px*float(p["qty"])*FEE
-    s["realized_pnl"]+=net; s["fees_paid"]+=fee
-    s["trades"].append({"time":now(),"product":product,"side":"SELL","qty":p["qty"],"price":px,"reason":reason,"gross_pnl":gross,"fees":fee,"net_pnl":net})
+    s["realized_pnl"]+=net; s["fees_paid"]+=px*float(p["qty"])*FEE
+    s["trades"].append({"time":now(),"product":product,"side":"SELL","qty":p["qty"],"price":px,"reason":reason,"gross_pnl":gross,"fees":px*float(p["qty"])*FEE,"net_pnl":net})
     log.info("PAPER_SELL product=%s reason=%s net_pnl=%.6f",product,reason,net)
 def cycle():
     with lock:
