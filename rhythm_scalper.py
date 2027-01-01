@@ -6,6 +6,7 @@ cost estimate. It has no wallet, RPC, swap, or live-order imports.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
@@ -41,10 +42,11 @@ def _valid_config(config: ScalperConfig) -> None:
         config.round_trip_cost_bps, config.take_profit_net_bps,
         config.stop_loss_net_bps, config.max_trade_usd,
     )
-    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
-        raise ValueError("Scalper configuration values must be numeric")
-    if any(v < 0 for v in values) or config.max_trade_usd > 3.0:
-        raise ValueError("Invalid scalper limits; paper budget cannot exceed $3")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float))
+           or not math.isfinite(v) for v in values):
+        raise ValueError("Scalper configuration values must be finite numbers")
+    if any(v < 0 for v in values):
+        raise ValueError("Scalper limits cannot be negative")
     if config.min_buy_ratio > 1 or config.cooldown_candles < 0:
         raise ValueError("Invalid buying-pressure or cooldown setting")
 
@@ -78,8 +80,11 @@ def evaluate_tick(
     except (KeyError, TypeError, ValueError, OverflowError):
         return {"action": "HOLD", "reason": "invalid_market_data", "paper_only": True}
 
-    if close <= 0 or prior_close <= 0:
-        return {"action": "HOLD", "reason": "invalid_price", "paper_only": True}
+    if not all(math.isfinite(v) for v in
+               (close, prior_close, recent_low, liquidity, volume_5m, buys, sells)):
+        return {"action": "HOLD", "reason": "non_finite_market_data", "paper_only": True}
+    if close <= 0 or prior_close <= 0 or liquidity < 0 or volume_5m < 0 or buys < 0 or sells < 0:
+        return {"action": "HOLD", "reason": "invalid_market_data", "paper_only": True}
     if liquidity < config.min_liquidity_usd or volume_5m < config.min_volume_5m_usd:
         return {"action": "HOLD", "reason": "liquidity_or_volume_below_minimum",
                 "movement": movement, "paper_only": True}
