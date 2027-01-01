@@ -287,7 +287,7 @@ class PaperRunner:
                 self.news_signals = []
                 LOG.warning("PAPER_ONLY Trend Radar unavailable; no news boost: %s",
                             type(exc).__name__)
-            await asyncio.sleep(30)
+            await asyncio.sleep(15)
 
     async def run(self) -> None:
         news_task = asyncio.create_task(self._news_loop())
