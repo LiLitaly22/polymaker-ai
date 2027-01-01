@@ -206,10 +206,9 @@ class PaperRunner:
         if self.ledger.seen(event_key):
             return
         try:
-            token_amount = float(event["tokenAmount"])
             sol_amount = float(event["solAmount"])
-            if token_amount <= 0 or sol_amount <= 0:
-                raise ValueError("non-positive trade amounts")
+            if sol_amount <= 0:
+                raise ValueError("non-positive SOL trade amount")
             if not self.market.refresh():
                 LOG.warning("PAPER_ONLY trade ignored: no fresh SOL/USD and liquidity snapshot")
                 return
@@ -217,9 +216,10 @@ class PaperRunner:
             if not sol_price:
                 LOG.warning("PAPER_ONLY trade ignored: SOL/USD unavailable")
                 return
-            # PumpPortal documents tokenAmount and solAmount as human-unit trade sizes.
-            price_sol = sol_amount / token_amount
-            price_usd = price_sol * sol_price
+            # PumpPortal's public event docs do not specify tokenAmount decimal
+            # normalization. Use the independently quoted DexScreener USD price;
+            # use SOL size only for trade-flow volume.
+            price_usd = float(self.market.data.get("price_usd", 0))
             volume_usd = sol_amount * sol_price
             if not all(map(lambda x: x > 0 and x < float("inf"),
                            (price_usd, volume_usd))):
