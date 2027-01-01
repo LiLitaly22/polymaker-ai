@@ -8,6 +8,7 @@ provider score is passed to movement_intelligence.
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import logging
 import os
@@ -106,6 +107,7 @@ class NewsRadar:
         self.aliases = aliases if aliases is not None else self._load_aliases()
         self.items: dict[str, NewsItem] = {}
         self.last_poll = 0.0
+        self.last_cryptopanic_poll = 0.0
         self.last_errors: dict[str, str] = {}
         self.last_poll_at: float | None = None
 
@@ -126,17 +128,27 @@ class NewsRadar:
                            if isinstance(a, str) and len(a.strip()) >= 4]
         return clean
 
+    def _fetch_one_rss(self, key: str, url: str, now: float) -> list[NewsItem]:
+        response = self.session.get(url, timeout=8)
+        response.raise_for_status()
+        return parse_feed(response.text, key, now)
+
     def _fetch_rss(self, now: float) -> list[NewsItem]:
         found: list[NewsItem] = []
-        for key, (name, url) in RSS_SOURCES.items():
-            try:
-                response = self.session.get(url, timeout=8)
-                response.raise_for_status()
-                found.extend(parse_feed(response.text, key, now))
-                self.last_errors.pop(key, None)
-            except (requests.RequestException, ET.ParseError, ValueError) as exc:
-                self.last_errors[key] = type(exc).__name__
-                LOG.warning("Trend Radar source %s unavailable: %s", key, type(exc).__name__)
+        # One slow publisher must not hold up the other feeds.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = {
+                pool.submit(self._fetch_one_rss, key, name_url[1], now): key
+                for key, name_url in RSS_SOURCES.items()
+            }
+            for future in as_completed(futures):
+                key = futures[future]
+                try:
+                    found.extend(future.result())
+                    self.last_errors.pop(key, None)
+                except (requests.RequestException, ET.ParseError, ValueError) as exc:
+                    self.last_errors[key] = type(exc).__name__
+                    LOG.warning("Trend Radar source %s unavailable: %s", key, type(exc).__name__)
         return found
 
     def _fetch_cryptopanic(self, now: float) -> list[NewsItem]:
@@ -177,11 +189,15 @@ class NewsRadar:
 
     def poll(self, now: float | None = None, force: bool = False) -> int:
         now = time.time() if now is None else now
-        # CryptoPanic documents a 30-second server cache; RSS polling is bounded too.
-        if not force and now - self.last_poll < 30:
+        # CoinDesk's feed cache is 10 seconds; keep RSS fresh without hammering
+        # CryptoPanic, whose API documents a 30-second server cache.
+        if not force and now - self.last_poll < 15:
             return 0
         self.last_poll = now
-        incoming = self._fetch_rss(now) + self._fetch_cryptopanic(now)
+        incoming = self._fetch_rss(now)
+        if force or now - self.last_cryptopanic_poll >= 30:
+            incoming.extend(self._fetch_cryptopanic(now))
+            self.last_cryptopanic_poll = now
         added = 0
         for item in incoming:
             if item.published_at > now + 60 or now - item.published_at > MAX_ITEM_AGE_SECONDS:
