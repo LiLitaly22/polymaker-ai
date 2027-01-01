@@ -55,7 +55,7 @@ def _timestamp(value: str | None, fallback: float) -> float:
     # Benzinga's documented created field may be time-of-day only. Anchor it
     # to the latest UTC occurrence; do not silently treat it as an unknown-now
     # timestamp.
-    if re.fullmatch(r"\\d{2}:\\d{2}:\\d{2}", value.strip()):
+    if re.fullmatch(r"\d{2}:\d{2}:\d{2}", value.strip()):
         base = datetime.fromtimestamp(fallback, timezone.utc)
         hour, minute, second = (int(part) for part in value.split(":"))
         parsed_time = base.replace(hour=hour, minute=minute, second=second,
