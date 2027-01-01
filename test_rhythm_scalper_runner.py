@@ -163,6 +163,38 @@ class RhythmScalperRunnerTests(unittest.TestCase):
             self.ledger.db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0], 1
         )
 
+    def test_ledger_accepts_recently_published_closed_minute_candles(self):
+        closed_bucket = int(time.time() // 60) * 60
+        latest = closed_bucket - 180
+        rows = []
+        for index in range(40):
+            price = 0.0001 + index * 0.000001
+            rows.append({
+                "timestamp": latest - (39 - index) * 60,
+                "open": price, "high": price * 1.01,
+                "low": price * 0.99, "close": price,
+                "volume": 10.0,
+            })
+        self.ledger.upsert_candles(60, rows)
+        result = self.ledger.candles(60)
+        self.assertEqual(len(result), 40)
+        self.assertEqual(result[-1]["timestamp"], latest)
+
+    def test_ledger_rejects_stale_minute_candles(self):
+        closed_bucket = int(time.time() // 60) * 60
+        latest = closed_bucket - 300
+        rows = []
+        for index in range(40):
+            price = 0.0001 + index * 0.000001
+            rows.append({
+                "timestamp": latest - (39 - index) * 60,
+                "open": price, "high": price * 1.01,
+                "low": price * 0.99, "close": price,
+                "volume": 10.0,
+            })
+        self.ledger.upsert_candles(60, rows)
+        self.assertEqual(self.ledger.candles(60), [])
+
     def test_state_survives_ledger_reopen(self):
         runner = PaperRunner(self.ledger, cfg(), FakeMarket(), FakeCandleFeed())
         runner.tick(force=True)
