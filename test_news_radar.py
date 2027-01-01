@@ -88,6 +88,33 @@ class TrendRadarTests(unittest.TestCase):
         self.assertEqual(rows[0].source, "coingecko:publisher_example")
         self.assertEqual(rows[0].title, "Project Name development update")
 
+    def test_x_post_stream_item_preserves_author_and_timestamp(self):
+        item = NewsRadar._x_post_item({
+            "id": "12345", "text": "the curse is lifted is trending",
+            "created_at": "2026-12-31T12:00:00Z", "author_id": "author-1",
+        }, 1798718400)
+        self.assertEqual(item.source, "x")
+        self.assertEqual(item.author_id, "author-1")
+        self.assertIn("12345", item.url)
+
+    def test_three_distinct_x_authors_plus_publisher_corroborate(self):
+        now = 1798718400
+        radar = NewsRadar(aliases={"mint123": ["Project Name"]})
+        radar.items = {
+            "publisher": NewsItem("news", "Project Name is in the news", "",
+                                  "https://publisher.example/story", now, "publisher"),
+            "x1": NewsItem("x", "Project Name is trending", "",
+                           "https://x.com/i/web/status/1", now, "x1", "author-1"),
+            "x2": NewsItem("x", "Project Name is trending", "",
+                           "https://x.com/i/web/status/2", now, "x2", "author-2"),
+            "x3": NewsItem("x", "Project Name is trending", "",
+                           "https://x.com/i/web/status/3", now, "x3", "author-3"),
+        }
+        signal = radar.signals_for_mint("mint123", now)
+        self.assertEqual(len(signal), 1)
+        self.assertEqual(signal[0]["distinct_x_authors"], 3)
+        self.assertEqual(signal[0]["independent_publisher_domains"], 1)
+
     def test_single_source_is_watch_only(self):
         now = 1798718400
         radar = NewsRadar(aliases={"mint123": ["Project Name"]})
