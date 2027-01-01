@@ -93,6 +93,37 @@ class RhythmScalperTests(unittest.TestCase):
                                new_state(), config())
         self.assertEqual(result["action"], "HOLD")
 
+    def test_no_entry_when_five_minute_trend_is_bearish(self):
+        bearish = candles(growth=-0.002)
+        result = evaluate_tick(DESIGNATED_MINT, candles(), bearish,
+                               market(), new_state(), config())
+        self.assertEqual(result["action"], "HOLD")
+        self.assertEqual(result["reason"], "entry_confirmation_missing")
+
+    def test_nonpositive_price_data_fails_closed(self):
+        invalid = candles()
+        invalid[-1]["close"] = 0
+        result = evaluate_tick(DESIGNATED_MINT, invalid, candles(),
+                               market(), new_state(), config())
+        self.assertEqual(result["action"], "HOLD")
+        self.assertEqual(result["reason"], "invalid_market_data")
+
+    def test_cooldown_blocks_immediate_reentry(self):
+        state = new_state()
+        evaluate_tick(DESIGNATED_MINT, candles(), candles(), market(), state, config())
+        falling = candles()
+        falling[-1]["close"] *= 0.97
+        falling[-1]["low"] = min(falling[-1]["low"], falling[-1]["close"])
+        exited = evaluate_tick(DESIGNATED_MINT, falling, candles(),
+                               market(buys_m5=1, sells_m5=20), state, config())
+        self.assertEqual(exited["action"], "SELL")
+        fresh = candles()
+        fresh[-1]["timestamp"] = falling[-1]["timestamp"] + 60
+        result = evaluate_tick(DESIGNATED_MINT, fresh, candles(),
+                               market(), state, config())
+        self.assertEqual(result["action"], "HOLD")
+        self.assertEqual(result["reason"], "cooldown")
+
 
 if __name__ == "__main__":
     unittest.main()
