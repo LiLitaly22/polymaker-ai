@@ -1,0 +1,98 @@
+import unittest
+
+from rhythm_scalper import (
+    DESIGNATED_MINT, ScalperConfig, evaluate_tick, new_state,
+)
+
+
+def candles(count=80, growth=0.002):
+    rows = []
+    price = 10.0
+    for i in range(count):
+        previous = price
+        price *= 1.0 + growth
+        rows.append({
+            "timestamp": i * 60, "open": previous,
+            "high": price * 1.002, "low": previous * 0.998,
+            "close": price, "volume": 100.0 * (1.8 if i >= count - 5 else 1.0),
+        })
+    return rows
+
+
+def config(**overrides):
+    values = {
+        "min_liquidity_usd": 10000, "min_volume_5m_usd": 1000,
+        "min_buy_ratio": 0.55, "min_relative_volume": 1.2,
+        "round_trip_cost_bps": 100, "take_profit_net_bps": 50,
+        "stop_loss_net_bps": 150, "max_trade_usd": 3.0,
+    }
+    values.update(overrides)
+    return ScalperConfig(**values)
+
+
+def market(**overrides):
+    values = {"liquidity_usd": 50000, "volume_5m_usd": 5000,
+              "buys_m5": 12, "sells_m5": 2}
+    values.update(overrides)
+    return values
+
+
+class RhythmScalperTests(unittest.TestCase):
+    def test_only_designated_mint_is_accepted(self):
+        state = new_state()
+        result = evaluate_tick("another-mint", candles(), candles(),
+                               market(), state, config())
+        self.assertEqual(result["action"], "HOLD")
+        self.assertEqual(result["reason"], "mint_not_designated")
+        self.assertIsNone(state["position"])
+
+    def test_entry_is_paper_only_and_capped_at_three_dollars(self):
+        state = new_state()
+        result = evaluate_tick(DESIGNATED_MINT, candles(), candles(),
+                               market(), state, config(max_trade_usd=20))
+        self.assertEqual(result["action"], "BUY")
+        self.assertTrue(result["paper_only"])
+        self.assertFalse(result["live_order_submitted"])
+        self.assertEqual(state["position"]["budget_usd"], 3.0)
+
+    def test_insufficient_history_holds(self):
+        result = evaluate_tick(DESIGNATED_MINT, candles(20), candles(),
+                               market(), new_state(), config())
+        self.assertEqual(result["reason"], "insufficient_completed_candles")
+
+    def test_low_liquidity_holds(self):
+        result = evaluate_tick(DESIGNATED_MINT, candles(), candles(),
+                               market(liquidity_usd=100), new_state(), config())
+        self.assertEqual(result["reason"], "liquidity_or_volume_below_minimum")
+
+    def test_position_exit_records_net_after_estimated_cost(self):
+        state = new_state()
+        entered = evaluate_tick(DESIGNATED_MINT, candles(), candles(),
+                                market(), state, config())
+        self.assertEqual(entered["action"], "BUY")
+        rising = candles()
+        rising[-1]["close"] *= 1.01
+        rising[-1]["high"] = max(rising[-1]["high"], rising[-1]["close"])
+        result = evaluate_tick(DESIGNATED_MINT, rising, candles(),
+                               market(), state, config())
+        self.assertEqual(result["action"], "SELL")
+        self.assertGreater(result["trade"]["realized_net_pnl_usd"], 0)
+        self.assertEqual(len(state["trades"]), 1)
+
+    def test_sell_pressure_breaks_position(self):
+        state = new_state()
+        evaluate_tick(DESIGNATED_MINT, candles(), candles(), market(), state, config())
+        result = evaluate_tick(DESIGNATED_MINT, candles(), candles(),
+                               market(buys_m5=1, sells_m5=20), state, config())
+        self.assertEqual(result["action"], "SELL")
+        self.assertEqual(result["reason"], "momentum_or_buy_pressure_broke")
+
+    def test_no_entry_when_flow_is_not_confirmed(self):
+        result = evaluate_tick(DESIGNATED_MINT, candles(), candles(),
+                               market(buys_m5=1, sells_m5=20),
+                               new_state(), config())
+        self.assertEqual(result["action"], "HOLD")
+
+
+if __name__ == "__main__":
+    unittest.main()
