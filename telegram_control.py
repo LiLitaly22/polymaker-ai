@@ -76,7 +76,7 @@ def handle_message(token, allowed_chat_id, message):
     if text in ("/start", "/help"):
         _reply(token, chat_id,
                "PolyMaker manual control is online.\n"
-               "Send BUY <mint> or SELL <mint>.\n"
+               "Set coin with /mint <address>, then send BUY.\n               Send SELL to close the tracked position.\n"
                "Only your authorized chat can issue commands.\n"
                "Trade cap: $3 per buy; daily cap: 0.10 SOL; fee reserve: 0.02 SOL.\n"
                "No automatic trades.")
