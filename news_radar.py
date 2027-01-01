@@ -109,6 +109,7 @@ class NewsRadar:
         self.items: dict[str, NewsItem] = {}
         self.last_poll = 0.0
         self.last_cryptopanic_poll = 0.0
+        self.last_coingecko_poll = 0.0
         self.last_errors: dict[str, str] = {}
         self.last_poll_at: float | None = None
 
@@ -160,6 +161,45 @@ class NewsRadar:
                     LOG.warning("Trend Radar source %s unavailable: %s", key, type(exc).__name__)
         return found
 
+
+    def _fetch_coingecko(self, now: float) -> list[NewsItem]:
+        key = os.getenv("COINGECKO_API_KEY", "").strip()
+        if not key:
+            return []
+        try:
+            response = self.session.get(
+                "https://pro-api.coingecko.com/api/v3/news",
+                headers={"x-cg-pro-api-key": key},
+                params={"language": "en"},
+                timeout=8,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            rows = payload if isinstance(payload, list) else payload.get("data", [])
+            items = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                title = str(row.get("title") or "")
+                url = str(row.get("url") or "")
+                if not title or not url:
+                    continue
+                published = _timestamp(row.get("posted_at"), now)
+                identity = str(row.get("id") or url)
+                source = str(row.get("source_name") or "coingecko")
+                items.append(NewsItem(
+                    "coingecko:" + source.lower().replace(" ", "_"),
+                    title[:500], str(row.get("description") or "")[:3000],
+                    url[:2000], published,
+                    hashlib.sha256(identity.encode()).hexdigest(),
+                ))
+            self.last_errors.pop("coingecko", None)
+            return items
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            self.last_errors["coingecko"] = type(exc).__name__
+            LOG.warning("Trend Radar CoinGecko unavailable: %s", type(exc).__name__)
+            return []
+
     def _fetch_cryptopanic(self, now: float) -> list[NewsItem]:
         token = os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()
         if not token:
@@ -207,6 +247,9 @@ class NewsRadar:
         if force or now - self.last_cryptopanic_poll >= 30:
             incoming.extend(self._fetch_cryptopanic(now))
             self.last_cryptopanic_poll = now
+        if force or now - self.last_coingecko_poll >= 30:
+            incoming.extend(self._fetch_coingecko(now))
+            self.last_coingecko_poll = now
         added = 0
         for item in incoming:
             if item.published_at > now + 60 or now - item.published_at > MAX_ITEM_AGE_SECONDS:
@@ -323,6 +366,7 @@ class NewsRadar:
             "sources": sorted(RSS_SOURCES),
             "cryptopanic_configured": bool(os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()),
             "benzinga_stream_configured": bool(os.getenv("BENZINGA_API_KEY", "").strip()),
+            "coingecko_api_configured": bool(os.getenv("COINGECKO_API_KEY", "").strip()),
             "items_cached": len(self.items),
             "last_poll_at": self.last_poll_at,
             "source_errors": dict(self.last_errors),
