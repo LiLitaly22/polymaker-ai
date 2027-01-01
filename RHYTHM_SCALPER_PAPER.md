@@ -19,11 +19,12 @@ An optional CryptoPanic API source can be enabled by setting
 server-side caching and plan-dependent rate limits; its Enterprise push API is
 not assumed here.
 
-Benzinga offers a Crypto News API with REST, WebSocket and RSS delivery. It is
-a candidate for the next low-latency adapter, but requires a licensed API key
-and terms appropriate for automated ingestion. CoinGecko's aggregated news API
-covers 100+ curated publishers but requires an eligible Analyst-or-higher plan.
-Neither paid provider is silently enabled or represented as connected.
+Benzinga's licensed Crypto News API offers a WebSocket stream. The adapter is
+wired but remains inactive until `BENZINGA_API_KEY` is set in the paper
+worker's secret environment. The stream reconnects with backoff and contributes
+only corroborated headline evidence. CoinGecko's aggregated news API covers
+100+ curated publishers but requires an eligible Analyst-or-higher plan; it is
+documented as a possible next adapter, not represented as connected.
 
 ## Token attribution and signal rules
 
