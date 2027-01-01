@@ -22,9 +22,8 @@ not assumed here.
 Benzinga's licensed Crypto News API offers a WebSocket stream. The adapter is
 wired but remains inactive until `BENZINGA_API_KEY` is set in the paper
 worker's secret environment. The stream reconnects with backoff and contributes
-only corroborated headline evidence. CoinGecko's aggregated news API covers
-100+ curated publishers but requires an eligible Analyst-or-higher plan; it is
-documented as a possible next adapter, not represented as connected.
+only corroborated headline evidence. CoinGecko's curated 100+ publisher news API adapter is also wired, but it
+requires an eligible Analyst-or-higher API key in `COINGECKO_API_KEY`.
 
 ## Token attribution and signal rules
 
