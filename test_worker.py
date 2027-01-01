@@ -83,6 +83,50 @@ class WorkerTests(unittest.TestCase):
         output.assert_called_once()
         self.assertFalse(hasattr(worker, "process_opportunities"))
 
+    def test_polymarket_us_readonly_snapshot_reports_missing_credentials(self):
+        self.assertEqual(
+            worker.polymarket_us_readonly_snapshot({}),
+            {
+                "status": "credentials_missing",
+                "error": "Polymarket US API Key ID and Secret Key are not configured.",
+                "orders_submitted": False,
+                "state_mutated": False,
+            },
+        )
+
+    def test_polymarket_us_readonly_snapshot_uses_local_adapter_without_order_calls(self):
+        class FakeClient:
+            def __init__(self, env):
+                self.env = env
+                self.calls = []
+
+            def get_account_balances(self):
+                self.calls.append("balances")
+                return {"balances": []}
+
+            def get_portfolio_positions(self):
+                self.calls.append("positions")
+                return {"positions": []}
+
+        clients = []
+
+        def factory(env):
+            client = FakeClient(env)
+            clients.append(client)
+            return client
+
+        result = worker.polymarket_us_readonly_snapshot(
+            {
+                "POLYMARKET_US_API_KEY_ID": "test-key",
+                "POLYMARKET_US_SECRET_KEY": "test-secret",
+            },
+            client_factory=factory,
+        )
+        self.assertEqual(clients[0].calls, ["balances", "positions"])
+        self.assertEqual(result["status"], "read_only_account_snapshot")
+        self.assertFalse(result["orders_submitted"])
+        self.assertFalse(result["state_mutated"])
+
 
 if __name__ == "__main__":
     unittest.main()
