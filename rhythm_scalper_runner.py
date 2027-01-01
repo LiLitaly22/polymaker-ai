@@ -210,9 +210,12 @@ class PaperRunner:
             sol_amount = float(event["solAmount"])
             if token_amount <= 0 or sol_amount <= 0:
                 raise ValueError("non-positive trade amounts")
-            sol_price = self.market.data.get("sol_usd", 0)
-            if not sol_price or not self.market.refresh():
+            if not self.market.refresh():
                 LOG.warning("PAPER_ONLY trade ignored: no fresh SOL/USD and liquidity snapshot")
+                return
+            sol_price = self.market.data.get("sol_usd", 0)
+            if not sol_price:
+                LOG.warning("PAPER_ONLY trade ignored: SOL/USD unavailable")
                 return
             # PumpPortal documents tokenAmount and solAmount as human-unit trade sizes.
             price_sol = sol_amount / token_amount
@@ -235,7 +238,7 @@ class PaperRunner:
         self.ledger.update_candle(300, now, price_usd, volume_usd)
 
         # Refresh metadata on the same tick; stale or absent metadata blocks entries.
-        if not self.market.refresh(force=True):
+        if not self.market.refresh():
             return
         buys = sum(v for _, side, v in self.flow if side == "buy")
         sells = sum(v for _, side, v in self.flow if side == "sell")
