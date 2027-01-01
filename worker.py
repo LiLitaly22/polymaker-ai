@@ -129,6 +129,36 @@ def diagnostic_token_matches(authorization, expected_token):
     )
 
 
+def polymarket_us_readonly_snapshot(env=None, client_factory=None):
+    """Read account balances and positions through the repository's US REST adapter.
+
+    This helper never submits, modifies, or cancels orders.
+    """
+    env = os.environ if env is None else env
+    key_id = str(env.get("POLYMARKET_US_API_KEY_ID", "")).strip()
+    secret_key = str(env.get("POLYMARKET_US_SECRET_KEY", "")).strip()
+    if not key_id or not secret_key:
+        return {
+            "status": "credentials_missing",
+            "error": "Polymarket US API Key ID and Secret Key are not configured.",
+            "orders_submitted": False,
+            "state_mutated": False,
+        }
+    if client_factory is None:
+        from polymarket_us import PolymarketUSClient
+        client_factory = PolymarketUSClient
+    client = client_factory(env=env)
+    balances = client.get_account_balances()
+    positions = client.get_portfolio_positions()
+    return {
+        "status": "read_only_account_snapshot",
+        "balances": balances,
+        "positions": positions,
+        "orders_submitted": False,
+        "state_mutated": False,
+    }
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         # Ignore query strings and normalize trailing slashes so mobile link wrappers
@@ -199,32 +229,11 @@ class HealthHandler(BaseHTTPRequestHandler):
                 self._send_json(401, {"error": "Unauthorized."})
                 return
             try:
-                # Authenticated, read-only account snapshot using the official US SDK.
+                # Authenticated, read-only account snapshot using the local US REST adapter.
                 # This route never creates, modifies, or submits orders.
-                key_id = os.environ.get("POLYMARKET_US_API_KEY_ID", "").strip()
-                secret_key = os.environ.get("POLYMARKET_US_SECRET_KEY", "").strip()
-                if not key_id or not secret_key:
-                    self._send_json(503, {
-                        "status": "credentials_missing",
-                        "error": "Polymarket US API Key ID and Secret Key are not configured.",
-                        "orders_submitted": False,
-                        "state_mutated": False,
-                    })
-                    return
-                from polymarket_us import PolymarketUS
-                client = PolymarketUS(key_id=key_id, secret_key=secret_key)
-                try:
-                    balances = client.account.balances()
-                    positions = client.portfolio.positions()
-                finally:
-                    client.close()
-                self._send_json(200, {
-                    "status": "read_only_account_snapshot",
-                    "balances": balances,
-                    "positions": positions,
-                    "orders_submitted": False,
-                    "state_mutated": False,
-                })
+                snapshot = polymarket_us_readonly_snapshot()
+                status_code = 503 if snapshot.get("status") == "credentials_missing" else 200
+                self._send_json(status_code, snapshot)
             except Exception as error:
                 self._send_json(503, {
                     "error": "Polymarket US read-only account check unavailable.",
