@@ -15,7 +15,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -52,6 +52,17 @@ class NewsItem:
 def _timestamp(value: str | None, fallback: float) -> float:
     if not value:
         return fallback
+    # Benzinga's documented created field may be time-of-day only. Anchor it
+    # to the latest UTC occurrence; do not silently treat it as an unknown-now
+    # timestamp.
+    if re.fullmatch(r"\\d{2}:\\d{2}:\\d{2}", value.strip()):
+        base = datetime.fromtimestamp(fallback, timezone.utc)
+        hour, minute, second = (int(part) for part in value.split(":"))
+        parsed_time = base.replace(hour=hour, minute=minute, second=second,
+                                   microsecond=0)
+        if parsed_time.timestamp() > fallback + 60:
+            parsed_time -= timedelta(days=1)
+        return parsed_time.timestamp()
     try:
         parsed = parsedate_to_datetime(value)
         if parsed.tzinfo is None:
