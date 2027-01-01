@@ -67,8 +67,12 @@ try {
   } else if (quoteMint === USDC_MINT && quoteDecimals === 6 && solPriceUsd > 0) {
     const usdValue = Number(input.buyAmountLamports) / 1e9 * solPriceUsd;
     buyAmountRaw = new BN(String(Math.max(1, Math.floor(usdValue * 1e6))));
+  } else if (input.sellAmountRaw) {
+    // Existing position exit: only the curve sell quote is required.
+    // Do not fabricate a buy amount in an unknown quote asset.
+    buyAmountRaw = null;
   } else {
-    throw new Error("Unsupported LaunchLab quote mint " + quoteMint +
+    throw new Error("Unsupported LaunchLab buy quote mint " + quoteMint +
       " (symbol " + String(mintBInfo.symbol || "unknown") + ")");
   }
   const epochInfo = await connection.getEpochInfo();
@@ -88,16 +92,37 @@ try {
     transferFeeConfigB: feeB,
     slot,
   };
-  const buy = Curve.buyExactIn({ ...common, amountB: buyAmountRaw });
-  const buyOut = buy.amountA.amount.sub(buy.amountA.fee ?? new BN(0));
+  const buy = buyAmountRaw
+    ? Curve.buyExactIn({ ...common, amountB: buyAmountRaw }) : null;
+  const buyOut = buy
+    ? buy.amountA.amount.sub(buy.amountA.fee ?? new BN(0))
+    : new BN(0);
   const sellAmount = input.sellAmountRaw
     ? new BN(String(input.sellAmountRaw)) : buyOut;
   const sell = Curve.sellExactIn({ ...common, amountA: sellAmount });
   const sellOut = sell.amountB;
-  const sellOutLamports = quoteMint === NATIVE_MINT.toBase58()
-    ? sellOut
-    : new BN(String(Math.max(0, Math.floor(Number(sellOut.toString()) / 1e6 / solPriceUsd * 1e9))));
-  if (buyOut.lte(new BN(0)) || sellOut.lte(new BN(0)) || sellOutLamports.lte(new BN(0))) {
+  let sellOutLamports;
+  if (quoteMint === NATIVE_MINT.toBase58()) {
+    sellOutLamports = sellOut;
+  } else if (quoteMint === USDC_MINT && solPriceUsd > 0) {
+    sellOutLamports = new BN(String(Math.max(0, Math.floor(Number(sellOut.toString()) / 1e6 / solPriceUsd * 1e9))));
+  } else {
+    const apiKey = process.env.JUPITER_API_KEY || "";
+    if (!apiKey) throw new Error("Jupiter API key required to value non-SOL LaunchLab exit");
+    const url = new URL("https://api.jup.ag/swap/v2/order");
+    url.searchParams.set("inputMint", quoteMint);
+    url.searchParams.set("outputMint", NATIVE_MINT.toBase58());
+    url.searchParams.set("amount", sellOut.toString());
+    url.searchParams.set("slippageBps", "500");
+    const response = await fetch(url, { headers: { Accept: "application/json", "x-api-key": apiKey } });
+    if (!response.ok) throw new Error("Jupiter quote conversion HTTP " + response.status);
+    const route = await response.json();
+    if (!route || !route.routePlan || !route.outAmount || Number(route.outAmount) <= 0) {
+      throw new Error("No Jupiter route from LaunchLab quote asset to SOL");
+    }
+    sellOutLamports = new BN(String(route.outAmount));
+  }
+  if ((buyAmountRaw && buyOut.lte(new BN(0))) || sellOut.lte(new BN(0)) || sellOutLamports.lte(new BN(0))) {
     throw new Error("LaunchLab returned a zero buy or sell quote");
   }
   output({
@@ -109,7 +134,7 @@ try {
     quoteSymbol: String(mintBInfo.symbol || ""),
     quoteDecimals,
     buyAmountLamports: String(input.buyAmountLamports),
-    buyAmountQuoteRaw: buyAmountRaw.toString(),
+    buyAmountQuoteRaw: buyAmountRaw ? buyAmountRaw.toString() : null,
     buyOutRaw: buyOut.toString(),
     sellAmountRaw: sellAmount.toString(),
     sellOutQuoteRaw: sellOut.toString(),

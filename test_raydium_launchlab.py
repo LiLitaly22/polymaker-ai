@@ -47,6 +47,27 @@ class LaunchLabQuoteAdapterTests(unittest.TestCase):
         payload = json.loads(run.call_args.kwargs["input"])
         self.assertEqual(payload["solPriceUsd"], "150.0")
 
+    def test_non_sol_quote_exit_returns_jupiter_converted_sol_value(self):
+        response = {
+            "ok": True, "venue": "raydium_launchlab_bonding_curve",
+            "quoteMint": "S" * 32, "sellOutQuoteRaw": "123456789",
+            "sellOutLamports": "987654321", "buyOutRaw": "0",
+        }
+        completed = subprocess.CompletedProcess(
+            args=["node"], returncode=0, stdout=json.dumps(response), stderr=""
+        )
+        raydium_launchlab._CACHE.clear()
+        with patch.object(raydium_launchlab, "_LAST_CALL", 0.0), \
+             patch.object(raydium_launchlab, "_COOLDOWN_UNTIL", 0.0), \
+             patch.object(raydium_launchlab, "_FAILURES", 0), \
+             patch.object(raydium_launchlab.subprocess, "run", return_value=completed) as run:
+            result = raydium_launchlab.quote_roundtrip(
+                "D" * 32, "S" * 32, 1000000, sell_amount_raw=5000000
+            )
+        self.assertEqual(result["sellOutLamports"], "987654321")
+        payload = json.loads(run.call_args.kwargs["input"])
+        self.assertEqual(payload["sellAmountRaw"], "5000000")
+
     def test_successful_curve_quote_is_cached_to_reduce_rpc_pressure(self):
         response = {
             "ok": True, "venue": "raydium_launchlab_bonding_curve",
