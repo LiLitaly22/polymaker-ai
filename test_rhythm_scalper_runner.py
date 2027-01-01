@@ -19,8 +19,11 @@ def cfg():
     )
 
 
-def make_one_minute(count=180):
-    last = int(time.time() // 60) * 60 - 60
+def make_one_minute(count=180, aligned=False):
+    if aligned:
+        last = int(time.time() // 300) * 300 - 60
+    else:
+        last = int(time.time() // 60) * 60 - 60
     first = last - (count - 1) * 60
     rows = []
     price = 0.0001
@@ -115,16 +118,17 @@ class RhythmScalperRunnerTests(unittest.TestCase):
         self.assertEqual(market.data, {})
 
     def test_aggregate_five_minute_only_uses_complete_groups(self):
-        rows = make_one_minute(10)
+        rows = make_one_minute(10, aligned=True)
         rows.pop(3)
         five = aggregate_five_minute(rows)
         self.assertEqual(len(five), 1)
         self.assertEqual(five[0]["volume"], sum(
-            row["volume"] for row in rows if int(row["timestamp"]) // 300 * 300 == five[0]["timestamp"]
+            row["volume"] for row in rows
+            if int(row["timestamp"]) // 300 * 300 == five[0]["timestamp"]
         ))
 
     def test_gecko_feed_parses_real_ohlcv_and_aggregates(self):
-        rows = make_one_minute(10)
+        rows = make_one_minute(10, aligned=True)
         payload = {"data": {"attributes": {"ohlcv_list": [
             [row["timestamp"], row["open"], row["high"], row["low"], row["close"], row["volume"]]
             for row in reversed(rows)
