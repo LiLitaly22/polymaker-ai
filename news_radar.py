@@ -162,6 +162,30 @@ class NewsRadar:
         return found
 
 
+    @staticmethod
+    def _coingecko_items(payload: Any, now: float) -> list[NewsItem]:
+        rows = payload if isinstance(payload, list) else (
+            payload.get("data", []) if isinstance(payload, dict) else []
+        )
+        items = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            title = str(row.get("title") or "")
+            url = str(row.get("url") or "")
+            if not title or not url:
+                continue
+            published = _timestamp(row.get("posted_at"), now)
+            identity = str(row.get("id") or url)
+            source = str(row.get("source_name") or "coingecko")
+            items.append(NewsItem(
+                "coingecko:" + source.lower().replace(" ", "_"),
+                title[:500], str(row.get("description") or "")[:3000],
+                url[:2000], published,
+                hashlib.sha256(identity.encode()).hexdigest(),
+            ))
+        return items
+
     def _fetch_coingecko(self, now: float) -> list[NewsItem]:
         key = os.getenv("COINGECKO_API_KEY", "").strip()
         if not key:
@@ -174,25 +198,7 @@ class NewsRadar:
                 timeout=8,
             )
             response.raise_for_status()
-            payload = response.json()
-            rows = payload if isinstance(payload, list) else payload.get("data", [])
-            items = []
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                title = str(row.get("title") or "")
-                url = str(row.get("url") or "")
-                if not title or not url:
-                    continue
-                published = _timestamp(row.get("posted_at"), now)
-                identity = str(row.get("id") or url)
-                source = str(row.get("source_name") or "coingecko")
-                items.append(NewsItem(
-                    "coingecko:" + source.lower().replace(" ", "_"),
-                    title[:500], str(row.get("description") or "")[:3000],
-                    url[:2000], published,
-                    hashlib.sha256(identity.encode()).hexdigest(),
-                ))
+            items = self._coingecko_items(response.json(), now)
             self.last_errors.pop("coingecko", None)
             return items
         except (requests.RequestException, ValueError, TypeError) as exc:
