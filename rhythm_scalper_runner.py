@@ -256,8 +256,12 @@ class PaperRunner:
         }
         one = self.ledger.candles(60)
         five = self.ledger.candles(300)
-        result = evaluate_tick(DESIGNATED_MINT, one, five, market_data,
-                               self.state, self.cfg)
+        if len(self.flow) < 5:
+            result = {"action": "HOLD", "reason": "insufficient_recent_trade_flow",
+                      "paper_only": True}
+        else:
+            result = evaluate_tick(DESIGNATED_MINT, one, five, market_data,
+                                   self.state, self.cfg)
         result.update({"paper_only": True, "live_order_submitted": False})
         self.ledger.decision(now, result)
         self.ledger.save_state(self.state)
