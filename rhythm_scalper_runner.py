@@ -1,7 +1,9 @@
-"""Isolated PumpPortal-to-candle runner for the single-mint paper scalper.
+"""Paper-only rhythm scalper runner using DexScreener + GeckoTerminal data.
 
-No wallet, RPC, swap, or live-order code is imported or called. A Railway
-volume must be mounted at PAPER_STATE_DIR (default /data) for durable state.
+No wallet, RPC, swap, or live-order code is imported or called. DexScreener
+provides current pool metadata/flow; GeckoTerminal supplies historical OHLCV.
+The public GeckoTerminal endpoint is polled once per minute to stay below its
+published approximate 10 requests/minute limit.
 """
 from __future__ import annotations
 
@@ -11,19 +13,19 @@ import logging
 import os
 import sqlite3
 import time
-from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import requests
-import websockets
 
 from rhythm_scalper import DESIGNATED_MINT, ScalperConfig, evaluate_tick, new_state
 
 LOG = logging.getLogger("rhythm_scalper_paper")
-WS_BASE = "wss://pumpportal.fun/api/data"
 DEX_TOKEN_URL = "https://api.dexscreener.com/latest/dex/tokens/" + DESIGNATED_MINT
-SOL_PRICE_URL = "https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDT"
+GECKO_POOL_OHLCV = "https://api.geckoterminal.com/api/v2/networks/solana/pools/{pool}/ohlcv/minute"
+GECKO_HEADERS = {"Accept": "application/json;version=20230203"}
+MARKET_REFRESH_SECONDS = 15
+CANDLE_REFRESH_SECONDS = 60
 
 
 def env_float(name: str, default: float) -> float:
@@ -88,38 +90,30 @@ class Ledger:
                         (json.dumps(state, separators=(",", ":")),))
         self.db.commit()
 
-    def seen(self, event_key: str) -> bool:
-        return self.db.execute("SELECT 1 FROM events WHERE event_key=?", (event_key,)).fetchone() is not None
-
-    def record_event(self, event_key: str, at: float, event: dict[str, Any]) -> bool:
-        try:
-            self.db.execute("INSERT INTO events VALUES(?,?,?)",
-                            (event_key, at, json.dumps(event, separators=(",", ":"))))
-            self.db.commit()
-            return True
-        except sqlite3.IntegrityError:
-            return False
-
-    def update_candle(self, timeframe: int, at: float, price: float, volume: float) -> None:
-        bucket = int(at // timeframe) * timeframe
-        row = self.db.execute(
-            "SELECT open,high,low,close,volume FROM candles WHERE timeframe=? AND bucket=?",
-            (timeframe, bucket)).fetchone()
-        if row:
-            values = (row[0], max(row[1], price), min(row[2], price), price,
-                      row[4] + volume, timeframe, bucket)
-            self.db.execute("""UPDATE candles SET open=?,high=?,low=?,close=?,volume=?
-                WHERE timeframe=? AND bucket=?""", values)
-        else:
-            self.db.execute("INSERT INTO candles VALUES(?,?,?,?,?,?,?)",
-                            (timeframe, bucket, price, price, price, price, volume))
+    def upsert_candles(self, timeframe: int, rows: Iterable[dict[str, float]]) -> int:
+        count = 0
+        for row in rows:
+            bucket = int(row["timestamp"])
+            values = (timeframe, bucket, float(row["open"]), float(row["high"]),
+                      float(row["low"]), float(row["close"]), float(row["volume"]))
+            if not all(value == value and abs(value) != float("inf") for value in values[2:]):
+                continue
+            if min(values[2:6]) <= 0 or values[6] < 0:
+                continue
+            self.db.execute("""INSERT OR REPLACE INTO candles
+                (timeframe,bucket,open,high,low,close,volume) VALUES(?,?,?,?,?,?,?)""",
+                values)
+            count += 1
         self.db.commit()
+        return count
 
     def candles(self, timeframe: int, count: int = 100) -> list[dict[str, float]]:
-        rows = self.db.execute("SELECT bucket,open,high,low,close,volume FROM candles WHERE timeframe=? AND bucket < ? ORDER BY bucket DESC LIMIT ?",
-            (timeframe, int(time.time() // timeframe) * timeframe, count)).fetchall()
+        rows = self.db.execute(
+            """SELECT bucket,open,high,low,close,volume FROM candles
+               WHERE timeframe=? AND bucket < ? ORDER BY bucket DESC LIMIT ?""",
+            (timeframe, int(time.time() // timeframe) * timeframe, count),
+        ).fetchall()
         rows.reverse()
-        # Gaps are no-trade intervals, not candles; require contiguous completed history.
         expected = int(time.time() // timeframe) * timeframe - timeframe
         if not rows or rows[-1][0] != expected:
             return []
@@ -129,12 +123,17 @@ class Ledger:
                 contiguous.insert(0, row)
             else:
                 break
-        return [dict(timestamp=r[0], open=r[1], high=r[2], low=r[3], close=r[4], volume=r[5]) for r in contiguous]
+        return [
+            dict(timestamp=r[0], open=r[1], high=r[2], low=r[3],
+                 close=r[4], volume=r[5]) for r in contiguous
+        ]
 
     def decision(self, at: float, result: dict[str, Any]) -> None:
-        self.db.execute("INSERT INTO decisions(at,action,reason,result_json) VALUES(?,?,?,?)",
-                        (at, result.get("action", "HOLD"), result.get("reason", "unknown"),
-                         json.dumps(result, separators=(",", ":"), default=str)))
+        self.db.execute(
+            "INSERT INTO decisions(at,action,reason,result_json) VALUES(?,?,?,?)",
+            (at, result.get("action", "HOLD"), result.get("reason", "unknown"),
+             json.dumps(result, separators=(",", ":"), default=str)),
+        )
         self.db.commit()
 
     def close(self) -> None:
@@ -142,171 +141,258 @@ class Ledger:
 
 
 class MarketSnapshot:
-    def __init__(self):
-        self.session = requests.Session()
+    """Current pool price, liquidity, 5m volume and trade-count pressure."""
+
+    def __init__(self, session: requests.Session | None = None):
+        self.session = session or requests.Session()
         self.last_fetch = 0.0
-        self.data: dict[str, float] = {}
+        self.data: dict[str, Any] = {}
         self.error = "not_fetched"
+
+    @staticmethod
+    def choose_pair(payload: dict[str, Any]) -> dict[str, Any]:
+        pairs = payload.get("pairs") or []
+        candidates = [
+            pair for pair in pairs
+            if pair.get("chainId") == "solana"
+            and (pair.get("baseToken") or {}).get("address") == DESIGNATED_MINT
+            and pair.get("pairAddress")
+        ]
+        if not candidates:
+            raise ValueError("No Solana pair with the designated mint as base token")
+        return max(
+            candidates,
+            key=lambda pair: float((pair.get("liquidity") or {}).get("usd") or 0),
+        )
 
     def refresh(self, force: bool = False) -> bool:
         now = time.time()
-        if not force and now - self.last_fetch < 15:
-            return bool(self.data)
+        if not force and self.data and now - self.last_fetch < MARKET_REFRESH_SECONDS:
+            return True
         self.last_fetch = now
         try:
-            dex = self.session.get(DEX_TOKEN_URL, timeout=8)
-            dex.raise_for_status()
-            pairs = dex.json().get("pairs") or []
-            pairs = [p for p in pairs if p.get("chainId") == "solana"
-                     and p.get("baseToken", {}).get("address") == DESIGNATED_MINT]
-            if not pairs:
-                raise ValueError("No matching Solana pair returned by DexScreener")
-            pair = max(pairs, key=lambda p: float((p.get("liquidity") or {}).get("usd") or 0))
-            sol = self.session.get(SOL_PRICE_URL, timeout=8)
-            sol.raise_for_status()
-            sol_usd = float(sol.json()["price"])
+            response = self.session.get(DEX_TOKEN_URL, timeout=10)
+            response.raise_for_status()
+            pair = self.choose_pair(response.json())
             liquidity = float((pair.get("liquidity") or {}).get("usd") or 0)
             volume_5m = float((pair.get("volume") or {}).get("m5") or 0)
             price_usd = float(pair.get("priceUsd") or 0)
-            if min(sol_usd, liquidity, price_usd) <= 0:
-                raise ValueError("Market snapshot missing positive SOL/USD, token price, or liquidity")
+            txns = (pair.get("txns") or {}).get("m5") or {}
+            buys = float(txns.get("buys") or 0)
+            sells = float(txns.get("sells") or 0)
+            if not all(map(lambda n: n >= 0 and n < float("inf"),
+                           (liquidity, volume_5m, buys, sells))):
+                raise ValueError("DexScreener returned invalid market statistics")
+            if price_usd <= 0 or liquidity <= 0:
+                raise ValueError("DexScreener price or liquidity is unavailable")
             self.data = {
-                "sol_usd": sol_usd, "liquidity_usd": liquidity,
-                "volume_5m_usd": volume_5m, "price_usd": price_usd,
+                "pair_address": pair["pairAddress"],
+                "price_usd": price_usd,
+                "liquidity_usd": liquidity,
+                "volume_5m_usd": volume_5m,
+                # DexScreener exposes 5m transaction counts, not buy/sell USD sizes.
+                "buys_m5": buys,
+                "sells_m5": sells,
+                "flow_metric": "transaction_count",
+                "pair_url": pair.get("url", ""),
             }
             self.error = ""
             return True
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
-            self.error = str(exc)
+            self.error = f"{type(exc).__name__}: {exc}"
             self.data = {}
-            LOG.warning("PAPER_ONLY market snapshot unavailable; entries blocked: %s", exc)
+            LOG.warning("PAPER_ONLY market snapshot unavailable; entries blocked: %s",
+                        self.error)
             return False
 
 
+def aggregate_five_minute(one_minute: Iterable[dict[str, float]]) -> list[dict[str, float]]:
+    """Aggregate only complete groups of five consecutive one-minute candles."""
+    groups: dict[int, list[dict[str, float]]] = {}
+    for row in one_minute:
+        bucket = int(row["timestamp"]) // 300 * 300
+        groups.setdefault(bucket, []).append(row)
+    result = []
+    for bucket, rows in sorted(groups.items()):
+        rows.sort(key=lambda row: int(row["timestamp"]))
+        expected = [bucket + offset * 60 for offset in range(5)]
+        if [int(row["timestamp"]) for row in rows] != expected:
+            continue
+        result.append({
+            "timestamp": bucket,
+            "open": float(rows[0]["open"]),
+            "high": max(float(row["high"]) for row in rows),
+            "low": min(float(row["low"]) for row in rows),
+            "close": float(rows[-1]["close"]),
+            "volume": sum(float(row["volume"]) for row in rows),
+        })
+    return result
+
+
+class HistoricalCandleFeed:
+    """Seed and refresh real OHLCV from the selected DexScreener pool."""
+
+    def __init__(self, session: requests.Session | None = None):
+        self.session = session or requests.Session()
+
+    def refresh(self, pair_address: str) -> tuple[list[dict[str, float]], list[dict[str, float]]]:
+        url = GECKO_POOL_OHLCV.format(pool=pair_address)
+        response = self.session.get(
+            url,
+            params={
+                "aggregate": 1,
+                "limit": 1000,
+                "currency": "usd",
+                "token": "base",
+                "include_empty_intervals": "true",
+            },
+            headers=GECKO_HEADERS,
+            timeout=15,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        raw = ((payload.get("data") or {}).get("attributes") or {}).get("ohlcv_list")
+        if not isinstance(raw, list) or not raw:
+            raise ValueError("GeckoTerminal returned no OHLCV candles for selected pool")
+        one_minute = []
+        for item in raw:
+            if not isinstance(item, list) or len(item) < 6:
+                continue
+            try:
+                timestamp, open_, high, low, close, volume = (
+                    int(item[0]), float(item[1]), float(item[2]), float(item[3]),
+                    float(item[4]), float(item[5]),
+                )
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if (timestamp <= 0 or min(open_, high, low, close) <= 0
+                    or volume < 0 or not all(
+                        value < float("inf") and value == value
+                        for value in (open_, high, low, close, volume)
+                    )):
+                continue
+            one_minute.append({
+                "timestamp": timestamp, "open": open_, "high": high,
+                "low": low, "close": close, "volume": volume,
+            })
+        one_minute.sort(key=lambda row: row["timestamp"])
+        # Exclude the currently forming minute; only closed bars can trigger decisions.
+        current_minute = int(time.time() // 60) * 60
+        one_minute = [row for row in one_minute if row["timestamp"] < current_minute]
+        if not one_minute:
+            raise ValueError("GeckoTerminal returned no completed one-minute candles")
+        return one_minute, aggregate_five_minute(one_minute)
+
+
 class PaperRunner:
-    def __init__(self, ledger: Ledger, cfg: ScalperConfig):
+    def __init__(
+        self,
+        ledger: Ledger,
+        cfg: ScalperConfig,
+        market: MarketSnapshot | None = None,
+        candle_feed: HistoricalCandleFeed | None = None,
+    ):
         self.ledger = ledger
         self.cfg = cfg
         self.state = ledger.load_state()
-        self.market = MarketSnapshot()
-        self.flow: deque[tuple[float, str, float]] = deque()
-        self.last_event_at = 0.0
+        self.market = market or MarketSnapshot()
+        self.candle_feed = candle_feed or HistoricalCandleFeed()
+        self.last_candle_refresh = 0.0
+        self.last_pair_address = ""
+        self.last_evaluated_candle: int | None = None
         self.last_status = 0.0
 
-    @staticmethod
-    def event_key(event: dict[str, Any]) -> str | None:
-        signature = event.get("signature") or event.get("txHash")
-        return str(signature) if signature else None
-
-    def handle_trade(self, event: dict[str, Any]) -> None:
-        if event.get("type") != "tokenTrade" or event.get("mint") != DESIGNATED_MINT:
-            return
-        tx_type = str(event.get("txType", "")).lower()
-        if tx_type not in ("buy", "sell"):
-            return
-        event_key = self.event_key(event)
-        if not event_key:
-            LOG.warning("PAPER_ONLY trade ignored: event has no unique transaction signature")
-            return
+    def tick(self, force: bool = False) -> dict[str, Any] | None:
+        if not self.market.refresh(force=force):
+            return None
+        market = dict(self.market.data)
+        pair_address = str(market["pair_address"])
         now = time.time()
-        if self.ledger.seen(event_key):
-            return
-        try:
-            sol_amount = float(event["solAmount"])
-            if sol_amount <= 0:
-                raise ValueError("non-positive SOL trade amount")
-            if not self.market.refresh():
-                LOG.warning("PAPER_ONLY trade ignored: no fresh SOL/USD and liquidity snapshot")
-                return
-            sol_price = self.market.data.get("sol_usd", 0)
-            if not sol_price:
-                LOG.warning("PAPER_ONLY trade ignored: SOL/USD unavailable")
-                return
-            # PumpPortal's public event docs do not specify tokenAmount decimal
-            # normalization. Use the independently quoted DexScreener USD price;
-            # use SOL size only for trade-flow volume.
-            price_usd = float(self.market.data.get("price_usd", 0))
-            volume_usd = sol_amount * sol_price
-            if not all(map(lambda x: x > 0 and x < float("inf"),
-                           (price_usd, volume_usd))):
-                raise ValueError("invalid derived trade price or volume")
-        except (KeyError, TypeError, ValueError, OverflowError) as exc:
-            LOG.warning("PAPER_ONLY malformed trade ignored: %s", exc)
-            return
+        should_refresh_candles = (
+            force or pair_address != self.last_pair_address
+            or now - self.last_candle_refresh >= CANDLE_REFRESH_SECONDS
+        )
+        if should_refresh_candles:
+            try:
+                one_minute, five_minute = self.candle_feed.refresh(pair_address)
+                self.ledger.upsert_candles(60, one_minute)
+                self.ledger.upsert_candles(300, five_minute)
+                self.last_candle_refresh = now
+                self.last_pair_address = pair_address
+                LOG.info(
+                    "PAPER_ONLY candle feed refreshed pool=%s 1m=%d 5m=%d",
+                    pair_address, len(one_minute), len(five_minute),
+                )
+            except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+                LOG.warning("PAPER_ONLY historical candles unavailable: %s: %s",
+                            type(exc).__name__, exc)
+                return None
 
-        if not self.ledger.record_event(event_key, now, event):
-            return
-        self.last_event_at = now
-        self.flow.append((now, tx_type, volume_usd))
-        while self.flow and now - self.flow[0][0] > 300:
-            self.flow.popleft()
-        self.ledger.update_candle(60, now, price_usd, volume_usd)
-        self.ledger.update_candle(300, now, price_usd, volume_usd)
-
-        # Refresh metadata on the same tick; stale or absent metadata blocks entries.
-        if not self.market.refresh():
-            return
-        buys = sum(v for _, side, v in self.flow if side == "buy")
-        sells = sum(v for _, side, v in self.flow if side == "sell")
-        market_data = {
-            "liquidity_usd": self.market.data["liquidity_usd"],
-            "volume_5m_usd": self.market.data["volume_5m_usd"],
-            "buys_m5": buys, "sells_m5": sells,
-            "trades_m5": len(self.flow),
-        }
         one = self.ledger.candles(60)
         five = self.ledger.candles(300)
-        if len(self.flow) < 5:
-            result = {"action": "HOLD", "reason": "insufficient_recent_trade_flow",
-                      "paper_only": True}
-        else:
-            result = evaluate_tick(DESIGNATED_MINT, one, five, market_data,
-                                   self.state, self.cfg)
-        result.update({"paper_only": True, "live_order_submitted": False})
+        if not one or not five:
+            LOG.warning("PAPER_ONLY waiting for contiguous completed candles 1m=%d 5m=%d",
+                        len(one), len(five))
+            return None
+        candle_id = int(one[-1]["timestamp"])
+        if candle_id == self.last_evaluated_candle:
+            return None
+
+        result = evaluate_tick(
+            DESIGNATED_MINT, one, five, market, self.state, self.cfg,
+        )
+        result.update({
+            "paper_only": True,
+            "live_order_submitted": False,
+            "pool_address": pair_address,
+            "flow_metric": market.get("flow_metric"),
+        })
         self.ledger.decision(now, result)
         self.ledger.save_state(self.state)
-        if result["action"] != "HOLD":
-            LOG.warning("PAPER_ONLY %s %s price_usd=%.12g budget_usd=%s net_pnl=%s",
-                        result["action"], result.get("reason"), price_usd,
-                        (result.get("paper_position") or result.get("trade") or {}).get("budget_usd"),
-                        (result.get("trade") or {}).get("realized_net_pnl_usd"))
+        self.last_evaluated_candle = candle_id
+        LOG.info(
+            "PAPER_ONLY DECISION action=%s reason=%s candle=%s price_usd=%.12g "
+            "liquidity_usd=%.2f volume_5m_usd=%.2f buys_m5=%s sells_m5=%s "
+            "score=%s paper_pnl=%s",
+            result.get("action"), result.get("reason"), candle_id,
+            market["price_usd"], market["liquidity_usd"], market["volume_5m_usd"],
+            market["buys_m5"], market["sells_m5"],
+            (result.get("movement") or {}).get("score"),
+            (result.get("trade") or {}).get("realized_net_pnl_usd"),
+        )
+        return result
 
     async def run(self) -> None:
-        api_key = os.getenv("PUMPPORTAL_API_KEY")
-        if not api_key:
-            raise RuntimeError("PUMPPORTAL_API_KEY is missing; refusing to start")
         if self.ledger.db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise RuntimeError("Paper ledger integrity check failed")
-        uri = WS_BASE + "?api-key=" + api_key
-        delay = 2
+        LOG.warning(
+            "PAPER_ONLY polling started mint=%s market_interval=%ss candle_interval=%ss "
+            "trade_cap_usd=3 live_orders=disabled",
+            DESIGNATED_MINT, MARKET_REFRESH_SECONDS, CANDLE_REFRESH_SECONDS,
+        )
         while True:
-            try:
-                LOG.warning("PAPER_ONLY connecting to PumpPortal for designated mint only")
-                async with websockets.connect(uri, ping_interval=20, ping_timeout=20,
-                                              close_timeout=5, max_size=2**20) as ws:
-                    await ws.send(json.dumps({
-                        "method": "subscribeTokenTrade", "keys": [DESIGNATED_MINT]
-                    }))
-                    LOG.warning("PAPER_ONLY subscribed to exactly one mint; no orders enabled")
-                    delay = 2
-                    async for raw in ws:
-                        try:
-                            event = json.loads(raw)
-                        except (json.JSONDecodeError, TypeError):
-                            continue
-                        if isinstance(event, dict):
-                            self.handle_trade(event)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                LOG.error("PAPER_ONLY feed disconnected (%s)", type(exc).__name__)
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 60)
+            self.tick()
+            now = time.time()
+            if now - self.last_status >= 60:
+                one = self.ledger.candles(60)
+                five = self.ledger.candles(300)
+                LOG.info(
+                    "PAPER_ONLY heartbeat pair=%s price=%s liquidity=%s "
+                    "candles_1m=%d candles_5m=%d",
+                    self.market.data.get("pair_address", "unavailable"),
+                    self.market.data.get("price_usd", "unavailable"),
+                    self.market.data.get("liquidity_usd", "unavailable"),
+                    len(one), len(five),
+                )
+                self.last_status = now
+            await asyncio.sleep(MARKET_REFRESH_SECONDS)
 
 
 def main() -> None:
-    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
-                        format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     state_dir = Path(os.getenv("PAPER_STATE_DIR", "/data"))
     if not state_dir.exists() or not state_dir.is_dir():
         raise RuntimeError("PAPER_STATE_DIR must be an attached persistent Railway volume")
@@ -317,8 +403,8 @@ def main() -> None:
     try:
         asyncio.run(runner.run())
     finally:
-        runner.ledger.save_state(runner.state)
-        runner.ledger.close()
+        ledger.save_state(runner.state)
+        ledger.close()
 
 
 if __name__ == "__main__":
