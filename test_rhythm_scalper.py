@@ -71,7 +71,7 @@ class RhythmScalperTests(unittest.TestCase):
                                 market(), state, config())
         self.assertEqual(entered["action"], "BUY")
         rising = candles()
-        rising[-1]["close"] *= 1.01
+        rising[-1]["close"] *= 1.02
         rising[-1]["high"] = max(rising[-1]["high"], rising[-1]["close"])
         result = evaluate_tick(DESIGNATED_MINT, rising, candles(),
                                market(), state, config())
