@@ -1,23 +1,6 @@
 {
-  "cash": 995.46078959,
-  "positions": {
-    "8148703": {
-      "cost": 4.95,
-      "market_id": "8148703",
-      "max_gross_payout": 5.0,
-      "max_gross_profit_if_both_legs_fill": 0.04999999999999982,
-      "outcome_1": "Up",
-      "outcome_2": "Down",
-      "price_1": 0.47,
-      "price_2": 0.52,
-      "question": "Bitcoin Up or Down - December 31, 6:15PM-6:30PM ET",
-      "shares_each": 5.0,
-      "status": "paper_open",
-      "timestamp": "2026-12-31T23:22:29.877681+00:00",
-      "token_id_1": "789902277400452867150263402531283265127061335438892827062190989265447419904",
-      "token_id_2": "789902277400452867150263402531283265127061335438892827062190989265447419905"
-    }
-  },
+  "cash": 1000.46078959,
+  "positions": {},
   "seen_markets": [
     "8030671",
     "8087885",
@@ -94,6 +77,30 @@
       "timestamp": "2026-12-30T13:31:21.530101+00:00",
       "token_id_1": "457289672199893379702791313553519370107635916884626626027507047634644762624",
       "token_id_2": "457289672199893379702791313553519370107635916884626626027507047634644762625"
+    },
+    {
+      "cost": 4.95,
+      "final_outcome_prices": [
+        0.0,
+        1.0
+      ],
+      "market_id": "8148703",
+      "max_gross_payout": 5.0,
+      "max_gross_profit_if_both_legs_fill": 0.04999999999999982,
+      "outcome_1": "Up",
+      "outcome_2": "Down",
+      "payout": 5.0,
+      "price_1": 0.47,
+      "price_2": 0.52,
+      "question": "Bitcoin Up or Down - December 31, 6:15PM-6:30PM ET",
+      "realized_pnl": 0.05,
+      "resolution_source": "https://data.chain.link/streams/btc-usd-twap-60s-streams",
+      "settled_at": "2027-01-01T00:21:12.507668+00:00",
+      "shares_each": 5.0,
+      "status": "paper_settled",
+      "timestamp": "2026-12-31T23:22:29.877681+00:00",
+      "token_id_1": "789902277400452867150263402531283265127061335438892827062190989265447419904",
+      "token_id_2": "789902277400452867150263402531283265127061335438892827062190989265447419905"
     }
   ],
   "trades": [
@@ -161,16 +168,24 @@
     },
     {
       "cost": 4.95,
+      "final_outcome_prices": [
+        0.0,
+        1.0
+      ],
       "market_id": "8148703",
       "max_gross_payout": 5.0,
       "max_gross_profit_if_both_legs_fill": 0.04999999999999982,
       "outcome_1": "Up",
       "outcome_2": "Down",
+      "payout": 5.0,
       "price_1": 0.47,
       "price_2": 0.52,
       "question": "Bitcoin Up or Down - December 31, 6:15PM-6:30PM ET",
+      "realized_pnl": 0.05,
+      "resolution_source": "https://data.chain.link/streams/btc-usd-twap-60s-streams",
+      "settled_at": "2027-01-01T00:21:12.507668+00:00",
       "shares_each": 5.0,
-      "status": "paper_open",
+      "status": "paper_settled",
       "timestamp": "2026-12-31T23:22:29.877681+00:00",
       "token_id_1": "789902277400452867150263402531283265127061335438892827062190989265447419904",
       "token_id_2": "789902277400452867150263402531283265127061335438892827062190989265447419905"
