@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - "feature/single-mint-rhythm-scalper-paper"
+      - "feature/trend-radar-news-paper"
 
 permissions:
   contents: read
