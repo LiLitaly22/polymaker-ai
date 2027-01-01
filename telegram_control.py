@@ -201,7 +201,17 @@ def poll_forever():
                     except Exception as exc:
                         print("TELEGRAM COMMAND FAILED:", type(exc).__name__, flush=True)
         except Exception as exc:
-            print("TELEGRAM POLLING ERROR:", type(exc).__name__, flush=True)
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
+            # Telegram error bodies contain diagnostic text but never log the bot token or request URL.
+            detail = ""
+            if response is not None:
+                try:
+                    detail = str(response.text or "")[:240].replace("\\n", " ")
+                except Exception:
+                    detail = ""
+            print("TELEGRAM POLLING ERROR:", type(exc).__name__,
+                  "http_status=", status_code, "detail=", detail, flush=True)
             time.sleep(5)
 
 
