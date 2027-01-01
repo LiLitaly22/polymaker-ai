@@ -1,0 +1,238 @@
+"""Read-only crypto news ingestion for paper-only Trend Radar.
+
+RSS sources are public publisher feeds. Optional API sources require the user's
+own credentials. Headlines never authorize trades; exact mint/curated alias
+matching and independent-source corroboration are required before a small
+provider score is passed to movement_intelligence.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any
+from urllib.parse import urlparse
+import xml.etree.ElementTree as ET
+
+import requests
+
+LOG = logging.getLogger("trend_radar")
+
+RSS_SOURCES = {
+    "coindesk": ("CoinDesk", "https://www.coindesk.com/arc/outboundfeeds/rss/"),
+    "cointelegraph": ("Cointelegraph", "https://cointelegraph.com/rss"),
+    "decrypt": ("Decrypt", "https://decrypt.co/feed"),
+    "theblock": ("The Block", "https://www.theblock.co/rss.xml"),
+}
+MAX_ITEM_AGE_SECONDS = 30 * 60
+
+
+@dataclass(frozen=True)
+class NewsItem:
+    source: str
+    title: str
+    summary: str
+    url: str
+    published_at: float
+    item_id: str
+
+    @property
+    def text(self) -> str:
+        return (self.title + " " + self.summary).strip()
+
+
+def _timestamp(value: str | None, fallback: float) -> float:
+    if not value:
+        return fallback
+    try:
+        parsed = parsedate_to_datetime(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.timestamp()
+    except (TypeError, ValueError, OverflowError):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.timestamp()
+        except (TypeError, ValueError, OverflowError):
+            return fallback
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1].lower()
+
+
+def parse_feed(xml_text: str, source: str, now: float | None = None) -> list[NewsItem]:
+    """Parse RSS 2.0 or Atom without third-party XML dependencies."""
+    now = time.time() if now is None else now
+    root = ET.fromstring(xml_text)
+    entries = [node for node in root.iter() if _local_name(node.tag) in ("item", "entry")]
+    result = []
+    for entry in entries:
+        fields: dict[str, str] = {}
+        for child in list(entry):
+            key = _local_name(child.tag)
+            value = (child.text or "").strip()
+            if key == "link" and not value:
+                value = str(child.attrib.get("href") or "").strip()
+            if value and key not in fields:
+                fields[key] = value
+        title = fields.get("title", "")
+        link = fields.get("link", "")
+        summary = fields.get("description") or fields.get("summary") or fields.get("content", "")
+        if not title or not link:
+            continue
+        published = _timestamp(fields.get("pubdate") or fields.get("published")
+                               or fields.get("updated") or fields.get("date"), now)
+        identity = link or (title + str(published))
+        item_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        result.append(NewsItem(source, title[:500], summary[:3000], link[:2000],
+                               published, item_id))
+    return result
+
+
+class NewsRadar:
+    def __init__(self, session: requests.Session | None = None,
+                 aliases: dict[str, list[str]] | None = None):
+        self.session = session or requests.Session()
+        self.session.headers.update({"User-Agent": "PolyMaker-TrendRadar/1.0"})
+        self.aliases = aliases if aliases is not None else self._load_aliases()
+        self.items: dict[str, NewsItem] = {}
+        self.last_poll = 0.0
+        self.last_errors: dict[str, str] = {}
+        self.last_poll_at: float | None = None
+
+    @staticmethod
+    def _load_aliases() -> dict[str, list[str]]:
+        raw = os.getenv("NEWS_TOKEN_ALIASES_JSON", "{}")
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("NEWS_TOKEN_ALIASES_JSON must be valid JSON") from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError("NEWS_TOKEN_ALIASES_JSON must be a mint-to-aliases object")
+        clean: dict[str, list[str]] = {}
+        for mint, aliases in parsed.items():
+            if not isinstance(mint, str) or not isinstance(aliases, list):
+                continue
+            clean[mint] = [a.strip() for a in aliases
+                           if isinstance(a, str) and len(a.strip()) >= 4]
+        return clean
+
+    def _fetch_rss(self, now: float) -> list[NewsItem]:
+        found: list[NewsItem] = []
+        for key, (name, url) in RSS_SOURCES.items():
+            try:
+                response = self.session.get(url, timeout=8)
+                response.raise_for_status()
+                found.extend(parse_feed(response.text, key, now))
+                self.last_errors.pop(key, None)
+            except (requests.RequestException, ET.ParseError, ValueError) as exc:
+                self.last_errors[key] = type(exc).__name__
+                LOG.warning("Trend Radar source %s unavailable: %s", key, type(exc).__name__)
+        return found
+
+    def _fetch_cryptopanic(self, now: float) -> list[NewsItem]:
+        token = os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()
+        if not token:
+            return []
+        plan = os.getenv("CRYPTOPANIC_API_PLAN", "developer").strip()
+        if plan not in ("developer", "growth", "enterprise"):
+            self.last_errors["cryptopanic"] = "invalid_api_plan"
+            return []
+        try:
+            response = self.session.get(
+                f"https://cryptopanic.com/api/{plan}/v2/posts/",
+                params={"auth_token": token, "public": "true"},
+                timeout=8,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            items = []
+            for row in payload.get("results", []):
+                title = str(row.get("title") or "")
+                url = str(row.get("url") or "")
+                if not title or not url:
+                    continue
+                published = _timestamp(row.get("published_at"), now)
+                identity = str(row.get("id") or url)
+                items.append(NewsItem(
+                    "cryptopanic", title[:500],
+                    str(row.get("description") or "")[:3000], url[:2000],
+                    published, hashlib.sha256(identity.encode()).hexdigest(),
+                ))
+            self.last_errors.pop("cryptopanic", None)
+            return items
+        except (requests.RequestException, ValueError, TypeError) as exc:
+            self.last_errors["cryptopanic"] = type(exc).__name__
+            LOG.warning("Trend Radar CryptoPanic unavailable: %s", type(exc).__name__)
+            return []
+
+    def poll(self, now: float | None = None, force: bool = False) -> int:
+        now = time.time() if now is None else now
+        # CryptoPanic documents a 30-second server cache; RSS polling is bounded too.
+        if not force and now - self.last_poll < 30:
+            return 0
+        self.last_poll = now
+        incoming = self._fetch_rss(now) + self._fetch_cryptopanic(now)
+        added = 0
+        for item in incoming:
+            if item.published_at > now + 60 or now - item.published_at > MAX_ITEM_AGE_SECONDS:
+                continue
+            if item.item_id not in self.items:
+                self.items[item.item_id] = item
+                added += 1
+        cutoff = now - MAX_ITEM_AGE_SECONDS
+        self.items = {key: item for key, item in self.items.items()
+                      if item.published_at >= cutoff}
+        self.last_poll_at = now
+        return added
+
+    def signals_for_mint(self, mint: str, now: float | None = None) -> list[dict[str, Any]]:
+        """Return one corroborated, ranking-only signal; never an execution command."""
+        now = time.time() if now is None else now
+        aliases = self.aliases.get(mint, [])
+        matched: list[NewsItem] = []
+        for item in self.items.values():
+            if now - item.published_at > MAX_ITEM_AGE_SECONDS:
+                continue
+            text = item.text
+            if mint in text or any(
+                re.search(r"(?<![A-Za-z0-9])" + re.escape(alias) + r"(?![A-Za-z0-9])",
+                          text, flags=re.IGNORECASE)
+                for alias in aliases
+            ):
+                matched.append(item)
+        domains = {urlparse(item.url).netloc.lower().removeprefix("www.")
+                   for item in matched if urlparse(item.url).netloc}
+        if len(domains) < 2:
+            return []
+        confidence = min(90.0, 60.0 + 10.0 * (len(domains) - 1))
+        return [{
+            "family": "news_radar",
+            "provider": "news_radar",
+            "signal": "BUY",
+            "confidence": confidence,
+            "independent_sources": len(domains),
+            "matched_headlines": len(matched),
+            "latest_published_at": max(item.published_at for item in matched),
+            "trade_authorized": False,
+        }]
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "enabled": True,
+            "sources": sorted(RSS_SOURCES),
+            "cryptopanic_configured": bool(os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()),
+            "items_cached": len(self.items),
+            "last_poll_at": self.last_poll_at,
+            "source_errors": dict(self.last_errors),
+            "trade_authorized": False,
+        }
