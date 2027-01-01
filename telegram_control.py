@@ -28,10 +28,17 @@ def _settings():
 def _call(token, method, payload=None, timeout=15):
     response = requests.post(_API.format(token=token, method=method),
                              json=payload or {}, timeout=timeout)
-    response.raise_for_status()
-    data = response.json()
-    if not data.get("ok"):
-        raise RuntimeError("Telegram API request failed")
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    if not response.ok or not data.get("ok"):
+        # Keep the bot token and request URL out of logs; Telegram's description
+        # and HTTP status are enough to distinguish 401, 409, 429 and API failures.
+        description = str(data.get("description") or "Telegram API request failed")
+        raise RuntimeError(
+            f"Telegram {method} failed: HTTP {response.status_code}: {description[:180]}"
+        )
     return data.get("result")
 
 
@@ -152,8 +159,12 @@ def poll_forever():
                     except Exception as exc:
                         print("TELEGRAM COMMAND FAILED:", type(exc).__name__, flush=True)
         except Exception as exc:
-            print("TELEGRAM POLLING ERROR:", type(exc).__name__, flush=True)
-            time.sleep(5)
+            detail = str(exc)[:240]
+            print("TELEGRAM POLLING ERROR:", detail or type(exc).__name__, flush=True)
+            # Telegram returns 409 when another getUpdates consumer is active and
+            # 429 when rate limited. Back off instead of hammering the API.
+            delay = 30 if ("HTTP 409" in detail or "HTTP 429" in detail) else 10
+            time.sleep(delay)
 
 
 def start():
