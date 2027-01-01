@@ -66,6 +66,14 @@ class PaperRunnerTests(unittest.TestCase):
         self.runner.handle_trade(self.event(txType="sell", signature="sig-sell"))
         self.assertEqual(self.runner.flow[-1][1], "sell")
 
+
+    def test_event_without_unique_signature_is_ignored(self):
+        event = self.event()
+        event.pop("signature")
+        self.runner.handle_trade(event)
+        self.assertEqual(self.ledger.db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+        self.assertEqual(self.ledger.db.execute("SELECT COUNT(*) FROM candles").fetchone()[0], 0)
+
     def test_state_survives_ledger_reopen(self):
         self.runner.state["trades"].append({"paper_only": True, "realized_net_pnl_usd": 0.12})
         self.ledger.save_state(self.runner.state)
