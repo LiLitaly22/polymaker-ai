@@ -194,13 +194,9 @@ class PaperRunner:
         self.last_status = 0.0
 
     @staticmethod
-    def event_key(event: dict[str, Any]) -> str:
+    def event_key(event: dict[str, Any]) -> str | None:
         signature = event.get("signature") or event.get("txHash")
-        if signature:
-            return str(signature)
-        # Without a transaction identifier, conservatively dedupe exact event payloads.
-        import hashlib
-        return hashlib.sha256(json.dumps(event, sort_keys=True).encode()).hexdigest()
+        return str(signature) if signature else None
 
     def handle_trade(self, event: dict[str, Any]) -> None:
         if event.get("type") != "tokenTrade" or event.get("mint") != DESIGNATED_MINT:
@@ -209,6 +205,9 @@ class PaperRunner:
         if tx_type not in ("buy", "sell"):
             return
         event_key = self.event_key(event)
+        if not event_key:
+            LOG.warning("PAPER_ONLY trade ignored: event has no unique transaction signature")
+            return
         now = time.time()
         if self.ledger.seen(event_key):
             return
@@ -253,6 +252,7 @@ class PaperRunner:
             "liquidity_usd": self.market.data["liquidity_usd"],
             "volume_5m_usd": self.market.data["volume_5m_usd"],
             "buys_m5": buys, "sells_m5": sells,
+            "trades_m5": len(self.flow),
         }
         one = self.ledger.candles(60)
         five = self.ledger.candles(300)
@@ -295,7 +295,7 @@ class PaperRunner:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                LOG.exception("PAPER_ONLY feed disconnected: %s", exc)
+                LOG.error("PAPER_ONLY feed disconnected (%s)", type(exc).__name__)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
 
