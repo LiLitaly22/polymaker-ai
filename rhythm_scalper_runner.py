@@ -19,6 +19,7 @@ import requests
 import websockets
 
 from rhythm_scalper import DESIGNATED_MINT, ScalperConfig, evaluate_tick, new_state
+from news_radar import NewsRadar
 
 LOG = logging.getLogger("rhythm_scalper_paper")
 WS_BASE = "wss://pumpportal.fun/api/data"
@@ -189,6 +190,8 @@ class PaperRunner:
         self.cfg = cfg
         self.state = ledger.load_state()
         self.market = MarketSnapshot()
+        self.news = NewsRadar()
+        self.news_signals: list[dict[str, Any]] = []
         self.flow: deque[tuple[float, str, float]] = deque()
         self.last_event_at = 0.0
         self.last_status = 0.0
@@ -261,7 +264,7 @@ class PaperRunner:
                       "paper_only": True}
         else:
             result = evaluate_tick(DESIGNATED_MINT, one, five, market_data,
-                                   self.state, self.cfg)
+                                   self.state, self.cfg, self.news_signals)
         result.update({"paper_only": True, "live_order_submitted": False})
         self.ledger.decision(now, result)
         self.ledger.save_state(self.state)
@@ -271,7 +274,25 @@ class PaperRunner:
                         (result.get("paper_position") or result.get("trade") or {}).get("budget_usd"),
                         (result.get("trade") or {}).get("realized_net_pnl_usd"))
 
+    async def _news_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(self.news.poll)
+                self.news_signals = self.news.signals_for_mint(DESIGNATED_MINT)
+                LOG.info("PAPER_ONLY Trend Radar items=%d signals=%d",
+                         len(self.news.items), len(self.news_signals))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.news_signals = []
+                LOG.warning("PAPER_ONLY Trend Radar unavailable; no news boost: %s",
+                            type(exc).__name__)
+            await asyncio.sleep(15)
+
     async def run(self) -> None:
+        news_task = asyncio.create_task(self._news_loop())
+        benzinga_task = asyncio.create_task(self.news.run_benzinga())
+        x_task = asyncio.create_task(self.news.run_x_stream())
         api_key = os.getenv("PUMPPORTAL_API_KEY")
         if not api_key:
             raise RuntimeError("PUMPPORTAL_API_KEY is missing; refusing to start")
