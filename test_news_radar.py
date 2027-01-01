@@ -1,6 +1,6 @@
 import unittest
 
-from news_radar import NewsItem, NewsRadar, parse_feed
+from news_radar import NewsItem, NewsRadar, parse_feed, _timestamp
 
 
 class FakeResponse:
@@ -26,6 +26,12 @@ class TrendRadarTests(unittest.TestCase):
         self.assertIn("the curse is lifted", radar.aliases[
             "no8XwMvnRRmRs9HSDPNPXWvqghp9cn49QpKyLT7pump"
         ])
+
+    def test_time_only_timestamp_is_anchored_to_utc_day(self):
+        fallback = 1798718400
+        parsed = _timestamp("11:59:00", fallback)
+        self.assertLessEqual(parsed, fallback + 60)
+        self.assertGreater(parsed, fallback - 24 * 60 * 60)
 
     def test_parses_rss_and_atom(self):
         rss = """<rss><channel><item><title>Token project launches</title>
