@@ -6,7 +6,7 @@ signer, swap adapter, or live-trading settings.
 
 ## News sources
 
-The baseline reader polls these publisher RSS feeds every 30 seconds:
+The baseline reader polls these publisher RSS feeds every 15 seconds in parallel:
 
 - CoinDesk — https://www.coindesk.com/arc/outboundfeeds/rss/
 - Cointelegraph — https://cointelegraph.com/rss
@@ -22,7 +22,16 @@ not assumed here.
 Benzinga's licensed Crypto News API offers a WebSocket stream. The adapter is
 wired but remains inactive until `BENZINGA_API_KEY` is set in the paper
 worker's secret environment. The stream reconnects with backoff and contributes
-only corroborated headline evidence. CoinGecko's curated 100+ publisher news API adapter is also wired, but it
+only corroborated headline evidence.
+
+X's official filtered-stream API is also wired as an optional near-real-time
+source. Set `X_API_BEARER_TOKEN` in the paper worker's secret environment.
+The runner creates its exact configured stream rule if it is not already
+present, then listens for matching posts. `X_STREAM_QUERY` can override the
+default exact-mint/project-name query. X charges by usage; configure spending
+limits in the X Developer Console. X posts alone are not enough: the current
+corroboration rule requires at least three distinct X authors plus one
+independent publisher domain. CoinGecko's curated 100+ publisher news API adapter is also wired, but it
 requires an eligible Analyst-or-higher API key in `COINGECKO_API_KEY`.
 
 ## Token attribution and signal rules
