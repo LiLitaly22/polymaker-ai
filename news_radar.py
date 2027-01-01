@@ -129,9 +129,13 @@ class NewsRadar:
         return clean
 
     def _fetch_one_rss(self, key: str, url: str, now: float) -> list[NewsItem]:
-        response = self.session.get(url, timeout=8)
-        response.raise_for_status()
-        return parse_feed(response.text, key, now)
+        # Use an isolated session per worker; requests.Session is not shared
+        # concurrently between threads.
+        with requests.Session() as session:
+            session.headers.update({"User-Agent": "PolyMaker-TrendRadar/1.0"})
+            response = session.get(url, timeout=8)
+            response.raise_for_status()
+            return parse_feed(response.text, key, now)
 
     def _fetch_rss(self, now: float) -> list[NewsItem]:
         found: list[NewsItem] = []
