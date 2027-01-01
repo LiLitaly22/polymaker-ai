@@ -18,10 +18,12 @@ class TelegramApiErrorTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             RuntimeError, "Telegram getUpdates failed: HTTP 409: Conflict"
-        ):
+        ) as raised:
             telegram_control._call("secret-token", "getUpdates", {"timeout": 1})
 
-        self.assertNotIn("secret-token", str(post.call_args))
+        # The token must not appear in the surfaced exception. It is necessarily
+        # present in the mocked request URL, so inspecting call_args is incorrect.
+        self.assertNotIn("secret-token", str(raised.exception))
 
 
 if __name__ == "__main__":
