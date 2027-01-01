@@ -58,6 +58,7 @@ def evaluate_tick(
     market_data: Mapping[str, Any],
     state: dict[str, Any],
     config: ScalperConfig,
+    provider_signals: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Update one paper-only tick and return a transparent HOLD/BUY/SELL result."""
     _valid_config(config)
@@ -69,7 +70,7 @@ def evaluate_tick(
         return {"action": "HOLD", "reason": "insufficient_completed_candles", "paper_only": True}
 
     try:
-        movement = score_candidate(candles_1m, candles_5m, market_data)
+        movement = score_candidate(candles_1m, candles_5m, market_data, provider_signals)
         close = float(candles_1m[-1]["close"])
         prior_close = float(candles_1m[-2]["close"])
         recent_low = min(float(row["low"]) for row in candles_1m[-4:-1])
