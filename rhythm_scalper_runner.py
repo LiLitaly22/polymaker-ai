@@ -114,8 +114,15 @@ class Ledger:
             (timeframe, int(time.time() // timeframe) * timeframe, count),
         ).fetchall()
         rows.reverse()
-        expected = int(time.time() // timeframe) * timeframe - timeframe
-        if not rows or rows[-1][0] != expected:
+        if not rows:
+            return []
+        # Public OHLCV providers can publish the last closed minute late.
+        # Accept a short, explicit freshness window instead of requiring the
+        # final row to match this exact wall-clock minute. Older data fails closed.
+        closed_bucket = int(time.time() // timeframe) * timeframe
+        max_age_seconds = 180 if timeframe == 60 else 600
+        age_seconds = closed_bucket - int(rows[-1][0])
+        if age_seconds < timeframe or age_seconds > max_age_seconds:
             return []
         contiguous = [rows[-1]]
         for row in reversed(rows[:-1]):
@@ -331,8 +338,13 @@ class PaperRunner:
         one = self.ledger.candles(60)
         five = self.ledger.candles(300)
         if not one or not five:
-            LOG.warning("PAPER_ONLY waiting for contiguous completed candles 1m=%d 5m=%d",
-                        len(one), len(five))
+            LOG.warning(
+                "PAPER_ONLY waiting for fresh contiguous candles 1m=%d 5m=%d "
+                "latest_1m=%s latest_5m=%s",
+                len(one), len(five),
+                one[-1]["timestamp"] if one else "unavailable",
+                five[-1]["timestamp"] if five else "unavailable",
+            )
             return None
         candle_id = int(one[-1]["timestamp"])
         if candle_id == self.last_evaluated_candle:
