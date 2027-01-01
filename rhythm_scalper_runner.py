@@ -116,13 +116,20 @@ class Ledger:
         self.db.commit()
 
     def candles(self, timeframe: int, count: int = 100) -> list[dict[str, float]]:
-        rows = self.db.execute("""SELECT bucket,open,high,low,close,volume
-            FROM candles WHERE timeframe=? AND bucket < ?
-            ORDER BY bucket DESC LIMIT ?""",
+        rows = self.db.execute("SELECT bucket,open,high,low,close,volume FROM candles WHERE timeframe=? AND bucket < ? ORDER BY bucket DESC LIMIT ?",
             (timeframe, int(time.time() // timeframe) * timeframe, count)).fetchall()
         rows.reverse()
-        return [dict(timestamp=r[0], open=r[1], high=r[2], low=r[3],
-                     close=r[4], volume=r[5]) for r in rows]
+        # Gaps are no-trade intervals, not candles; require contiguous completed history.
+        expected = int(time.time() // timeframe) * timeframe - timeframe
+        if not rows or rows[-1][0] != expected:
+            return []
+        contiguous = [rows[-1]]
+        for row in reversed(rows[:-1]):
+            if row[0] == contiguous[0][0] - timeframe:
+                contiguous.insert(0, row)
+            else:
+                break
+        return [dict(timestamp=r[0], open=r[1], high=r[2], low=r[3], close=r[4], volume=r[5]) for r in contiguous]
 
     def decision(self, at: float, result: dict[str, Any]) -> None:
         self.db.execute("INSERT INTO decisions(at,action,reason,result_json) VALUES(?,?,?,?)",
