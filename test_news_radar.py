@@ -61,6 +61,16 @@ class TrendRadarTests(unittest.TestCase):
         }
         self.assertEqual(radar.signals_for_mint("mint123", now), [])
 
+    def test_benzinga_stream_payload_is_normalized(self):
+        rows = NewsRadar._benzinga_items({
+            "id": 42, "title": "Solana ecosystem announcement",
+            "teaser": "Summary", "url": "https://benzinga.example/story",
+            "created": "2026-12-31T12:00:00Z",
+        }, 1798718400)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].source, "benzinga")
+        self.assertEqual(rows[0].title, "Solana ecosystem announcement")
+
     def test_single_source_is_watch_only(self):
         now = 1798718400
         radar = NewsRadar(aliases={"mint123": ["Project Name"]})
