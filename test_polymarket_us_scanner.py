@@ -36,7 +36,9 @@ class FakeClient:
 
     def list_markets(self, **filters):
         self.list_calls.append(filters)
-        return {"markets": self.markets}
+        limit = filters.get("limit", 500)
+        offset = filters.get("offset", 0)
+        return {"markets": self.markets[offset:offset + limit]}
 
     def get_bbo(self, slug):
         self.bbo_calls.append(slug)
@@ -60,6 +62,20 @@ class PolymarketUSScannerTests(unittest.TestCase):
         self.assertEqual(client.list_calls, [{
             "limit": 500, "active": True, "closed": False, "archived": False
         }])
+
+    def test_discovers_btc_market_on_second_catalogue_page(self):
+        first_page = [market(f"other-{index}", "eth") for index in range(500)]
+        target = market("btc-on-page-two")
+        client = FakeClient(first_page + [target])
+        result = discover_btc_markets(client, NOW)
+        self.assertEqual([item["slug"] for item in result], ["btc-on-page-two"])
+        self.assertEqual(len(client.list_calls), 2)
+        self.assertEqual(client.list_calls[1]["offset"], 500)
+
+    def test_pagination_is_bounded(self):
+        client = FakeClient([market(f"other-{index}", "eth") for index in range(1500)])
+        self.assertEqual(discover_btc_markets(client, NOW, max_pages=2), [])
+        self.assertEqual(len(client.list_calls), 2)
 
     def test_rejects_naive_clock_and_invalid_window(self):
         with self.assertRaises(ValueError):
