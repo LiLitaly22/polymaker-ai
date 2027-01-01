@@ -17,9 +17,11 @@ import established_coin_strategy as established_strategy
 import raydium_live as live_adapter
 import telegram_control
 from bitquery_readonly import BitqueryReadOnlyMonitor
+from smart_money_hunter import SmartMoneyHunter
 from massive_market_data import MassiveDataError, verify_connection as verify_massive_connection
 
 bitquery_monitor = BitqueryReadOnlyMonitor()
+smart_money_hunter = SmartMoneyHunter()
 
 from raydium_live import readiness as raydium_live_readiness
 from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
@@ -262,6 +264,20 @@ class HealthHandler(BaseHTTPRequestHandler):
                     "state_mutated": False,
                 })
             return
+        if request_path == "/api/diagnostics/smart-money-hunter":
+            expected_token = os.environ.get("POLYMAKER_DIAGNOSTIC_TOKEN", "")
+            if not diagnostic_token_matches(self.headers.get("Authorization"), expected_token):
+                self._send_json(401, {"error": "Unauthorized."})
+                return
+            try:
+                self._send_json(200, smart_money_hunter.status())
+            except Exception as error:
+                self._send_json(503, {
+                    "error": "Smart money study status unavailable.",
+                    "reason": type(error).__name__,
+                    "live_orders_enabled": False,
+                })
+            return
         if request_path == "/connect":
             try:
                 page = Path(__file__).with_name("wallet_connect.html").read_bytes()
@@ -283,6 +299,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             return
         wallet_status = raydium_live_readiness()
         bitquery_status = bitquery_monitor.status()
+        hunter_status = smart_money_hunter.status()
         pumpfun_enabled = pumpfun_live_mode_requested()
         if pumpfun_enabled:
             import pumpfun_live
@@ -328,6 +345,15 @@ class HealthHandler(BaseHTTPRequestHandler):
             "telegram_configured": bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_ALLOWED_CHAT_ID")),
             "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "scanner_mode": "read_only", "paper_trading_enabled": False, "live_orders_enabled": False},
             "bitquery_read_only": bitquery_status,
+            "smart_money_hunter": {
+                "enabled": hunter_status.get("enabled"),
+                "state": hunter_status.get("state"),
+                "running": hunter_status.get("running"),
+                "study_started_at": hunter_status.get("study_started_at"),
+                "study_ends_at": hunter_status.get("study_ends_at"),
+                "trade_events": hunter_status.get("trade_events"),
+                "live_orders_enabled": False,
+            },
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -617,6 +643,9 @@ def run_forever():
     print("POLYMARKET US BTC SCANNER STARTED:", bool(polymarket_thread.is_alive()), flush=True)
     bitquery_thread = bitquery_monitor.start()
     print("BITQUERY READ-ONLY MONITOR STARTED:", bool(bitquery_thread), flush=True)
+    hunter_thread = smart_money_hunter.start()
+    print("SMART MONEY HUNTER STARTED:", bool(hunter_thread and hunter_thread.is_alive()),
+          "live_orders_enabled=False", flush=True)
     # Manual command channel only. Never start either autonomous live strategy.
     reconcile_stale_jup_paper_position_once()
     telegram_thread = telegram_control.start()
