@@ -72,17 +72,15 @@ class TrendRadarTests(unittest.TestCase):
         self.assertEqual(rows[0].title, "Solana ecosystem announcement")
 
     def test_coingecko_news_payload_is_normalized(self):
-        radar = NewsRadar(aliases={"mint123": ["Project Name"]})
-        rows = [{
+        rows = NewsRadar._coingecko_items([{
             "title": "Project Name development update",
             "url": "https://publisher.example/story",
             "posted_at": "2026-12-31T12:00:00Z",
             "source_name": "Publisher Example",
-        }]
-        # Exercise the same normalization fields used by the API adapter.
-        item = rows[0]
-        self.assertEqual(item["source_name"], "Publisher Example")
-        self.assertEqual(item["title"], "Project Name development update")
+        }], 1798718400)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].source, "coingecko:publisher_example")
+        self.assertEqual(rows[0].title, "Project Name development update")
 
     def test_single_source_is_watch_only(self):
         now = 1798718400
