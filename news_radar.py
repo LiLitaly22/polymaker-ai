@@ -21,6 +21,7 @@ from typing import Any
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
 import asyncio
+import threading
 
 import requests
 
@@ -43,6 +44,7 @@ class NewsItem:
     url: str
     published_at: float
     item_id: str
+    author_id: str = ""
 
     @property
     def text(self) -> str:
@@ -123,6 +125,7 @@ class NewsRadar:
         self.last_coingecko_poll = 0.0
         self.last_errors: dict[str, str] = {}
         self.last_poll_at: float | None = None
+        self._x_stop: threading.Event | None = None
 
     @staticmethod
     def _load_aliases() -> dict[str, list[str]]:
@@ -296,21 +299,110 @@ class NewsRadar:
             ):
                 matched.append(item)
         domains = {urlparse(item.url).netloc.lower().removeprefix("www.")
-                   for item in matched if urlparse(item.url).netloc}
-        if len(domains) < 2:
+                   for item in matched if urlparse(item.url).netloc
+                   and urlparse(item.url).netloc.lower().removeprefix("www.") not in ("x.com", "twitter.com")}
+        social_authors = {item.author_id for item in matched if item.source == "x" and item.author_id}
+        corroboration = len(domains) + (1 if len(social_authors) >= 3 else 0)
+        if corroboration < 2:
             return []
-        confidence = min(90.0, 60.0 + 10.0 * (len(domains) - 1))
+        confidence = min(90.0, 60.0 + 10.0 * (corroboration - 1))
         return [{
             "family": "news_radar",
             "provider": "news_radar",
             "signal": "BUY",
             "confidence": confidence,
-            "independent_sources": len(domains),
+            "independent_sources": corroboration,
+            "independent_publisher_domains": len(domains),
+            "distinct_x_authors": len(social_authors),
             "matched_headlines": len(matched),
             "latest_published_at": max(item.published_at for item in matched),
             "trade_authorized": False,
         }]
 
+
+
+    @staticmethod
+    def _x_post_item(payload: Any, now: float) -> NewsItem | None:
+        if not isinstance(payload, dict):
+            return None
+        post_id = str(payload.get("id") or "")
+        text = str(payload.get("text") or "")
+        if not post_id or not text:
+            return None
+        published = _timestamp(str(payload.get("created_at") or ""), now)
+        author_id = str(payload.get("author_id") or "")
+        return NewsItem(
+            "x", text[:500], "", "https://x.com/i/web/status/" + post_id,
+            published, hashlib.sha256(("x:" + post_id).encode()).hexdigest(),
+            author_id,
+        )
+
+    def _x_stream_loop(self, token: str, query: str, stop: threading.Event) -> None:
+        delay = 2
+        headers = {"Authorization": "Bearer " + token}
+        rules_url = "https://api.x.com/2/tweets/search/stream/rules"
+        stream_url = "https://api.x.com/2/tweets/search/stream"
+        while not stop.is_set():
+            try:
+                with requests.Session() as session:
+                    rules_response = session.get(rules_url, headers=headers, timeout=10)
+                    rules_response.raise_for_status()
+                    rules = rules_response.json().get("data") or []
+                    if not any(str(rule.get("value") or "") == query for rule in rules):
+                        add_response = session.post(
+                            rules_url, headers={**headers, "Content-Type": "application/json"},
+                            json={"add": [{"value": query, "tag": "polymaker-trend-radar"}]},
+                            timeout=10,
+                        )
+                        add_response.raise_for_status()
+                    response = session.get(
+                        stream_url, headers=headers,
+                        params={"tweet.fields": "created_at,author_id,public_metrics"},
+                        stream=True, timeout=(10, 20),
+                    )
+                    response.raise_for_status()
+                    self.last_errors.pop("x", None)
+                    delay = 2
+                    for line in response.iter_lines(decode_unicode=True):
+                        if stop.is_set():
+                            break
+                        if not line or not line.startswith("data:"):
+                            continue
+                        try:
+                            payload = json.loads(line[5:].strip())
+                        except (json.JSONDecodeError, TypeError):
+                            continue
+                        item = self._x_post_item(payload.get("data"), time.time())
+                        if item and item.published_at <= time.time() + 60:
+                            self.items[item.item_id] = item
+                    response.close()
+                    if not stop.is_set():
+                        raise ConnectionError("X filtered stream closed")
+            except Exception as exc:
+                self.last_errors["x"] = type(exc).__name__
+                LOG.warning("Trend Radar X stream unavailable: %s", type(exc).__name__)
+                stop.wait(delay)
+                delay = min(delay * 2, 60)
+
+    async def run_x_stream(self) -> None:
+        """Optional near-real-time X filtered stream for verified token aliases."""
+        token = os.getenv("X_API_BEARER_TOKEN", "").strip()
+        if not token:
+            return
+        query = os.getenv(
+            "X_STREAM_QUERY",
+            '"the curse is lifted" OR "no8XwMvnRRmRs9HSDPNPXWvqghp9cn49QpKyLT7pump"',
+        ).strip()
+        if not query:
+            self.last_errors["x"] = "stream_query_missing"
+            return
+        stop = threading.Event()
+        self._x_stop = stop
+        try:
+            await asyncio.to_thread(self._x_stream_loop, token, query, stop)
+        except asyncio.CancelledError:
+            stop.set()
+            raise
 
     @staticmethod
     def _benzinga_items(payload: Any, now: float) -> list[NewsItem]:
@@ -383,6 +475,7 @@ class NewsRadar:
             "sources": sorted(RSS_SOURCES),
             "cryptopanic_configured": bool(os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()),
             "benzinga_stream_configured": bool(os.getenv("BENZINGA_API_KEY", "").strip()),
+            "x_stream_configured": bool(os.getenv("X_API_BEARER_TOKEN", "").strip()),
             "coingecko_api_configured": bool(os.getenv("COINGECKO_API_KEY", "").strip()),
             "items_cached": len(self.items),
             "last_poll_at": self.last_poll_at,
