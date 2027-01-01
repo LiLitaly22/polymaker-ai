@@ -292,6 +292,7 @@ class PaperRunner:
     async def run(self) -> None:
         news_task = asyncio.create_task(self._news_loop())
         benzinga_task = asyncio.create_task(self.news.run_benzinga())
+        x_task = asyncio.create_task(self.news.run_x_stream())
         api_key = os.getenv("PUMPPORTAL_API_KEY")
         if not api_key:
             raise RuntimeError("PUMPPORTAL_API_KEY is missing; refusing to start")
