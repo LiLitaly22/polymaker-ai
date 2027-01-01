@@ -81,6 +81,21 @@ def handle_message(token, allowed_chat_id, message):
                "Trade cap: $3 per buy; daily cap: 0.10 SOL; fee reserve: 0.02 SOL.\n"
                "No automatic trades.")
         return
+    if text.lower() == "/wallet-check":
+        try:
+            signer = live_adapter._wallet_keypair()
+            signer_address = str(signer.pubkey())
+            configured_address = (os.environ.get("RAYDIUM_WALLET_ADDRESS")
+                                  or os.environ.get("PUMP_FUN_WALLET_ADDRESS", "")).strip()
+            matches = signer_address == configured_address
+            _reply(token, chat_id,
+                   "Wallet identity check (no trade submitted)\\n"
+                   f"Signer public address: {signer_address}\\n"
+                   f"Configured address matches signer: {matches}")
+        except Exception as exc:
+            _reply(token, chat_id,
+                   f"Wallet identity check failed: {str(exc)[:180]}")
+        return
     if text.lower().startswith("/mint"):
         parts = text.split()
         if len(parts) != 2 or not _MINT_RE.fullmatch(parts[1]):
