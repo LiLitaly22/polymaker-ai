@@ -15,6 +15,32 @@ import raydium_live as live_adapter
 _API = "https://api.telegram.org/bot{token}/{method}"
 _MINT_RE = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 _STOP = threading.Event()
+_SELECTED_MINT_PATH = Path(os.environ.get("PACMAN_SELECTED_MINT_PATH", "/data/pacman_selected_mint.txt"))
+
+
+def _selected_mint():
+    try:
+        mint = _SELECTED_MINT_PATH.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return None
+    if not _MINT_RE.fullmatch(mint):
+        raise RuntimeError("Saved PAC-MAN mint is invalid; select it again with /mint <address>")
+    return mint
+
+
+def _save_selected_mint(mint):
+    if not isinstance(mint, str) or not _MINT_RE.fullmatch(mint):
+        raise ValueError("Invalid Solana mint address")
+    # Do not switch the selected coin while a position or unresolved transaction exists.
+    state = live_adapter._state(allow_pending=True)
+    if state.get("pending") is not None:
+        raise RuntimeError("An unresolved transaction exists; reconcile it before changing mint")
+    if state.get("position") is not None:
+        raise RuntimeError("A position is still open; SELL it and verify closure before changing mint")
+    _SELECTED_MINT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = _SELECTED_MINT_PATH.with_name(_SELECTED_MINT_PATH.name + ".tmp")
+    temp_path.write_text(mint, encoding="utf-8")
+    temp_path.replace(_SELECTED_MINT_PATH)
 
 
 def _settings():
@@ -55,10 +81,23 @@ def handle_message(token, allowed_chat_id, message):
                "Trade cap: $3 per buy; daily cap: 0.10 SOL; fee reserve: 0.02 SOL.\n"
                "No automatic trades.")
         return
+    if text.lower().startswith("/mint"):
+        parts = text.split()
+        if len(parts) != 2 or not _MINT_RE.fullmatch(parts[1]):
+            _reply(token, chat_id, "Use /mint <valid Solana mint address>.")
+            return
+        try:
+            _save_selected_mint(parts[1])
+            _reply(token, chat_id, f"PAC-MAN selected mint saved: {parts[1]}\\nSend BUY when ready. No trade was submitted.")
+        except Exception as exc:
+            _reply(token, chat_id, f"Mint change blocked: {str(exc)[:220]}")
+        return
     if text.lower() == "/status":
         ready = live_adapter.readiness()
         state = live_adapter._state(allow_pending=True)
         position = state.get("position")
+        selected = _selected_mint()
+        selected_line = f"Selected mint: {selected}" if selected else "Selected mint: none (send /mint <address>)"
         position_line = "Open position: none"
         if isinstance(position, dict) and position.get("mint"):
             mint = position["mint"]
@@ -84,15 +123,25 @@ def handle_message(token, allowed_chat_id, message):
                "Manual-only status\\n"
                f"Live ready: {bool(ready.get('ready'))}\\n"
                f"Pending transaction: {state.get('pending') is not None}\\n"
+               f"{selected_line}\\n"
                f"{position_line}\\n"
                "No trade is submitted by /status.")
         return
     parts = text.split()
     if not parts or parts[0].upper() not in {"BUY", "SELL"}:
-        _reply(token, chat_id, "Send BUY <mint>, SELL <mint>, or SELL to close the currently tracked position.")
+        _reply(token, chat_id, "Use /mint <address>, then BUY; use SELL to close the tracked position.")
         return
     action = parts[0].lower()
-    if len(parts) == 1 and action == "sell":
+    if len(parts) == 1 and action == "buy":
+        try:
+            mint = _selected_mint()
+        except Exception as exc:
+            _reply(token, chat_id, f"BUY blocked: {str(exc)[:220]}")
+            return
+        if not mint:
+            _reply(token, chat_id, "BUY blocked: no mint selected. Send /mint <address> first.")
+            return
+    elif len(parts) == 1 and action == "sell":
         try:
             position = live_adapter.get_position()
             mint = position.get("mint") if isinstance(position, dict) else None
@@ -105,7 +154,7 @@ def handle_message(token, allowed_chat_id, message):
     elif len(parts) == 2 and _MINT_RE.fullmatch(parts[1]):
         mint = parts[1]
     else:
-        _reply(token, chat_id, "Use BUY <mint> or SELL <mint>. Bare SELL closes the currently tracked position.")
+        _reply(token, chat_id, "Use /mint <address>, BUY, or SELL. Explicit BUY <mint>/SELL <mint> remain supported.")
         return
     request_id = f"telegram-{action}-{uuid.uuid4().hex}"
     try:
