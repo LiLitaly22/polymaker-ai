@@ -20,6 +20,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
+import asyncio
 
 import requests
 
@@ -250,11 +251,78 @@ class NewsRadar:
             "trade_authorized": False,
         }]
 
+
+    @staticmethod
+    def _benzinga_items(payload: Any, now: float) -> list[NewsItem]:
+        rows = payload if isinstance(payload, list) else [payload]
+        items: list[NewsItem] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if isinstance(row.get("data"), dict):
+                row = row["data"]
+            elif isinstance(row.get("news"), dict):
+                row = row["news"]
+            title = str(row.get("title") or "")
+            url = str(row.get("url") or "")
+            if not title or not url:
+                continue
+            published = _timestamp(str(row.get("created") or row.get("updated") or ""), now)
+            identity = str(row.get("id") or url)
+            summary = str(row.get("teaser") or row.get("body") or "")
+            items.append(NewsItem(
+                "benzinga", title[:500], summary[:3000], url[:2000],
+                published, hashlib.sha256(identity.encode()).hexdigest(),
+            ))
+        return items
+
+    async def run_benzinga(self) -> None:
+        """Optional licensed low-latency Benzinga news stream."""
+        key = os.getenv("BENZINGA_API_KEY", "").strip()
+        if not key:
+            return
+        try:
+            from websockets.legacy.client import connect
+        except ImportError:
+            self.last_errors["benzinga"] = "websockets_client_unavailable"
+            return
+        delay = 2
+        while True:
+            try:
+                async with connect(
+                    "wss://api.benzinga.com/api/v1/news/stream",
+                    extra_headers={"Key": key},
+                    ping_interval=20,
+                    ping_timeout=20,
+                    close_timeout=5,
+                    max_size=2**20,
+                ) as ws:
+                    self.last_errors.pop("benzinga", None)
+                    delay = 2
+                    async for raw in ws:
+                        try:
+                            payload = json.loads(raw)
+                        except (json.JSONDecodeError, TypeError):
+                            continue
+                        now = time.time()
+                        for item in self._benzinga_items(payload, now):
+                            if (item.published_at <= now + 60
+                                    and now - item.published_at <= MAX_ITEM_AGE_SECONDS):
+                                self.items[item.item_id] = item
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self.last_errors["benzinga"] = type(exc).__name__
+                LOG.warning("Trend Radar Benzinga stream unavailable: %s", type(exc).__name__)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
+
     def status(self) -> dict[str, Any]:
         return {
             "enabled": True,
             "sources": sorted(RSS_SOURCES),
             "cryptopanic_configured": bool(os.getenv("CRYPTOPANIC_AUTH_TOKEN", "").strip()),
+            "benzinga_stream_configured": bool(os.getenv("BENZINGA_API_KEY", "").strip()),
             "items_cached": len(self.items),
             "last_poll_at": self.last_poll_at,
             "source_errors": dict(self.last_errors),
