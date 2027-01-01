@@ -39,6 +39,12 @@ def _reply(token, chat_id, message):
     _call(token, "sendMessage", {"chat_id": chat_id, "text": message})
 
 
+def _selected_mint():
+    """Read the operator-selected mint; Railway env var survives restarts."""
+    mint = os.environ.get("PACMAN_SELECTED_MINT", "").strip()
+    return mint if _MINT_RE.fullmatch(mint) else None
+
+
 def handle_message(token, allowed_chat_id, message):
     chat = message.get("chat") or {}
     chat_id = str(chat.get("id", ""))
@@ -50,7 +56,7 @@ def handle_message(token, allowed_chat_id, message):
     if text in ("/start", "/help"):
         _reply(token, chat_id,
                "PolyMaker manual control is online.\n"
-               "Send BUY <mint> or SELL <mint>.\n"
+               "Selected mint is configured by the operator. Send BUY or SELL only.\n"
                "Only your authorized chat can issue commands.\n"
                "Trade cap: $3 per buy; daily cap: 0.10 SOL; fee reserve: 0.02 SOL.\n"
                "No automatic trades.")
@@ -59,6 +65,8 @@ def handle_message(token, allowed_chat_id, message):
         ready = live_adapter.readiness()
         state = live_adapter._state(allow_pending=True)
         position = state.get("position")
+        selected = _selected_mint()
+        selected_line = f"Selected mint: {selected}" if selected else "Selected mint: not configured"
         position_line = "Open position: none"
         if isinstance(position, dict) and position.get("mint"):
             mint = position["mint"]
@@ -84,28 +92,24 @@ def handle_message(token, allowed_chat_id, message):
                "Manual-only status\\n"
                f"Live ready: {bool(ready.get('ready'))}\\n"
                f"Pending transaction: {state.get('pending') is not None}\\n"
+               f"{selected_line}\\n"
                f"{position_line}\\n"
                "No trade is submitted by /status.")
         return
     parts = text.split()
     if not parts or parts[0].upper() not in {"BUY", "SELL"}:
-        _reply(token, chat_id, "Send BUY <mint>, SELL <mint>, or SELL to close the currently tracked position.")
+        _reply(token, chat_id, "Send BUY or SELL. The selected mint is configured separately.")
         return
     action = parts[0].lower()
-    if len(parts) == 1 and action == "sell":
-        try:
-            position = live_adapter.get_position()
-            mint = position.get("mint") if isinstance(position, dict) else None
-            if not isinstance(mint, str) or not _MINT_RE.fullmatch(mint):
-                _reply(token, chat_id, "SELL blocked: PAC-MAN has no valid tracked open position. Send SELL <mint> only if that exact token is in the configured wallet.")
-                return
-        except Exception as exc:
-            _reply(token, chat_id, f"SELL blocked: could not read tracked position ({type(exc).__name__}).")
+    if len(parts) == 1:
+        mint = _selected_mint()
+        if not mint:
+            _reply(token, chat_id, f"{action.upper()} blocked: no valid PACMAN_SELECTED_MINT is configured.")
             return
     elif len(parts) == 2 and _MINT_RE.fullmatch(parts[1]):
         mint = parts[1]
     else:
-        _reply(token, chat_id, "Use BUY <mint> or SELL <mint>. Bare SELL closes the currently tracked position.")
+        _reply(token, chat_id, "Use BUY or SELL. A mint must be configured by the operator first.")
         return
     request_id = f"telegram-{action}-{uuid.uuid4().hex}"
     try:
