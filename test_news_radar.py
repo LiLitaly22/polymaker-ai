@@ -21,6 +21,12 @@ class FakeSession:
 
 
 class TrendRadarTests(unittest.TestCase):
+    def test_known_designated_mint_has_verified_project_aliases(self):
+        radar = NewsRadar()
+        self.assertIn("the curse is lifted", radar.aliases[
+            "no8XwMvnRRmRs9HSDPNPXWvqghp9cn49QpKyLT7pump"
+        ])
+
     def test_parses_rss_and_atom(self):
         rss = """<rss><channel><item><title>Token project launches</title>
         <link>https://news.example/a</link><pubDate>Wed, 31 Dec 2026 12:00:00 GMT</pubDate>
