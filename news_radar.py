@@ -120,7 +120,11 @@ class NewsRadar:
             raise RuntimeError("NEWS_TOKEN_ALIASES_JSON must be valid JSON") from exc
         if not isinstance(parsed, dict):
             raise RuntimeError("NEWS_TOKEN_ALIASES_JSON must be a mint-to-aliases object")
-        clean: dict[str, list[str]] = {}
+        clean: dict[str, list[str]] = {
+            "no8XwMvnRRmRs9HSDPNPXWvqghp9cn49QpKyLT7pump": [
+                "the curse is lifted", "free the curse is lifted"
+            ]
+        }
         for mint, aliases in parsed.items():
             if not isinstance(mint, str) or not isinstance(aliases, list):
                 continue
