@@ -309,8 +309,20 @@ def _record_source_sell(state, trade):
     state["source_sells"] = state["source_sells"][-1000:]
     for lot in state.get("open_positions", []):
         if lot.get("mint") == trade["mint"] and not lot.get("source_sell_at"):
+            # Counterfactual only: what if this $100 lot had exited on the
+            # first observed source-wallet sell? The actual lot still holds
+            # until its requested fixed 30-minute timer.
+            exit_price = trade["price_usd"] * (1 - SLIPPAGE_BPS / 10000.0)
+            gross = lot["tokens"] * exit_price
+            exit_fee = gross * FEE_BPS / 10000.0
+            total_cost = lot["paper_buy_usd"] + lot["entry_fee_usd"]
+            source_exit_pnl = gross - exit_fee - total_cost
             lot["source_sell_at"] = trade["timestamp"]
             lot["source_sell_price_usd"] = trade["price_usd"]
+            lot["source_sell_exit_pnl_usd"] = source_exit_pnl
+            lot["source_sell_exit_return_pct"] = (
+                source_exit_pnl / total_cost * 100 if total_cost else 0.0
+            )
 
 
 def _close_due_positions(state, session, now):
@@ -474,6 +486,13 @@ def paper_summary(state=None):
         "open_positions": len(open_positions),
         "closed_positions": len(closed),
         "source_sell_signals": len(state.get("source_sells", [])),
+        "source_sell_counterfactual_lots": sum(
+            1 for item in closed if item.get("source_sell_exit_pnl_usd") is not None
+        ),
+        "source_sell_counterfactual_pnl_usd": round(sum(
+            _number(item.get("source_sell_exit_pnl_usd"))
+            for item in closed if item.get("source_sell_exit_pnl_usd") is not None
+        ), 4),
         "skipped_trades": len(state.get("skipped_trades", [])),
         "realized_pnl_usd": round(pnl, 4),
         "win_rate_pct": round(wins / len(closed) * 100, 2) if closed else 0.0,
