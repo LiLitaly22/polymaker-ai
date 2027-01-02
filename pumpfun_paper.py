@@ -28,6 +28,7 @@ MAX_HOLD_SECONDS = int(os.environ.get("PUMP_FUN_MAX_HOLD_SECONDS", "1800"))
 STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80"))
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
+PUMP_FUN_COIN_DATA_URL = "https://frontend-api-v3.pump.fun/coins-v2/{mint}"
 SOL_MINT = "So11111111111111111111111111111111111111112"
 EXIT_SLIPPAGE = 0.01
 TAKE_PROFIT_MULTIPLE = float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
@@ -257,8 +258,56 @@ def process_market_price(state, mint, price_native, now=None):
     return close_paper_position(state, mint, price_native, reason)
 
 
+def pumpfun_bonding_curve_price(mint, session=None):
+    """Read a pre-graduation SOL curve price from Pump.fun's public coin endpoint."""
+    session = session or _DEX_SESSION
+    response = session.get(
+        PUMP_FUN_COIN_DATA_URL.format(mint=mint), timeout=8,
+        headers={"Accept": "application/json", "User-Agent": "PolyMakerPaper/1.0"},
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("complete") is True:
+        return None
+    quote_mint = payload.get("quote_mint") or payload.get("quoteMint")
+    if quote_mint and quote_mint != SOL_MINT:
+        return None
+    virtual_sol = _number(payload.get("virtual_sol_reserves"))
+    virtual_tokens = _number(payload.get("virtual_token_reserves"))
+    if virtual_sol is None or virtual_tokens is None or virtual_sol <= 0 or virtual_tokens <= 0:
+        return None
+    # Pump.fun curve reserves are lamports and raw six-decimal token units.
+    price_native = (virtual_sol / 1_000_000_000) / (virtual_tokens / 1_000_000)
+    return price_native if math.isfinite(price_native) and price_native > 0 else None
+
+
+def dexscreener_sol_price(mint, session=None):
+    """Read the deepest verified SOL-quoted pool after graduation."""
+    session = session or _DEX_SESSION
+    response = session.get(DEX_TOKEN_PAIRS_URL.format(mint=mint), timeout=8)
+    response.raise_for_status()
+    pairs = response.json()
+    if not isinstance(pairs, list):
+        raise ValueError("DEX token-pairs response is not a list")
+    candidates = []
+    for pair in pairs:
+        if not isinstance(pair, dict) or pair.get("chainId") != "solana":
+            continue
+        base = pair.get("baseToken") or {}
+        quote = pair.get("quoteToken") or {}
+        if base.get("address") != mint or quote.get("address") != SOL_MINT:
+            continue
+        price = _number(pair.get("priceNative"))
+        liquidity = _number((pair.get("liquidity") or {}).get("usd"))
+        if price is not None and price > 0 and liquidity is not None:
+            candidates.append((liquidity, price))
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item[0])[1]
+
+
 def poll_open_positions_once(state=None, session=None, now=None):
-    """Mark open paper positions using the deepest verified SOL-quoted DEX pair."""
+    """Mark open positions using Pump.fun curve reserves, then graduated DEX pools."""
     own_state = state is None
     if own_state:
         with _STATE_LOCK:
@@ -267,29 +316,25 @@ def poll_open_positions_once(state=None, session=None, now=None):
     results = {}
     for mint in list(state.get("positions", {})):
         try:
-            response = session.get(DEX_TOKEN_PAIRS_URL.format(mint=mint), timeout=10)
-            response.raise_for_status()
-            pairs = response.json()
-            if not isinstance(pairs, list):
-                raise ValueError("DEX token-pairs response is not a list")
-            candidates = []
-            for pair in pairs:
-                if not isinstance(pair, dict) or pair.get("chainId") != "solana":
-                    continue
-                base = pair.get("baseToken") or {}
-                quote = pair.get("quoteToken") or {}
-                if base.get("address") != mint or quote.get("address") != SOL_MINT:
-                    continue
-                price = _number(pair.get("priceNative"))
-                liquidity = _number((pair.get("liquidity") or {}).get("usd"))
-                if price is not None and price > 0 and liquidity is not None:
-                    candidates.append((liquidity, price))
-            if not candidates:
+            price_native = None
+            price_source = None
+            try:
+                price_native = pumpfun_bonding_curve_price(mint, session=session)
+                if price_native is not None:
+                    price_source = "pumpfun_curve"
+            except requests.RequestException:
+                # The public coin endpoint may be unavailable for migrated tokens;
+                # continue to the independent DEX pool price source.
+                pass
+            if price_native is None:
+                price_native = dexscreener_sol_price(mint, session=session)
+                if price_native is not None:
+                    price_source = "dexscreener_sol_pool"
+            if price_native is None:
                 results[mint] = "price_unavailable"
                 continue
-            _, price_native = max(candidates, key=lambda item: item[0])
             result = process_market_price(state, mint, price_native, now=now)
-            results[mint] = result
+            results[mint] = result + ":" + str(price_source)
         except (requests.RequestException, ValueError, TypeError, KeyError) as error:
             results[mint] = "price_poll_failed:" + type(error).__name__
     if own_state:
