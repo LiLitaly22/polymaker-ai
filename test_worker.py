@@ -12,15 +12,18 @@ class WorkerTests(unittest.TestCase):
             "RAYDIUM_LIVE_TRADING_ENABLED": "true",
             "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
         }), patch.object(worker.pumpfun_paper, "start_monitor", return_value=None) as pump, \
-             patch.object(worker.established_strategy, "start_monitor", return_value=None) as established:
-            self.assertEqual(worker.start_paper_monitors(), (None, None))
+             patch.object(worker.established_strategy, "start_monitor", return_value=None) as established, \
+             patch.object(worker.wallet_mirror_paper, "start_monitor", return_value=None) as mirror:
+            self.assertEqual(worker.start_paper_monitors(), (None, None, None))
             self.assertEqual(os.environ["PUMP_FUN_LIVE_TRADING_ENABLED"], "false")
             self.assertEqual(os.environ["RAYDIUM_LIVE_TRADING_ENABLED"], "false")
             self.assertEqual(os.environ["RAYDIUM_LAUNCHLAB_LIVE_ENABLED"], "false")
         pump.assert_called_once()
         established.assert_called_once()
+        mirror.assert_called_once()
         self.assertIsNone(worker._PAPER_MONITOR_THREADS["pumpfun"])
         self.assertIsNone(worker._PAPER_MONITOR_THREADS["established_coin"])
+        self.assertIsNone(worker._PAPER_MONITOR_THREADS["wallet_mirror"])
 
     def test_paper_status_snapshot_is_sanitized_and_reports_paper_ledgers(self):
         pump_state = {
@@ -43,6 +46,10 @@ class WorkerTests(unittest.TestCase):
             }),
             patch.object(worker.established_strategy, "_load_state",
                          return_value=established_state),
+            patch.object(worker.wallet_mirror_paper, "paper_summary", return_value={
+                "enabled": False, "paper_only": True, "open_positions": 0,
+                "closed_positions": 0, "realized_pnl_usd": 0.0,
+            }),
         ):
             result = worker.paper_status_snapshot()
         self.assertEqual(result["pumpfun"]["open_positions"], 1)
@@ -54,6 +61,8 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn("mint-secret", str(result))
         self.assertNotIn("hidden-mint", str(result))
         self.assertFalse(result["live_orders_enabled"])
+        self.assertTrue(result["wallet_mirror_paper"]["paper_only"])
+        self.assertFalse(result["monitors"]["wallet_mirror"])
         self.assertEqual(result["paper_execution_mode"], "simulation_only")
         self.assertFalse(result["monitors"]["pumpfun_price_poller"])
 
