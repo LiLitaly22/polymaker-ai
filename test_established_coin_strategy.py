@@ -10,6 +10,17 @@ import established_coin_strategy as strategy
 
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
+    def test_paper_universe_has_verified_non_pumpfun_candidates(self):
+        by_symbol = {coin["symbol"]: coin["mint"] for coin in strategy.ESTABLISHED_COINS}
+        self.assertEqual(
+            by_symbol,
+            {
+                "cbBTC": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij",
+                "KMNO": "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS",
+                "POPCAT": "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr",
+            },
+        )
+
     def setUp(self):
         strategy._POSITION_QUOTE_CACHE.update({"at": 0.0, "key": None, "quote": None})
 
