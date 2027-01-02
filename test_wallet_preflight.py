@@ -60,7 +60,7 @@ class WalletPreflightTests(unittest.TestCase):
         evm_account = Account.create()
         result = validate_wallet_configuration({
             "PUMP_FUN_WALLET_ADDRESS": str(solana_keypair.pubkey()),
-            "PUMP_FUN_WALLET_PRIVATE_KEY": _base58_encode(bytes(solana_keypair)),
+            "PUMP_FUN_WALLET_PRIVATE_KEY": str(solana_keypair),
             "POLYMARKET_WALLET_ADDRESS": evm_account.address,
             "POLYMARKET_PRIVATE_KEY": evm_account.key.hex(),
         })
@@ -76,7 +76,7 @@ class WalletPreflightTests(unittest.TestCase):
         with self.assertRaises(WalletConfigurationError):
             validate_wallet_configuration({
                 "PUMP_FUN_WALLET_ADDRESS": str(first.pubkey()),
-                "PUMP_FUN_WALLET_PRIVATE_KEY": _base58_encode(bytes(second)),
+                "PUMP_FUN_WALLET_PRIVATE_KEY": str(second),
             })
 
     def test_private_key_error_does_not_echo_secret(self):
