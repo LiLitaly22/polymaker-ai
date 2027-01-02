@@ -34,6 +34,10 @@ MAX_UNPRICED_SECONDS = int(os.environ.get("PUMP_FUN_MAX_UNPRICED_SECONDS", "60")
 REQUIRE_PRICE_PREFLIGHT = os.environ.get(
     "PUMP_FUN_REQUIRE_PRICE_PREFLIGHT", "false"
 ).strip().lower() in ("1", "true", "yes", "on")
+PRICE_PREFLIGHT_RETRIES = max(1, min(5, int(os.environ.get("PUMP_FUN_PRICE_PREFLIGHT_RETRIES", "3"))))
+PRICE_PREFLIGHT_RETRY_DELAY_SECONDS = max(
+    0.0, min(1.0, float(os.environ.get("PUMP_FUN_PRICE_PREFLIGHT_RETRY_DELAY_SECONDS", "0.25")))
+)
 STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80"))
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
@@ -171,7 +175,13 @@ def process_event(event, state):
         entry_price = market_cap / TOKEN_SUPPLY
         entry_price_source = "pumpportal_market_cap"
         if REQUIRE_PRICE_PREFLIGHT:
-            verified_curve_price = solana_bonding_curve_price(mint)
+            verified_curve_price = None
+            for attempt in range(PRICE_PREFLIGHT_RETRIES):
+                verified_curve_price = solana_bonding_curve_price(mint)
+                if verified_curve_price is not None:
+                    break
+                if attempt + 1 < PRICE_PREFLIGHT_RETRIES and PRICE_PREFLIGHT_RETRY_DELAY_SECONDS:
+                    time.sleep(PRICE_PREFLIGHT_RETRY_DELAY_SECONDS)
             if verified_curve_price is None:
                 return "rejected_no_verified_curve_price"
             entry_price = verified_curve_price
