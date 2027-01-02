@@ -38,6 +38,12 @@ def market(**overrides):
 
 
 class RhythmScalperTests(unittest.TestCase):
+    def test_default_config_keeps_trend_confirmations_enabled(self):
+        cfg = config()
+        self.assertTrue(cfg.require_ema_confirmation)
+        self.assertTrue(cfg.require_five_minute_bullish)
+        self.assertTrue(cfg.require_dip_rebound)
+
     def test_only_designated_mint_is_accepted(self):
         state = new_state()
         result = evaluate_tick("another-mint", candles(), candles(),
