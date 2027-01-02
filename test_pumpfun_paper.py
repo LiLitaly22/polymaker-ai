@@ -134,7 +134,7 @@ class PumpFunPaperTests(unittest.TestCase):
         self.assertEqual(result, "paper_sold")
         self.assertEqual(self.state["trades"][-1]["exit_reason"], "take_profit_50_percent")
 
-    def test_public_price_poll_stop_loss_closes_position(self):
+    def test_public_price_poll_does_not_stop_out_below_target(self):
         pump.process_event({
             "txType": "create", "mint": "mint-stop",
             "traderPublicKey": "dev-stop", "marketCapSol": 20,
@@ -142,12 +142,12 @@ class PumpFunPaperTests(unittest.TestCase):
         }, self.state)
         position = self.state["positions"]["mint-stop"]
         result = pump.process_market_price(
-            self.state, "mint-stop", position["entry_price_sol"] * 0.79
+            self.state, "mint-stop", position["entry_price_sol"] * 0.49
         )
-        self.assertEqual(result, "paper_sold")
-        self.assertEqual(self.state["trades"][-1]["exit_reason"], "stop_loss_20_percent")
+        self.assertEqual(result, "hold")
+        self.assertIn("mint-stop", self.state["positions"])
 
-    def test_public_price_poll_time_exit_closes_after_30_minutes(self):
+    def test_public_price_poll_time_exit_closes_after_one_hour(self):
         from datetime import datetime, timedelta, timezone
         pump.process_event({
             "txType": "create", "mint": "mint-time",
@@ -155,12 +155,12 @@ class PumpFunPaperTests(unittest.TestCase):
             "vSolInBondingCurve": 30,
         }, self.state)
         position = self.state["positions"]["mint-time"]
-        now = datetime.now(timezone.utc) + timedelta(seconds=pump.MAX_HOLD_SECONDS + 1)
+        now = datetime.now(timezone.utc) + timedelta(seconds=3601)
         result = pump.process_market_price(
             self.state, "mint-time", position["entry_price_sol"] * 1.02, now=now
         )
         self.assertEqual(result, "paper_sold")
-        self.assertEqual(self.state["trades"][-1]["exit_reason"], "time_exit_30m")
+        self.assertEqual(self.state["trades"][-1]["exit_reason"], "time_exit_60m")
 
     def test_solana_rpc_curve_price_validates_owner_discriminator_and_reserves(self):
         import base64
@@ -204,7 +204,7 @@ class PumpFunPaperTests(unittest.TestCase):
         price = pump.pumpfun_bonding_curve_price("mint-curve", Session())
         self.assertAlmostEqual(price, 0.00000003)
 
-    def test_unpriced_position_times_out_and_releases_slot(self):
+    def test_unpriced_position_is_not_falsely_closed_at_entry_price(self):
         from datetime import datetime, timedelta, timezone
         pump.process_event({
             "txType": "create", "mint": "mint-unpriced",
@@ -214,7 +214,7 @@ class PumpFunPaperTests(unittest.TestCase):
         position = self.state["positions"]["mint-unpriced"]
         now = datetime.now(timezone.utc)
         position["opened_at"] = (
-            now - timedelta(seconds=pump.MAX_UNPRICED_SECONDS + 1)
+            now - timedelta(seconds=pump.MAX_HOLD_SECONDS + 1)
         ).isoformat()
         class Response:
             def raise_for_status(self):
@@ -226,11 +226,8 @@ class PumpFunPaperTests(unittest.TestCase):
                 return Response()
         with patch.dict("os.environ", {"SOLANA_RPC_URL": ""}):
             result = pump.poll_open_positions_once(self.state, Session(), now=now)
-        self.assertEqual(result["mint-unpriced"], "paper_sold:unpriced_timeout")
-        self.assertNotIn("mint-unpriced", self.state["positions"])
-        self.assertEqual(
-            self.state["trades"][-1]["exit_reason"], "unpriced_position_timeout"
-        )
+        self.assertEqual(result["mint-unpriced"], "one_hour_exit_due_but_price_unavailable_hold_for_verified_quote")
+        self.assertIn("mint-unpriced", self.state["positions"])
 
     def test_public_price_poll_uses_verified_sol_quote_and_deepest_pool(self):
         pump.process_event({
@@ -293,8 +290,8 @@ class PumpFunPaperTests(unittest.TestCase):
             "txType": "buy", "mint": "mint-tp",
             "traderPublicKey": "buyer-2", "marketCapSol": 30,
         }, self.state)
-        self.assertEqual(result, "paper_sold")
-        self.assertNotIn("mint-tp", self.state["positions"])
+        self.assertEqual(result, "hold")
+        self.assertIn("mint-tp", self.state["positions"])
         closed = self.state["trades"][-1]
         self.assertEqual(closed["exit_reason"], "take_profit_50_percent")
         self.assertGreater(closed["realized_pnl_sol"], 0)
