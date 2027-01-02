@@ -10,7 +10,9 @@ import json
 import math
 import os
 import threading
+import time
 from datetime import datetime, timezone
+import requests
 
 from pumpfun_live import get_live_position, handle_live_event
 from urllib.parse import quote
@@ -21,10 +23,17 @@ TRADE_BUDGET_SOL = float(os.environ.get("PUMP_FUN_PAPER_TRADE_SOL", "0.01"))
 MAX_MARKET_CAP_SOL = float(os.environ.get("PUMP_FUN_MAX_MARKET_CAP_SOL", "100"))
 MIN_VIRTUAL_SOL = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "5"))
 MAX_CREATOR_WALLETS = int(os.environ.get("PUMP_FUN_MAX_CREATOR_WALLETS", "500"))
+MAX_OPEN_POSITIONS = int(os.environ.get("PUMP_FUN_PAPER_MAX_OPEN_POSITIONS", "3"))
+MAX_HOLD_SECONDS = int(os.environ.get("PUMP_FUN_MAX_HOLD_SECONDS", "1800"))
+STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80"))
+MARKET_POLL_SECONDS = 15
+DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
+SOL_MINT = "So11111111111111111111111111111111111111112"
 EXIT_SLIPPAGE = 0.01
 TAKE_PROFIT_MULTIPLE = float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
 TOKEN_SUPPLY = 1_000_000_000
 _STATE_LOCK = threading.RLock()
+_DEX_SESSION = requests.Session()
 _STARTED = False
 
 
@@ -127,8 +136,9 @@ def process_event(event, state):
         state["seen_mints"].append(mint)
         if len(state["seen_mints"]) > 20000:
             state["seen_mints"] = state["seen_mints"][-20000:]
-        # Strictly one open position: skip launches while another coin is held.
-        if state["positions"]:
+        # Keep a small, bounded paper portfolio so one unclosed launch cannot
+        # starve every later candidate. Cash and per-trade budget remain enforced.
+        if len(state["positions"]) >= MAX_OPEN_POSITIONS:
             return "slot_busy"
         if not isinstance(creator, str) or not creator.strip():
             return "rejected"
@@ -188,25 +198,119 @@ def process_event(event, state):
         hit_take_profit = exit_price >= target_price * (1 - 1e-12)
         if not is_creator_sell and not hit_take_profit:
             return "hold"
-        proceeds = position["tokens"] * exit_price * (1 - EXIT_SLIPPAGE)
-        pnl = proceeds - position["cost_sol"]
-        if not all(math.isfinite(x) and x >= 0 for x in (proceeds, exit_price)):
-            return "invalid_exit"
         exit_reason = "creator_wallet_sell" if is_creator_sell else "take_profit_50_percent"
-        sold = dict(position)
-        sold.update({
-            "status": "paper_sold",
-            "sold_at": datetime.now(timezone.utc).isoformat(),
-            "exit_price_sol": exit_price,
-            "exit_proceeds_sol": proceeds,
-            "realized_pnl_sol": pnl,
-            "exit_reason": exit_reason,
-        })
-        state["cash_sol"] = round(state["cash_sol"] + proceeds, 12)
-        state["trades"].append(sold)
-        del state["positions"][mint]
-        return "paper_sold"
+        return close_paper_position(state, mint, exit_price, exit_reason)
     return "ignored"
+
+
+def close_paper_position(state, mint, exit_price, exit_reason):
+    position = state["positions"].get(mint)
+    if not isinstance(position, dict):
+        return "ignored"
+    exit_price = _number(exit_price)
+    if exit_price is None or exit_price <= 0:
+        return "invalid_exit"
+    proceeds = position["tokens"] * exit_price * (1 - EXIT_SLIPPAGE)
+    pnl = proceeds - position["cost_sol"]
+    if not all(math.isfinite(x) and x >= 0 for x in (proceeds, exit_price)):
+        return "invalid_exit"
+    sold = dict(position)
+    sold.update({
+        "status": "paper_sold",
+        "sold_at": datetime.now(timezone.utc).isoformat(),
+        "exit_price_sol": exit_price,
+        "exit_proceeds_sol": proceeds,
+        "realized_pnl_sol": pnl,
+        "exit_reason": exit_reason,
+    })
+    state["cash_sol"] = round(state["cash_sol"] + proceeds, 12)
+    state["trades"].append(sold)
+    del state["positions"][mint]
+    return "paper_sold"
+
+
+def process_market_price(state, mint, price_native, now=None):
+    """Close paper positions from public SOL-quoted DEX prices when a rule fires."""
+    position = state.get("positions", {}).get(mint)
+    price_native = _number(price_native)
+    if not isinstance(position, dict) or price_native is None or price_native <= 0:
+        return "ignored"
+    entry = _number(position.get("entry_price_sol"))
+    if entry is None or entry <= 0:
+        return "invalid_position"
+    if price_native >= entry * TAKE_PROFIT_MULTIPLE:
+        reason = "take_profit_50_percent"
+    elif price_native <= entry * STOP_LOSS_MULTIPLE:
+        reason = "stop_loss_20_percent"
+    else:
+        opened = position.get("opened_at")
+        try:
+            opened_at = datetime.fromisoformat(opened)
+            if opened_at.tzinfo is None:
+                opened_at = opened_at.replace(tzinfo=timezone.utc)
+            clock = now or datetime.now(timezone.utc)
+            age = max(0.0, (clock - opened_at.astimezone(timezone.utc)).total_seconds())
+        except (TypeError, ValueError, OverflowError):
+            return "invalid_position_time"
+        if age < MAX_HOLD_SECONDS:
+            return "hold"
+        reason = "time_exit_30m"
+    return close_paper_position(state, mint, price_native, reason)
+
+
+def poll_open_positions_once(state=None, session=None, now=None):
+    """Mark open paper positions using the deepest verified SOL-quoted DEX pair."""
+    own_state = state is None
+    if own_state:
+        with _STATE_LOCK:
+            state = load_state()
+    session = session or _DEX_SESSION
+    results = {}
+    for mint in list(state.get("positions", {})):
+        try:
+            response = session.get(DEX_TOKEN_PAIRS_URL.format(mint=mint), timeout=10)
+            response.raise_for_status()
+            pairs = response.json()
+            if not isinstance(pairs, list):
+                raise ValueError("DEX token-pairs response is not a list")
+            candidates = []
+            for pair in pairs:
+                if not isinstance(pair, dict) or pair.get("chainId") != "solana":
+                    continue
+                base = pair.get("baseToken") or {}
+                quote = pair.get("quoteToken") or {}
+                if base.get("address") != mint or quote.get("address") != SOL_MINT:
+                    continue
+                price = _number(pair.get("priceNative"))
+                liquidity = _number((pair.get("liquidity") or {}).get("usd"))
+                if price is not None and price > 0 and liquidity is not None:
+                    candidates.append((liquidity, price))
+            if not candidates:
+                results[mint] = "price_unavailable"
+                continue
+            _, price_native = max(candidates, key=lambda item: item[0])
+            result = process_market_price(state, mint, price_native, now=now)
+            results[mint] = result
+        except (requests.RequestException, ValueError, TypeError, KeyError) as error:
+            results[mint] = "price_poll_failed:" + type(error).__name__
+    if own_state:
+        with _STATE_LOCK:
+            save_state(state)
+    return results
+
+
+def paper_position_poll_loop():
+    while True:
+        try:
+            with _STATE_LOCK:
+                state = load_state()
+                results = poll_open_positions_once(state=state)
+                save_state(state)
+                if results:
+                    print("PUMP.FUN PAPER PRICE POLL:", results, paper_summary(state), flush=True)
+        except Exception as error:
+            print("PUMP.FUN PAPER PRICE POLL FAILED:", type(error).__name__, flush=True)
+        time.sleep(MARKET_POLL_SECONDS)
 
 
 def paper_summary(state):
@@ -320,4 +424,15 @@ def start_monitor():
 
     thread = threading.Thread(target=runner, name="pumpfun-paper-monitor", daemon=True)
     thread.start()
+    price_thread = threading.Thread(
+        target=paper_position_poll_loop, name="pumpfun-paper-price-poll", daemon=True
+    )
+    price_thread.start()
+    print(
+        "PUMP.FUN PAPER PRICE POLLER STARTED:",
+        bool(price_thread.is_alive()),
+        "max_open_positions=", MAX_OPEN_POSITIONS,
+        "max_hold_seconds=", MAX_HOLD_SECONDS,
+        flush=True,
+    )
     return thread
