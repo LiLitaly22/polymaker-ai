@@ -511,8 +511,17 @@ def start_health_server():
 
 def scan_once():
     """Read-only BTC Up/Down scan; never creates simulated or live orders."""
-    snapshots = fetch_btc_market_snapshots(window_minutes=20, limit=500)
-    print("POLYMARKET US BTC SCAN COMPLETE:", "markets=", len(snapshots), "mode=read_only", "paper_orders=0", "live_orders=0", flush=True)
+    diagnostics = {}
+    snapshots = fetch_btc_market_snapshots(
+        window_minutes=20, limit=500, diagnostics=diagnostics
+    )
+    print(
+        "POLYMARKET US BTC SCAN COMPLETE:",
+        "markets=", len(snapshots),
+        "diagnostics=", diagnostics,
+        "mode=read_only", "paper_orders=0", "live_orders=0",
+        flush=True,
+    )
     return snapshots
 
 
