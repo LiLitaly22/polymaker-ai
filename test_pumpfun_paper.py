@@ -69,6 +69,16 @@ class PumpFunPaperTests(unittest.TestCase):
             self.assertEqual(loaded["cash_sol"], 1.0)
             self.assertEqual(loaded["positions"], {})
 
+    def test_rejects_low_market_cap_launches(self):
+        result = pump.process_event({
+            "txType": "create", "mint": "mint-too-small",
+            "traderPublicKey": "dev-small", "marketCapSol": 14.99,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        self.assertEqual(result, "rejected")
+        self.assertEqual(self.state["positions"], {})
+        self.assertEqual(self.state["cash_sol"], pump.STARTING_CASH_SOL)
+
     def test_allows_three_concurrent_paper_positions(self):
         for index in range(3):
             result = pump.process_event({
@@ -169,6 +179,34 @@ class PumpFunPaperTests(unittest.TestCase):
                 return Response()
         price = pump.pumpfun_bonding_curve_price("mint-curve", Session())
         self.assertAlmostEqual(price, 0.00000003)
+
+    def test_unpriced_position_times_out_and_releases_slot(self):
+        from datetime import datetime, timedelta, timezone
+        pump.process_event({
+            "txType": "create", "mint": "mint-unpriced",
+            "traderPublicKey": "dev-unpriced", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        position = self.state["positions"]["mint-unpriced"]
+        now = datetime.now(timezone.utc)
+        position["opened_at"] = (
+            now - timedelta(seconds=pump.MAX_UNPRICED_SECONDS + 1)
+        ).isoformat()
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return []
+        class Session:
+            def get(self, url, timeout, headers=None):
+                return Response()
+        with patch.dict("os.environ", {"SOLANA_RPC_URL": ""}):
+            result = pump.poll_open_positions_once(self.state, Session(), now=now)
+        self.assertEqual(result["mint-unpriced"], "paper_sold:unpriced_timeout")
+        self.assertNotIn("mint-unpriced", self.state["positions"])
+        self.assertEqual(
+            self.state["trades"][-1]["exit_reason"], "unpriced_position_timeout"
+        )
 
     def test_public_price_poll_uses_verified_sol_quote_and_deepest_pool(self):
         pump.process_event({
