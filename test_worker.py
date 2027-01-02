@@ -136,13 +136,27 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(worker.reconcile_stale_jup_paper_position_once())
         save.assert_not_called()
 
-    def test_scan_once_returns_live_btc_snapshots_without_paper_trading(self):
-        snapshots = [{"slug": "btc-window", "asset": "BTC"}]
-        with patch.object(worker, "fetch_btc_market_snapshots", return_value=snapshots), \
-             patch("builtins.print") as output:
-            self.assertEqual(worker.scan_once(), snapshots)
-        output.assert_called_once()
-        self.assertFalse(hasattr(worker, "process_opportunities"))
+    def test_scan_once_runs_dec25_scanner_and_persistent_paper_ledger(self):
+        opportunities = [{
+            "market_id": "btc-window",
+            "price_1": 0.49,
+            "price_2": 0.50,
+            "size_1": 30,
+            "size_2": 30,
+        }]
+        state = {"cash": 985.15, "positions": {}, "settled_positions": [],
+                 "trades": [], "seen_markets": []}
+        with patch.object(worker.polymaker_scanner, "scan_markets",
+                          return_value=opportunities) as scan, \
+             patch.object(worker.polymaker_paper, "process_opportunities",
+                          return_value=state) as process, \
+             patch.object(worker.polymaker_paper, "paper_performance_summary",
+                          return_value={"open_positions": 0, "settled_trades": 0,
+                                        "realized_pnl": 0.0, "cash": 985.15}), \
+             patch("builtins.print"):
+            self.assertIs(worker.scan_once(), state)
+        scan.assert_called_once_with()
+        process.assert_called_once_with(opportunities)
 
     def test_polymarket_us_readonly_snapshot_reports_missing_credentials(self):
         self.assertEqual(
