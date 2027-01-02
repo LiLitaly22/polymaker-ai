@@ -70,6 +70,25 @@ class RhythmScalperTests(unittest.TestCase):
         self.assertTrue(result["paper_only"])
         self.assertFalse(result["live_order_submitted"])
 
+    def test_open_position_exit_is_not_blocked_by_entry_liquidity_gate(self):
+        candles_1m = candles()
+        last_close = float(candles_1m[-1]["close"])
+        state = new_state()
+        state["position"] = {
+            "mint": DESIGNATED_MINT,
+            "entry_price": last_close * 1.02,
+            "units": 1.0,
+            "budget_usd": last_close * 1.02,
+            "entry_candle": candles_1m[-2]["timestamp"],
+        }
+        result = evaluate_tick(
+            DESIGNATED_MINT, candles_1m, candles(),
+            market(liquidity_usd=100, volume_5m_usd=10, buys_m5=1, sells_m5=20),
+            state, config(stop_loss_net_bps=100, take_profit_net_bps=1000),
+        )
+        self.assertEqual(result["action"], "SELL")
+        self.assertEqual(result["reason"], "net_stop_loss")
+
     def test_entry_hold_explains_each_failed_gate(self):
         result = evaluate_tick(
             DESIGNATED_MINT, candles(), candles(),
