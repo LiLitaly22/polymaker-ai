@@ -60,6 +60,8 @@ def paper_status_snapshot():
             "max_unpriced_seconds": pumpfun_paper.MAX_UNPRICED_SECONDS,
             "min_market_cap_sol": pumpfun_paper.MIN_MARKET_CAP_SOL,
             "min_virtual_sol": pumpfun_paper.MIN_VIRTUAL_SOL,
+            "require_price_preflight": pumpfun_paper.REQUIRE_PRICE_PREFLIGHT,
+            "price_preflight_retries": pumpfun_paper.PRICE_PREFLIGHT_RETRIES,
         },
         "established_coin": {
             "position_open": isinstance(established_position, dict),
