@@ -346,7 +346,7 @@ class PaperRunner:
                 min_relative_volume=min(cfg.min_relative_volume, 1.0),
             ),
             "faster_exit": replace(
-                cfg, take_profit_net_bps=50.0, stop_loss_net_bps=100.0,
+                cfg, take_profit_net_bps=1500.0, stop_loss_net_bps=1500.0,
                 cooldown_candles=1,
             ),
             "earlier_momentum": replace(
