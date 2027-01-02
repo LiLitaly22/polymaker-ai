@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import queue
 import threading
 import time
 from datetime import datetime, timezone
@@ -32,7 +31,6 @@ MAX_OPEN = int(os.environ.get("PUMP_FUN_CALLOUT_MAX_OPEN", "20"))
 SLIPPAGE = 0.01
 BASE58 = set("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz")
 _LOCK = threading.RLock()
-_QUEUE = queue.Queue()
 _SESSION = requests.Session()
 
 
@@ -201,7 +199,6 @@ class PumpFunCalloutFollower:
             save_state(self._state)
         self._status["qualifying_callers"] = len(eligible)
         for wallet in mapping:
-            _QUEUE.put(wallet)
         return eligible
 
     def _resolve_callout_wallet(self, caller_id, event):
@@ -268,7 +265,6 @@ class PumpFunCalloutFollower:
                 caller["wallets"] = sorted(caller_wallets)
                 self._state["wallet_to_caller"][wallet] = caller_id
                 save_state(self._state)
-                _QUEUE.put(wallet)
         price = self.price_reader(mint)
         if price is None or price <= 0:
             return "paper_price_unavailable"
@@ -391,41 +387,12 @@ class PumpFunCalloutFollower:
             finally:
                 self._status["callout_stream_connected"] = False
 
-    async def _wallet_stream(self):
-        key = str(self.env.get("PUMPPORTAL_API_KEY", "")).strip()
-        if not key:
-            raise RuntimeError("PUMPPORTAL_API_KEY is not configured")
-        uri = PUMPPORTAL + "?" + urlencode({"api-key": key})
-        subscribed = set()
-        async with websockets.connect(uri, ping_interval=20, ping_timeout=20, close_timeout=10) as ws:
-            self._status["wallet_stream_connected"] = True
-            # PumpPortal sessions are deliberately rotated; restore every known
-            # caller subscription on each new connection, not only queued wallets.
-            for wallet in self._known_source_wallets():
-                if wallet not in subscribed:
-                    await ws.send(json.dumps({"method": "subscribeAccountTrade", "keys": [wallet]}))
-                    subscribed.add(wallet)
-            connected_at = time.time()
-            while not self._stop.is_set() and time.time() - connected_at < 240:
-                while True:
-                    try:
-                        wallet = _QUEUE.get_nowait()
-                    except queue.Empty:
-                        break
-                    if _valid_wallet(wallet) and wallet not in subscribed:
-                        await ws.send(json.dumps({"method": "subscribeAccountTrade", "keys": [wallet]}))
-                        subscribed.add(wallet)
-                try:
-                    raw = await __import__("asyncio").wait_for(ws.recv(), timeout=1.0)
-                except __import__("asyncio").TimeoutError:
-                    continue
-                try:
-                    event = json.loads(raw)
-                except (TypeError, ValueError):
-                    continue
-                outcome = self.process_source_trade(event)
-                if outcome == "paper_sold":
-                    print("PUMP.FUN CALLER PAPER EXIT: source caller sold; paper position closed", flush=True)
+    def source_wallets_to_watch(self):
+        """Wallets to subscribe through the shared PumpPortal connection."""
+        return self._known_source_wallets()
+
+    def set_wallet_stream_connected(self, connected):
+        self._status["wallet_stream_connected"] = bool(connected)
 
     def run_forever(self):
         if not str(self.env.get("PUMP_FUN_API_KEY", "")).strip():
@@ -446,11 +413,11 @@ class PumpFunCalloutFollower:
                 if time.time() >= next_refresh:
                     self.refresh_callers_once()
                     next_refresh = time.time() + 300
-                import asyncio
-                asyncio.run(self._wallet_stream())
+                # Account trades are consumed by pumpfun_paper's existing shared
+                # PumpPortal socket; never open a second socket for this strategy.
+                self._stop.wait(1)
             except Exception as error:
                 self._status["last_error"] = type(error).__name__
-                self._status["wallet_stream_connected"] = False
                 self._stop.wait(3)
 
     def start(self):
@@ -489,3 +456,12 @@ def monitor_status():
                 "paper_only": True, "live_orders_enabled": False,
                 "last_error": "monitor_not_started"}
     return _MONITOR.status()
+
+
+def source_wallets_to_watch():
+    return _MONITOR.source_wallets_to_watch() if _MONITOR is not None else []
+
+
+def set_wallet_stream_connected(connected):
+    if _MONITOR is not None:
+        _MONITOR.set_wallet_stream_connected(connected)
