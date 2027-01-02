@@ -127,6 +127,24 @@ class PumpFunPaperTests(unittest.TestCase):
         self.assertEqual(result, "paper_sold")
         self.assertEqual(self.state["trades"][-1]["exit_reason"], "time_exit_30m")
 
+    def test_pumpfun_curve_price_uses_virtual_sol_and_token_reserves(self):
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {
+                    "complete": False,
+                    "quote_mint": pump.SOL_MINT,
+                    "virtual_sol_reserves": "30000000000",
+                    "virtual_token_reserves": "1000000000000000",
+                }
+        class Session:
+            def get(self, url, timeout, headers=None):
+                self.url = url
+                return Response()
+        price = pump.pumpfun_bonding_curve_price("mint-curve", Session())
+        self.assertAlmostEqual(price, 0.00003)
+
     def test_public_price_poll_uses_verified_sol_quote_and_deepest_pool(self):
         pump.process_event({
             "txType": "create", "mint": "mint-poll",
@@ -150,7 +168,7 @@ class PumpFunPaperTests(unittest.TestCase):
                      "liquidity": {"usd": 999999}},
                 ]
         class Session:
-            def get(self, url, timeout):
+            def get(self, url, timeout, headers=None):
                 self.url = url
                 return Response()
         result = pump.poll_open_positions_once(self.state, Session())
