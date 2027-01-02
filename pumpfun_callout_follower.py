@@ -261,6 +261,14 @@ class PumpFunCalloutFollower:
         wallet = self._resolve_callout_wallet(caller_id, event)
         if not _valid_wallet(wallet):
             return "source_wallet_unresolved"
+        with _LOCK:
+            caller_wallets = set(caller.get("wallets", []))
+            if wallet not in caller_wallets:
+                caller_wallets.add(wallet)
+                caller["wallets"] = sorted(caller_wallets)
+                self._state["wallet_to_caller"][wallet] = caller_id
+                save_state(self._state)
+                _QUEUE.put(wallet)
         price = self.price_reader(mint)
         if price is None or price <= 0:
             return "paper_price_unavailable"
