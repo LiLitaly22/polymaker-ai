@@ -38,7 +38,7 @@ PRICE_PREFLIGHT_RETRIES = max(1, min(5, int(os.environ.get("PUMP_FUN_PRICE_PREFL
 PRICE_PREFLIGHT_RETRY_DELAY_SECONDS = max(
     0.0, min(1.0, float(os.environ.get("PUMP_FUN_PRICE_PREFLIGHT_RETRY_DELAY_SECONDS", "0.25")))
 )
-STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80"))
+STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.50"))
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
 PUMP_FUN_COIN_DATA_URL = "https://frontend-api-v3.pump.fun/coins-v2/{mint}"
@@ -47,6 +47,7 @@ BONDING_CURVE_DISCRIMINATOR = hashlib.sha256(b"account:BondingCurve").digest()[:
 SOL_MINT = "So11111111111111111111111111111111111111112"
 EXIT_SLIPPAGE = 0.01
 TAKE_PROFIT_MULTIPLE = float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
+PAPER_BATCH_TRADE_LIMIT = int(os.environ.get("PUMP_FUN_PAPER_BATCH_TRADE_LIMIT", "5"))
 TOKEN_SUPPLY = 1_000_000_000
 _STATE_LOCK = threading.RLock()
 _DEX_SESSION = requests.Session()
@@ -71,6 +72,8 @@ def _new_state():
         "trades": [],
         "seen_mints": [],
         "creator_wallets": [],
+        "batch_closed_trades": 0,
+        "batch_paused": False,
     }
 
 
@@ -87,6 +90,8 @@ def load_state(path=None, migrate=True):
     state.setdefault("trades", [])
     state.setdefault("seen_mints", [])
     state.setdefault("creator_wallets", [])
+    state.setdefault("batch_closed_trades", 0)
+    state.setdefault("batch_paused", False)
     cash = _number(state["cash_sol"])
     if cash is None or cash < 0:
         raise ValueError("Pump.fun paper cash must be finite and nonnegative")
@@ -147,6 +152,9 @@ def process_event(event, state):
     mint = mint.strip()
 
     if tx_type == "create":
+        if state.get("batch_paused") or int(state.get("batch_closed_trades", 0)) >= PAPER_BATCH_TRADE_LIMIT:
+            state["batch_paused"] = True
+            return "batch_paused_waiting_for_approval"
         if mint in state["seen_mints"]:
             return "duplicate"
         state["seen_mints"].append(mint)
@@ -258,6 +266,10 @@ def close_paper_position(state, mint, exit_price, exit_reason):
     state["cash_sol"] = round(state["cash_sol"] + proceeds, 12)
     state["trades"].append(sold)
     del state["positions"][mint]
+    state["batch_closed_trades"] = int(state.get("batch_closed_trades", 0)) + 1
+    if state["batch_closed_trades"] >= PAPER_BATCH_TRADE_LIMIT:
+        state["batch_paused"] = True
+        print("PUMP.FUN PAPER BATCH COMPLETE: five closed trades; waiting for operator review", flush=True)
     return "paper_sold"
 
 
@@ -273,7 +285,7 @@ def process_market_price(state, mint, price_native, now=None):
     if price_native >= entry * TAKE_PROFIT_MULTIPLE:
         reason = "take_profit_50_percent"
     elif price_native <= entry * STOP_LOSS_MULTIPLE:
-        reason = "stop_loss_20_percent"
+        reason = "stop_loss_50_percent"
     else:
         opened = position.get("opened_at")
         try:
@@ -495,6 +507,11 @@ def paper_summary(state):
         "cash_sol": round(float(state["cash_sol"]), 8),
         "open_positions": len(state["positions"]),
         "closed_positions": len(closed),
+        "batch_closed_trades": int(state.get("batch_closed_trades", 0)),
+        "batch_trade_limit": PAPER_BATCH_TRADE_LIMIT,
+        "batch_paused": bool(state.get("batch_paused", False)),
+        "stop_loss_pct": round((1 - STOP_LOSS_MULTIPLE) * 100, 2),
+        "take_profit_pct": round((TAKE_PROFIT_MULTIPLE - 1) * 100, 2),
         "realized_pnl_sol": round(pnl, 8),
         "wins": len(wins),
         "losses": len(losses),
