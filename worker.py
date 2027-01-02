@@ -45,8 +45,13 @@ def paper_status_snapshot():
         "paper_execution_mode": "simulation_only",
         "live_orders_enabled": False,
         "monitors": {
-            name: bool(thread and thread.is_alive())
-            for name, thread in _PAPER_MONITOR_THREADS.items()
+            **{
+                name: bool(thread and thread.is_alive())
+                for name, thread in _PAPER_MONITOR_THREADS.items()
+            },
+            "pumpfun_price_poller": bool(
+                pumpfun_paper._PRICE_THREAD and pumpfun_paper._PRICE_THREAD.is_alive()
+            ),
         },
         "pumpfun": {
             **pumpfun_paper.paper_summary(pump_state),
@@ -365,8 +370,13 @@ class HealthHandler(BaseHTTPRequestHandler):
             active_mode = "manual_command_only"
             active_live_orders = False
         paper_monitors = {
-            name: bool(thread and thread.is_alive())
-            for name, thread in _PAPER_MONITOR_THREADS.items()
+            **{
+                name: bool(thread and thread.is_alive())
+                for name, thread in _PAPER_MONITOR_THREADS.items()
+            },
+            "pumpfun_price_poller": bool(
+                pumpfun_paper._PRICE_THREAD and pumpfun_paper._PRICE_THREAD.is_alive()
+            ),
         }
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
