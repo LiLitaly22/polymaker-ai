@@ -88,9 +88,18 @@ def evaluate_tick(
         return {"action": "HOLD", "reason": "non_finite_market_data", "paper_only": True}
     if close <= 0 or prior_close <= 0 or liquidity < 0 or volume_5m < 0 or buys < 0 or sells < 0:
         return {"action": "HOLD", "reason": "invalid_market_data", "paper_only": True}
+    market_checks = {
+        "liquidity_usd": round(liquidity, 2),
+        "min_liquidity_usd": float(config.min_liquidity_usd),
+        "volume_5m_usd": round(volume_5m, 2),
+        "min_volume_5m_usd": float(config.min_volume_5m_usd),
+        "buys_m5": int(buys),
+        "sells_m5": int(sells),
+    }
     if liquidity < config.min_liquidity_usd or volume_5m < config.min_volume_5m_usd:
         return {"action": "HOLD", "reason": "liquidity_or_volume_below_minimum",
-                "movement": movement, "paper_only": True}
+                "movement": movement, "market_checks": market_checks,
+                "paper_only": True}
 
     features = movement["features"]["1m"]
     buy_ratio = buys / (buys + sells) if buys + sells > 0 else 0.0
@@ -169,7 +178,8 @@ def evaluate_tick(
     )
     if not confirmed:
         return {"action": "HOLD", "reason": "entry_confirmation_missing",
-                "entry_checks": entry_checks, "movement": movement, "paper_only": True}
+                "entry_checks": entry_checks, "market_checks": market_checks,
+                "movement": movement, "paper_only": True}
 
     budget = min(float(config.max_trade_usd), 3.0)
     if budget <= 0:
