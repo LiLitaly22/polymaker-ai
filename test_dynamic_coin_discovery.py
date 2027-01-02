@@ -78,10 +78,14 @@ class DynamicCoinDiscoveryTests(unittest.TestCase):
 
     @patch.object(discovery, "_fetch_gecko_mints", side_effect=discovery.requests.RequestException("offline"))
     @patch.object(discovery, "_SESSION")
-    def test_raises_if_every_discovery_source_fails(self, session, gecko):
+    def test_caches_failure_when_every_discovery_source_fails(self, session, gecko):
         session.get.side_effect = discovery.requests.RequestException("offline")
         with self.assertRaises(discovery.requests.RequestException):
             discovery.discover_candidates(now=1_900_000_000)
+        self.assertEqual(discovery._CACHE_AT, 1_900_000_000)
+        self.assertEqual(discovery.discover_candidates(now=1_900_000_001), [])
+        self.assertEqual(session.get.call_count, 3)
+        gecko.assert_called_once()
 
 
 if __name__ == "__main__":
