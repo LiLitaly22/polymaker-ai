@@ -148,17 +148,28 @@ def evaluate_tick(
             return {"action": "HOLD", "reason": "cooldown", "paper_only": True}
 
     dip_rebound = close > recent_low and close > prior_close
+    entry_checks = {
+        "movement_score": round(float(movement["score"]), 3),
+        "min_movement_score": float(config.min_movement_score),
+        "ema9_above_ema21": bool(features["ema9"] > features["ema21"]),
+        "five_minute_bullish": bool(movement["chart_confirmation"]["5m_bullish"]),
+        "buy_ratio": round(buy_ratio, 4),
+        "min_buy_ratio": float(config.min_buy_ratio),
+        "relative_volume": round(float(relative_volume), 4),
+        "min_relative_volume": float(config.min_relative_volume),
+        "dip_rebound": bool(dip_rebound),
+    }
     confirmed = (
         movement["score"] >= config.min_movement_score
-        and features["ema9"] > features["ema21"]
-        and movement["chart_confirmation"]["5m_bullish"]
+        and entry_checks["ema9_above_ema21"]
+        and entry_checks["five_minute_bullish"]
         and buy_ratio >= config.min_buy_ratio
         and relative_volume >= config.min_relative_volume
         and dip_rebound
     )
     if not confirmed:
         return {"action": "HOLD", "reason": "entry_confirmation_missing",
-                "movement": movement, "paper_only": True}
+                "entry_checks": entry_checks, "movement": movement, "paper_only": True}
 
     budget = min(float(config.max_trade_usd), 3.0)
     if budget <= 0:
