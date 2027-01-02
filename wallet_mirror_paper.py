@@ -34,6 +34,8 @@ _SESSION = requests.Session()
 
 def _utc_iso(value=None):
     value = value or datetime.now(timezone.utc)
+    if isinstance(value, (int, float)):
+        value = datetime.fromtimestamp(float(value), timezone.utc)
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc).isoformat()
@@ -95,6 +97,7 @@ def new_state(wallet=None):
         "closed_positions": [],
         "source_sells": [],
         "skipped_trades": [],
+        "starting_cash_usd": 10000.0,
         "cash_usd": 10000.0,
     }
 
@@ -114,7 +117,8 @@ def load_state(path=None, wallet=None):
         state.setdefault("closed_positions", [])
         state.setdefault("source_sells", [])
         state.setdefault("skipped_trades", [])
-        state.setdefault("cash_usd", 10000.0)
+        state.setdefault("starting_cash_usd", 10000.0)
+        state.setdefault("cash_usd", state["starting_cash_usd"])
         state.setdefault("initialized", False)
         return state
     return new_state(wallet)
@@ -380,6 +384,7 @@ def poll_once(state=None, session=None, now=None):
         state["last_poll_at"] = _utc_iso(now)
         if parsed:
             state["last_trade_at"] = parsed[-1]["timestamp"]
+        closed = _close_due_positions(state, session, now)
         save_state(state)
         print(
             "WALLET MIRROR BASELINE SEEDED:",
@@ -387,14 +392,16 @@ def poll_once(state=None, session=None, now=None):
             "historical_buys_not_replayed=true",
             flush=True,
         )
-        return {"seeded": len(parsed), "buys": 0, "sells": 0, "closed": 0}
+        return {"seeded": len(parsed), "buys": 0, "sells": 0, "closed": len(closed)}
 
-    seen = set(state.get("seen_trade_ids", []))
+    seen_ids = list(state.get("seen_trade_ids", []))
+    seen = set(seen_ids)
     buys = sells = 0
     for trade in parsed:
         if trade["id"] in seen:
             continue
         seen.add(trade["id"])
+        seen_ids.append(trade["id"])
         state["last_trade_at"] = trade["timestamp"]
         if trade["side"] == "buy":
             if trade["volume_usd"] < MIN_SOURCE_BUY_USD:
@@ -431,7 +438,7 @@ def poll_once(state=None, session=None, now=None):
                 flush=True,
             )
 
-    state["seen_trade_ids"] = list(seen)[-2000:]
+    state["seen_trade_ids"] = seen_ids[-2000:]
     state["last_poll_at"] = _utc_iso(now)
     closed = _close_due_positions(state, session, now)
     if closed:
