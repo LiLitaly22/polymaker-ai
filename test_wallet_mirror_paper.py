@@ -1,5 +1,7 @@
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import wallet_mirror_paper as mirror
@@ -62,6 +64,13 @@ class WalletMirrorPaperTests(unittest.TestCase):
     def setUp(self):
         self.now = datetime(2030, 3, 17, 12, 0, tzinfo=timezone.utc)
         self.state = mirror.new_state(WALLET)
+        self.tempdir = TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.state_path_patch = patch.object(
+            mirror, "STATE_PATH", Path(self.tempdir.name) / "mirror-state.json"
+        )
+        self.state_path_patch.start()
+        self.addCleanup(self.state_path_patch.stop)
 
     def test_parser_uses_owner_not_fee_payer(self):
         parsed = mirror._parse_trade(buy_trade(), WALLET)
@@ -90,7 +99,7 @@ class WalletMirrorPaperTests(unittest.TestCase):
         lot = self.state["open_positions"][0]
         self.assertEqual(lot["paper_buy_usd"], 100.0)
         self.assertEqual(lot["hold_seconds"], 1800)
-        self.assertEqual(lot["entry_price_source"] if "entry_price_source" in lot else "source_trade", "source_trade")
+        self.assertEqual(lot["entry_price_source"], "source_wallet_trade_price")
         self.assertEqual(
             mirror._parse_time(lot["exit_at"]),
             self.now + timedelta(seconds=1800),
