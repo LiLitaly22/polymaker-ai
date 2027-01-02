@@ -41,6 +41,7 @@ TAKE_PROFIT_MULTIPLE = float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.
 TOKEN_SUPPLY = 1_000_000_000
 _STATE_LOCK = threading.RLock()
 _DEX_SESSION = requests.Session()
+_PRICE_THREAD = None
 _STARTED = False
 
 
@@ -510,7 +511,7 @@ async def run_forever():
 
 
 def start_monitor():
-    global _STARTED
+    global _STARTED, _PRICE_THREAD
     if not os.environ.get("PUMPPORTAL_API_KEY", "").strip():
         print("PUMP.FUN PAPER MONITOR NOT STARTED: missing PUMPPORTAL_API_KEY", flush=True)
         return None
@@ -530,6 +531,7 @@ def start_monitor():
         target=paper_position_poll_loop, name="pumpfun-paper-price-poll", daemon=True
     )
     price_thread.start()
+    _PRICE_THREAD = price_thread
     print(
         "PUMP.FUN PAPER PRICE POLLER STARTED:",
         bool(price_thread.is_alive()),
