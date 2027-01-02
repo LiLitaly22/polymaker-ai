@@ -322,7 +322,7 @@ def poll_open_positions_once(state=None, session=None, now=None):
                 price_native = pumpfun_bonding_curve_price(mint, session=session)
                 if price_native is not None:
                     price_source = "pumpfun_curve"
-            except requests.RequestException:
+            except (requests.RequestException, ValueError, TypeError, KeyError):
                 # The public coin endpoint may be unavailable for migrated tokens;
                 # continue to the independent DEX pool price source.
                 pass
