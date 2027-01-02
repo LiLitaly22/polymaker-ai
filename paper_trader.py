@@ -10,7 +10,9 @@ STATE_PATH = os.environ.get("POLYMAKER_STATE_PATH", "paper_state.json")
 STARTING_CASH = 1000.0
 MAX_PAIR_COST = 1.0
 MIN_GROSS_EDGE = 0.01
-MAX_TRADE_BUDGET = float(os.environ.get("POLYMAKER_PAPER_TRADE_USD", "5.0"))
+MAX_TRADE_BUDGET = min(100.0, max(0.01, float(os.environ.get("POLYMAKER_PAPER_TRADE_USD", "100.0"))))
+MAX_TOTAL_EXPOSURE = min(100.0, max(0.01, float(os.environ.get("POLYMAKER_MAX_EXPOSURE_USD", "100.0"))))
+EARLY_EXIT_ENABLED = os.environ.get("POLYMAKER_PAPER_EARLY_EXIT_ENABLED", "false").strip().lower() == "true"
 
 
 def load_state():
@@ -360,9 +362,16 @@ def exit_profitable_positions(state, book_fetcher=None):
 def process_opportunities(opportunities, market_fetcher=None):
     state = load_state()
     settled = settle_resolved_positions(state, market_fetcher=market_fetcher)
-    exited = exit_profitable_positions(state)
+    exited = exit_profitable_positions(state) if EARLY_EXIT_ENABLED else 0
     seen = set(state["seen_markets"])
     opened = 0
+    # December 25 baseline caps the combined cost of all open paired positions
+    # at $100; never let multiple qualifying markets exceed that exposure.
+    open_exposure = sum(
+        float(position.get("cost", 0) or 0)
+        for position in state["positions"].values()
+        if isinstance(position, dict)
+    )
 
     for item in opportunities:
         if not isinstance(item, dict):
@@ -402,7 +411,13 @@ def process_opportunities(opportunities, market_fetcher=None):
                 or (1.0 - pair_cost) < MIN_GROSS_EDGE):
             continue
 
-        shares = min(s1, s2, MAX_TRADE_BUDGET / pair_cost, cash / pair_cost)
+        available_exposure = max(0.0, MAX_TOTAL_EXPOSURE - open_exposure)
+        if available_exposure <= 1e-9:
+            continue
+        shares = min(
+            s1, s2, MAX_TRADE_BUDGET / pair_cost,
+            available_exposure / pair_cost, cash / pair_cost
+        )
         if not math.isfinite(shares) or shares <= 0:
             continue
 
@@ -433,6 +448,7 @@ def process_opportunities(opportunities, market_fetcher=None):
         }
         state["cash"] = round(max(0.0, remaining_cash), 8)
         state["positions"][market_id] = trade
+        open_exposure += cost
         state["trades"].append(trade)
         state["seen_markets"].append(market_id)
         seen.add(market_id)
