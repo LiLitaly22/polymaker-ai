@@ -57,7 +57,7 @@ def _new_state():
     }
 
 
-def load_state(path=None):
+def load_state(path=None, migrate=True):
     path = path or STATE_PATH
     if not os.path.exists(path):
         return _new_state()
@@ -82,7 +82,7 @@ def load_state(path=None):
 
     # Recover only oversized legacy state. The current paper runner intentionally
     # supports a small bounded portfolio; ordinary concurrent positions are valid.
-    if len(state["positions"]) > MAX_OPEN_POSITIONS:
+    if migrate and len(state["positions"]) > MAX_OPEN_POSITIONS:
         from shutil import copy2
         from time import time
 
