@@ -33,6 +33,17 @@ class CalloutFollowerTests(unittest.TestCase):
             }), "source_wallet_unresolved")
             self.assertEqual(state["positions"], {})
 
+    def test_known_wallets_are_available_for_each_reconnected_trade_stream(self):
+        state = follower._new_state()
+        state["wallet_to_caller"] = {
+            "A" * 32: "caller-a",
+            "B" * 32: "caller-b",
+            "not-a-wallet": "caller-c",
+        }
+        instance = follower.PumpFunCalloutFollower(env={})
+        instance._state = state
+        self.assertEqual(instance._known_source_wallets(), ["A" * 32, "B" * 32])
+
     def test_paper_buy_and_sell_only_when_exact_caller_wallet_sells_same_mint(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / "caller.json")
