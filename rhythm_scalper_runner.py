@@ -365,6 +365,16 @@ class PaperRunner:
                 take_profit_net_bps=100.0, stop_loss_net_bps=200.0,
                 cooldown_candles=1, min_movement_score=45.0,
             ),
+            # More aggressive paper-only experiment. It still requires a bullish
+            # 5m chart, rising short EMA, buy pressure and a dip/rebound pattern.
+            "aggressive_probe": replace(
+                cfg, min_liquidity_usd=min(cfg.min_liquidity_usd, 5000.0),
+                min_volume_5m_usd=min(cfg.min_volume_5m_usd, 50.0),
+                min_buy_ratio=min(cfg.min_buy_ratio, 0.35),
+                min_relative_volume=min(cfg.min_relative_volume, 0.50),
+                take_profit_net_bps=75.0, stop_loss_net_bps=200.0,
+                cooldown_candles=0, min_movement_score=20.0,
+            ),
         }
         self.experimental_states = {
             name: ledger.load_strategy_state(name)
@@ -442,11 +452,12 @@ class PaperRunner:
             self.ledger.save_strategy_result(profile, now, profile_state, profile_result)
             LOG.info(
                 "PAPER_ONLY EXPERIMENT profile=%s action=%s reason=%s "
-                "score=%s net_pnl=%s closed_trades=%d",
+                "score=%s net_pnl=%s closed_trades=%d entry_checks=%s",
                 profile, profile_result.get("action"), profile_result.get("reason"),
                 (profile_result.get("movement") or {}).get("score"),
                 (profile_result.get("trade") or {}).get("realized_net_pnl_usd"),
                 len(profile_state.get("trades", [])),
+                profile_result.get("entry_checks"),
             )
         self.last_evaluated_candle = candle_id
         LOG.info(
