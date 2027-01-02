@@ -80,10 +80,9 @@ def load_state(path=None):
         raise ValueError("Pump.fun paper state has invalid collection types")
     state["cash_sol"] = cash
 
-    # Recover legacy paper state created by the former multi-position simulator.
-    # The current strategy is deliberately single-position; old state files can
-    # otherwise remain permanently full with zero cash and reject every new launch.
-    if len(state["positions"]) > 1:
+    # Recover only oversized legacy state. The current paper runner intentionally
+    # supports a small bounded portfolio; ordinary concurrent positions are valid.
+    if len(state["positions"]) > MAX_OPEN_POSITIONS:
         from shutil import copy2
         from time import time
 
