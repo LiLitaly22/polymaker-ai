@@ -19,6 +19,36 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(os.environ["RAYDIUM_LAUNCHLAB_LIVE_ENABLED"], "false")
         pump.assert_called_once()
         established.assert_called_once()
+        self.assertIsNone(worker._PAPER_MONITOR_THREADS["pumpfun"])
+        self.assertIsNone(worker._PAPER_MONITOR_THREADS["established_coin"])
+
+    def test_paper_status_snapshot_is_sanitized_and_reports_paper_ledgers(self):
+        pump_state = {
+            "cash_sol": 0.9,
+            "positions": {"mint-secret": {"mint": "mint-secret"}},
+            "trades": [{"status": "paper_sold", "realized_pnl_sol": 0.02}],
+        }
+        established_state = {
+            "position": {"symbol": "cbBTC", "mint": "hidden-mint", "live": False},
+            "history": [
+                {"mode": "paper", "pnl_lamports": 1234},
+                {"mode": "live", "pnl_lamports": 9999},
+            ],
+        }
+        with patch.object(worker.pumpfun_paper, "load_state", return_value=pump_state), \\
+             patch.object(worker.pumpfun_paper, "paper_summary", return_value={
+                 "cash_sol": 0.9, "open_positions": 1,
+                 "closed_positions": 1, "realized_pnl_sol": 0.02,
+             }), \\
+             patch.object(worker.established_strategy, "_load_state",
+                          return_value=established_state):
+            result = worker.paper_status_snapshot()
+        self.assertEqual(result["pumpfun"]["open_positions"], 1)
+        self.assertEqual(result["established_coin"]["position_mode"], "paper")
+        self.assertEqual(result["established_coin"]["realized_paper_pnl_lamports"], 1234)
+        self.assertNotIn("mint-secret", str(result))
+        self.assertNotIn("hidden-mint", str(result))
+        self.assertFalse(result["live_orders_enabled"])
 
     def test_diagnostic_token_requires_exact_bearer_secret(self):
         self.assertTrue(worker.diagnostic_token_matches("Bearer secret", "secret"))
