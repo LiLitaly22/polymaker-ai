@@ -126,6 +126,9 @@ class WalletMirrorPaperTests(unittest.TestCase):
         self.assertEqual(result["sells"], 1)
         self.assertEqual(len(self.state["open_positions"]), 1)
         self.assertIsNotNone(self.state["open_positions"][0]["source_sell_at"])
+        self.assertGreater(
+            self.state["open_positions"][0]["source_sell_exit_pnl_usd"], 0
+        )
         self.assertEqual(self.state["closed_positions"], [])
 
     def test_due_lot_exits_at_current_token_price_after_30_minutes(self):
