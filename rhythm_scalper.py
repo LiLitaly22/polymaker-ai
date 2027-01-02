@@ -205,4 +205,5 @@ def evaluate_tick(
     }
     return {"action": "BUY", "reason": "dip_rebound_with_confirmed_flow",
             "paper_position": dict(state["position"]), "movement": movement,
+            "entry_checks": entry_checks, "market_checks": market_checks,
             "paper_only": True, "live_order_submitted": False}
