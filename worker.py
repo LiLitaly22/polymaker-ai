@@ -57,6 +57,9 @@ def paper_status_snapshot():
             **pumpfun_paper.paper_summary(pump_state),
             "max_open_positions": pumpfun_paper.MAX_OPEN_POSITIONS,
             "max_hold_seconds": pumpfun_paper.MAX_HOLD_SECONDS,
+            "max_unpriced_seconds": pumpfun_paper.MAX_UNPRICED_SECONDS,
+            "min_market_cap_sol": pumpfun_paper.MIN_MARKET_CAP_SOL,
+            "min_virtual_sol": pumpfun_paper.MIN_VIRTUAL_SOL,
         },
         "established_coin": {
             "position_open": isinstance(established_position, dict),
