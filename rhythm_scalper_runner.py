@@ -375,6 +375,20 @@ class PaperRunner:
                 take_profit_net_bps=75.0, stop_loss_net_bps=200.0,
                 cooldown_candles=0, min_movement_score=20.0,
             ),
+            # Flow-leading paper test: buys strong, liquid bid pressure before
+            # EMA/5m confirmation. Isolated state lets us compare early entries
+            # against the trend-confirmed baseline without changing it.
+            "early_flow_probe": replace(
+                cfg, min_liquidity_usd=min(cfg.min_liquidity_usd, 5000.0),
+                min_volume_5m_usd=max(500.0, min(cfg.min_volume_5m_usd, 500.0)),
+                min_buy_ratio=max(0.65, cfg.min_buy_ratio),
+                min_relative_volume=max(0.80, min(cfg.min_relative_volume, 0.80)),
+                take_profit_net_bps=75.0, stop_loss_net_bps=200.0,
+                cooldown_candles=0, min_movement_score=35.0,
+                require_ema_confirmation=False,
+                require_five_minute_bullish=False,
+                require_dip_rebound=False,
+            ),
         }
         self.experimental_states = {
             name: ledger.load_strategy_state(name)
