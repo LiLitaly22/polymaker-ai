@@ -321,6 +321,25 @@ class PumpFunCalloutFollower:
             save_state(self._state)
         return "paper_sold"
 
+    def _known_source_wallets(self):
+        """Return every caller wallet so subscriptions survive websocket reconnects."""
+        with _LOCK:
+            mapping = self._state.get("wallet_to_caller", {}) if isinstance(self._state, dict) else {}
+            return sorted(wallet for wallet in mapping if _valid_wallet(wallet))
+
+    def _backfill_recent_callouts(self):
+        """Recover the current New feed after Pump.fun reports a stream reset."""
+        page = self._get("/home-feed/new")
+        coins = page.get("coins", [])
+        if not isinstance(coins, list):
+            raise ValueError("unexpected Pump.fun New feed response")
+        outcomes = []
+        for event in coins:
+            if isinstance(event, dict):
+                outcome = self.process_callout(event)
+                outcomes.append(outcome)
+        return outcomes
+
     def _callout_stream(self):
         delay = 2
         while not self._stop.is_set():
@@ -352,6 +371,12 @@ class PumpFunCalloutFollower:
                                         print("PUMP.FUN CALLER PAPER EVENT:", outcome, flush=True)
                                 except Exception as error:
                                     self._status["last_error"] = type(error).__name__
+                            elif event_name == "reset":
+                                try:
+                                    recovered = self._backfill_recent_callouts()
+                                    print("PUMP.FUN CALLER FEED RESET RECOVERY:", len(recovered), "events", flush=True)
+                                except Exception as error:
+                                    self._status["last_error"] = type(error).__name__
                             if event_id:
                                 with _LOCK:
                                     self._state["last_event_id"] = event_id
@@ -374,6 +399,12 @@ class PumpFunCalloutFollower:
         subscribed = set()
         async with websockets.connect(uri, ping_interval=20, ping_timeout=20, close_timeout=10) as ws:
             self._status["wallet_stream_connected"] = True
+            # PumpPortal sessions are deliberately rotated; restore every known
+            # caller subscription on each new connection, not only queued wallets.
+            for wallet in self._known_source_wallets():
+                if wallet not in subscribed:
+                    await ws.send(json.dumps({"method": "subscribeAccountTrade", "keys": [wallet]}))
+                    subscribed.add(wallet)
             connected_at = time.time()
             while not self._stop.is_set() and time.time() - connected_at < 240:
                 while True:
