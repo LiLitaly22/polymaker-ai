@@ -62,8 +62,10 @@ class PolymarketUSScannerTests(unittest.TestCase):
         }])
 
     def test_reports_why_btc_candidates_were_filtered(self):
+        next_window = market()
+        next_window["assetPriceTerms"]["marketType"] = "ASSET_PRICE_MARKET_TYPE_UP_DOWN"
         client = FakeClient([
-            market(),
+            next_window,
             market("eth-window", "eth"),
             market("too-late", "btc", "2026-12-31T12:25:00Z"),
         ])
@@ -77,6 +79,9 @@ class PolymarketUSScannerTests(unittest.TestCase):
         self.assertEqual(diagnostics["tradable_binary_btc_markets"], 1)
         self.assertIn("assetPriceTerms", diagnostics["sample_market_keys"])
         self.assertEqual(diagnostics["sample_question"], "Bitcoin Up or Down?")
+        self.assertEqual(
+            diagnostics["next_btc_updown_window"]["minutes_until_end"], 10.0
+        )
 
     def test_search_finds_btc_market_when_general_pages_are_sports_only(self):
         row = market("bitcoin-up-down", "eth")
