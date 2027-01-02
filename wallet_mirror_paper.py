@@ -3,6 +3,7 @@
 This module never signs, submits, or routes live transactions. Each source-wallet
 buy creates a fixed-dollar paper lot with its own timed exit.
 """
+import asyncio
 import json
 import os
 import re
@@ -12,12 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
+import websockets
 
 BASE_URL = "https://data.solanatracker.io"
 SOL_MINT = "So11111111111111111111111111111111111111112"
 DEFAULT_WALLET = ""
 WALLET_ADDRESS = os.getenv("SOLANA_MIRROR_WALLET_ADDRESS", DEFAULT_WALLET).strip()
 API_KEY = os.getenv("SOLANA_TRACKER_API_KEY", "").strip()
+HELIUS_API_KEY = os.getenv("HELIUS_API_KEY", "").strip()
+HELIUS_WS_URL = f"wss://mainnet.helius-rpc.com/?api-key={HELIUS_API_KEY}" if HELIUS_API_KEY else ""
 BUY_USD = float(os.getenv("SOLANA_MIRROR_PAPER_BUY_USD", "100"))
 HOLD_SECONDS = int(os.getenv("SOLANA_MIRROR_PAPER_HOLD_SECONDS", "1800"))
 POLL_SECONDS = max(3, min(60, int(os.getenv("SOLANA_MIRROR_PAPER_POLL_SECONDS", "5"))))
@@ -30,6 +34,9 @@ EXIT_PRICE_RETRY_SECONDS = max(30, min(1800, int(os.getenv("SOLANA_MIRROR_EXIT_P
 STATE_PATH = Path(os.getenv("SOLANA_MIRROR_PAPER_STATE_PATH", "/data/solana_mirror_5kh_state.json"))
 _STATE_LOCK = threading.RLock()
 _MONITOR_THREAD = None
+_HELIUS_THREAD = None
+_HELIUS_WAKE = threading.Event()
+_HELIUS_STATUS = {"connected": False, "last_event_at": None, "last_error": None}
 _SESSION = requests.Session()
 
 
@@ -195,7 +202,13 @@ def _parse_trade(trade, source_wallet):
         or trade.get("txid") or trade.get("transaction")
     )
     swap_index = trade.get("swapIndex", trade.get("index", 0))
-    trade_id = f"{tx or 'no-tx'}:{swap_index}:{mint}:{side}:{trade.get('timestamp', trade.get('time', ''))}"
+    # Provider timestamps can vary between repeated history reads. Use transaction
+    # signature + swap index as stable identity when available.
+    fallback_time = trade.get("timestamp", trade.get("time", ""))
+    trade_id = (
+        f"{tx}:{swap_index}:{mint}:{side}"
+        if tx else f"no-tx:{swap_index}:{mint}:{side}:{fallback_time}"
+    )
     timestamp = _parse_time(
         trade.get("timestamp") or trade.get("time") or trade.get("blockTime")
     )
@@ -607,23 +620,69 @@ def _monitor_loop():
         flush=True,
     )
     while True:
+        triggered = _HELIUS_WAKE.wait(timeout=POLL_SECONDS)
+        if triggered:
+            _HELIUS_WAKE.clear()
         try:
             result = poll_once(state=state, session=session)
             state["last_error"] = None
             if result.get("seeded") or result.get("buys") or result.get("sells") or result.get("closed"):
-                print("WALLET MIRROR PAPER POLL:", result, flush=True)
+                print("WALLET MIRROR PAPER POLL:", result, "trigger=", "helius" if triggered else "fallback", flush=True)
         except Exception as error:
             state["last_error"] = type(error).__name__
             try:
                 save_state(state)
             except Exception:
                 pass
-            print("WALLET MIRROR PAPER POLL ERROR:", type(error).__name__, flush=True)
+            status = getattr(getattr(error, "response", None), "status_code", None)
+            print(
+                "WALLET MIRROR PAPER POLL ERROR:",
+                type(error).__name__,
+                "http_status=", status,
+                flush=True,
+            )
         time.sleep(POLL_SECONDS)
 
 
+
+async def _helius_ws_session():
+    """Subscribe to the source wallet with free standard Solana logsSubscribe."""
+    async with websockets.connect(
+        HELIUS_WS_URL, ping_interval=30, ping_timeout=20, close_timeout=5,
+        open_timeout=15, max_size=2**20,
+    ) as ws:
+        await ws.send(json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "logsSubscribe",
+            "params": [{"mentions": [WALLET_ADDRESS]}, {"commitment": "processed"}],
+        }))
+        response = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        if "result" not in response:
+            raise RuntimeError("Helius logsSubscribe rejected: " + str(response.get("error", "unknown")))
+        _HELIUS_STATUS.update({"connected": True, "last_error": None})
+        print("HELIUS WALLET STREAM CONNECTED: method=logsSubscribe commitment=processed", flush=True)
+        async for raw in ws:
+            message = json.loads(raw)
+            if message.get("method") == "logsNotification":
+                _HELIUS_STATUS["last_event_at"] = _utc_iso()
+                _HELIUS_WAKE.set()
+
+
+def _helius_listener_loop():
+    """Reconnect with bounded exponential backoff; polling remains as fallback."""
+    delay = 1
+    while True:
+        try:
+            asyncio.run(_helius_ws_session())
+            delay = 1
+        except Exception as error:
+            _HELIUS_STATUS.update({"connected": False, "last_error": type(error).__name__})
+            print("HELIUS WALLET STREAM ERROR:", type(error).__name__, "retry_seconds=", delay, flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, 30)
+
+
 def start_monitor():
-    global _MONITOR_THREAD
+    global _MONITOR_THREAD, _HELIUS_THREAD
     if not WALLET_ADDRESS:
         print("WALLET MIRROR PAPER MONITOR DISABLED: no source wallet configured", flush=True)
         return None
@@ -640,6 +699,13 @@ def start_monitor():
     except Exception as error:
         print("WALLET MIRROR PAPER MONITOR BLOCKED:", type(error).__name__, flush=True)
         return None
+    if HELIUS_API_KEY and (_HELIUS_THREAD is None or not _HELIUS_THREAD.is_alive()):
+        _HELIUS_THREAD = threading.Thread(
+            target=_helius_listener_loop, name="helius-wallet-stream", daemon=True
+        )
+        _HELIUS_THREAD.start()
+    else:
+        print("HELIUS WALLET STREAM DISABLED: HELIUS_API_KEY missing; polling fallback active", flush=True)
     _MONITOR_THREAD = threading.Thread(
         target=_monitor_loop, name="solana-wallet-mirror-paper", daemon=True
     )

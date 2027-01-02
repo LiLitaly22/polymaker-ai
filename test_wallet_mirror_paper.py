@@ -83,6 +83,12 @@ class WalletMirrorPaperTests(unittest.TestCase):
             "wallet": {"owner": "another-owner", "feePayer": WALLET},
         }, WALLET))
 
+
+    def test_trade_identity_is_stable_when_provider_timestamp_changes(self):
+        first = mirror._parse_trade(buy_trade(timestamp=1_900_000_000), WALLET)
+        second = mirror._parse_trade(buy_trade(timestamp=1_900_000_005), WALLET)
+        self.assertEqual(first["id"], second["id"])
+
     def test_first_poll_seeds_history_without_backfilling_old_buys(self):
         session = FakeSession([FakeResponse({"trades": [buy_trade()]})])
         with patch.object(mirror, "API_KEY", "test-key"):
