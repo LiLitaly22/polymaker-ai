@@ -214,7 +214,29 @@ class PumpFunCalloutFollower:
             self._state["wallet_to_caller"] = mapping
             save_state(self._state)
         self._status["qualifying_callers"] = len(eligible)
-        for wallet in mapping:
+        ranked = sorted(
+            eligible.values(),
+            key=lambda item: (
+                item.get("one_point_two_x_percent") or 0,
+                item.get("median_multiple") or 0,
+                item.get("active_callouts_7d") or 0,
+                item.get("tail_volume_usd") or 0,
+            ),
+            reverse=True,
+        )
+        self._status["top_callers"] = [
+            {
+                "username": item.get("username"),
+                "active_callouts_7d": item.get("active_callouts_7d"),
+                "tracked_callouts_30d": item.get("tracked_callouts_30d"),
+                "hit_rate_1_2x_pct": item.get("one_point_two_x_percent"),
+                "median_peak_multiple": item.get("median_multiple"),
+                "average_time_to_peak_ms": item.get("average_time_to_peak_ms"),
+                "tail_unique_buyers_30d": item.get("tail_unique_buyers"),
+                "tail_volume_usd_30d": item.get("tail_volume_usd"),
+            }
+            for item in ranked[:10]
+        ]
         return eligible
 
     def _resolve_callout_wallet(self, caller_id, event):
