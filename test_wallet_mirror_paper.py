@@ -23,6 +23,7 @@ def buy_trade(tx="buy-1", timestamp=1_900_000_000):
         "to": {"mint": TOKEN, "symbol": "POPCAT"},
         "priceUsd": 0.5,
         "volumeUsd": 57.34,
+        "amount": 100.0,
         "platform": "pumpfun",
     }
 
@@ -34,6 +35,7 @@ def sell_trade(tx="sell-1", timestamp=1_900_000_010):
     trade["to"] = {"mint": mirror.SOL_MINT, "symbol": "SOL"}
     trade["priceUsd"] = 0.6
     trade["volumeUsd"] = 75.0
+    trade["amount"] = 25.0
     return trade
 
 
@@ -118,7 +120,7 @@ class WalletMirrorPaperTests(unittest.TestCase):
             self.state["skipped_trades"][-1]["reason"], "insufficient_paper_cash"
         )
 
-    def test_source_sell_is_recorded_but_fixed_30_minute_lot_stays_open(self):
+    def test_source_sell_mirrors_proportional_paper_exit(self):
         self.state["initialized"] = True
         self.state["open_positions"] = [{
             "lot_id": "existing",
@@ -130,6 +132,9 @@ class WalletMirrorPaperTests(unittest.TestCase):
             "entry_fee_usd": 0.3,
             "entry_price_usd": 0.5,
             "tokens": 200.0,
+            "source_remaining_tokens": 100.0,
+            "remaining_cost_usd": 100.3,
+            "realized_pnl_usd": 0.0,
             "last_price_usd": 0.5,
         }]
         session = FakeSession([FakeResponse({"trades": [sell_trade()]})])
@@ -137,10 +142,11 @@ class WalletMirrorPaperTests(unittest.TestCase):
             result = mirror.poll_once(self.state, session, now=self.now)
         self.assertEqual(result["sells"], 1)
         self.assertEqual(len(self.state["open_positions"]), 1)
-        self.assertIsNotNone(self.state["open_positions"][0]["source_sell_at"])
-        self.assertGreater(
-            self.state["open_positions"][0]["source_sell_exit_pnl_usd"], 0
-        )
+        lot = self.state["open_positions"][0]
+        self.assertAlmostEqual(lot["tokens"], 150.0)
+        self.assertAlmostEqual(lot["source_remaining_tokens"], 75.0)
+        self.assertEqual(len(self.state["realized_exits"]), 1)
+        self.assertAlmostEqual(self.state["realized_exits"][0]["sell_fraction_pct"], 25.0)
         self.assertEqual(self.state["closed_positions"], [])
 
     def test_due_lot_exits_at_current_token_price_after_30_minutes(self):
