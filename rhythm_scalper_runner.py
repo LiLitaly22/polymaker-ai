@@ -381,7 +381,7 @@ class PaperRunner:
             "early_flow_probe": replace(
                 cfg, min_liquidity_usd=min(cfg.min_liquidity_usd, 5000.0),
                 min_volume_5m_usd=max(500.0, min(cfg.min_volume_5m_usd, 500.0)),
-                min_buy_ratio=max(0.65, cfg.min_buy_ratio),
+                min_buy_ratio=max(0.55, cfg.min_buy_ratio),
                 min_relative_volume=max(0.80, min(cfg.min_relative_volume, 0.80)),
                 take_profit_net_bps=75.0, stop_loss_net_bps=200.0,
                 cooldown_candles=0, min_movement_score=35.0,
