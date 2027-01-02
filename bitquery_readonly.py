@@ -11,7 +11,7 @@ ENDPOINT = os.environ.get(
 ).strip()
 QUERY = """
 query PolyMakerBitqueryHealth {
-  Solana {
+  Solana(dataset: realtime) {
     DEXTrades(
       limit: {count: 1}
       orderBy: {descending: Block_Time}
@@ -63,7 +63,19 @@ def query_latest_solana_trade(timeout=15):
             "checked_at": int(time.time()),
         }
     except HTTPError as error:
-        return {"configured": True, "ok": False, "error": "http_" + str(error.code)}
+        try:
+            detail = error.read().decode("utf-8", errors="replace").lower()
+        except Exception:
+            detail = ""
+        if "access restricted" in detail and "realtime" in detail:
+            reason = "plan_dataset_restriction"
+        elif "unauthorized" in detail or "invalid token" in detail or "expired token" in detail:
+            reason = "token_invalid_or_expired"
+        elif "points limit" in detail or "usage quota" in detail:
+            reason = "points_quota_exhausted"
+        else:
+            reason = "http_" + str(error.code)
+        return {"configured": True, "ok": False, "error": reason}
     except (URLError, TimeoutError):
         return {"configured": True, "ok": False, "error": "network_error"}
     except (ValueError, TypeError, KeyError):
