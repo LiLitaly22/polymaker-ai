@@ -106,12 +106,23 @@ def _quote(input_mint: str, output_mint: str, amount: int):
         )
         _LAST_REQUEST = time.monotonic()
         if response.status_code == 429:
-            retry_after = response.headers.get("Retry-After", "")
+            # Jupiter's reset header is an absolute Unix timestamp. Prefer it
+            # over Retry-After so we resume only when the shared sliding-window
+            # bucket actually releases a request slot.
+            reset_at = response.headers.get("x-ratelimit-reset", "")
+            cooldown = None
             try:
-                cooldown = float(retry_after)
+                if reset_at:
+                    cooldown = max(0.0, float(reset_at) - time.time())
             except (TypeError, ValueError):
-                cooldown = 15.0
-            _RATE_LIMIT_UNTIL = time.monotonic() + max(30.0, min(cooldown, 60.0))
+                cooldown = None
+            if cooldown is None:
+                retry_after = response.headers.get("Retry-After", "")
+                try:
+                    cooldown = max(0.0, float(retry_after))
+                except (TypeError, ValueError):
+                    cooldown = 15.0
+            _RATE_LIMIT_UNTIL = time.monotonic() + max(30.0, cooldown)
         response.raise_for_status()
     payload = response.json()
     if (not isinstance(payload, dict) or payload.get("errorCode")
