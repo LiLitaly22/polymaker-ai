@@ -169,6 +169,7 @@ def discover_btc_markets(
     btc_asset_count = 0
     btc_window_count = 0
     btc_candidate_samples = []
+    next_btc_updown = None
     for market in markets:
         if not isinstance(market, dict):
             continue
@@ -192,6 +193,11 @@ def discover_btc_markets(
             terms.get("windowEnd") if isinstance(terms, dict) else None
         ) or market.get("endDate")
         end_time = _parse_time(end_value)
+        market_type = terms.get("marketType") if isinstance(terms, dict) else None
+        if (end_time is not None and end_time > now
+                and market_type == "ASSET_PRICE_MARKET_TYPE_UP_DOWN"):
+            if next_btc_updown is None or end_time < next_btc_updown[0]:
+                next_btc_updown = (end_time, market)
         if end_time is None or not now < end_time <= cutoff:
             continue
         btc_window_count += 1
@@ -243,6 +249,17 @@ def discover_btc_markets(
                 }
                 for item in btc_candidate_samples
             ],
+            "next_btc_updown_window": (
+                {
+                    "slug": next_btc_updown[1].get("slug"),
+                    "question": next_btc_updown[1].get("question") or next_btc_updown[1].get("title"),
+                    "window_end": next_btc_updown[0].isoformat(),
+                    "minutes_until_end": round(
+                        (next_btc_updown[0] - now).total_seconds() / 60, 2
+                    ),
+                }
+                if next_btc_updown is not None else None
+            ),
         })
     return found
 
