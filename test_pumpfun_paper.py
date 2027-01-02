@@ -34,10 +34,15 @@ class PumpFunPaperTests(unittest.TestCase):
         }, self.state)
         self.assertEqual(wrong, "hold")
         self.assertIn("mint-1", self.state["positions"])
-        sold = pump.process_event({
+        creator_sell = pump.process_event({
             "txType": "sell", "mint": "mint-1",
             "traderPublicKey": "dev-1", "marketCapSol": 25,
         }, self.state)
+        self.assertEqual(creator_sell, "hold")
+        self.assertIn("mint-1", self.state["positions"])
+
+        entry = self.state["positions"]["mint-1"]["entry_price_sol"]
+        sold = pump.process_market_price(self.state, "mint-1", entry * 1.5)
         self.assertEqual(sold, "paper_sold")
         self.assertNotIn("mint-1", self.state["positions"])
         self.assertEqual(len(self.state["trades"]), 2)
@@ -286,12 +291,16 @@ class PumpFunPaperTests(unittest.TestCase):
             "traderPublicKey": "dev-1", "marketCapSol": 20,
             "vSolInBondingCurve": 30,
         }, self.state)
-        result = pump.process_event({
+        event_result = pump.process_event({
             "txType": "buy", "mint": "mint-tp",
             "traderPublicKey": "buyer-2", "marketCapSol": 30,
         }, self.state)
-        self.assertEqual(result, "hold")
+        self.assertEqual(event_result, "hold")
         self.assertIn("mint-tp", self.state["positions"])
+
+        entry = self.state["positions"]["mint-tp"]["entry_price_sol"]
+        result = pump.process_market_price(self.state, "mint-tp", entry * 1.5)
+        self.assertEqual(result, "paper_sold")
         closed = self.state["trades"][-1]
         self.assertEqual(closed["exit_reason"], "take_profit_50_percent")
         self.assertGreater(closed["realized_pnl_sol"], 0)
