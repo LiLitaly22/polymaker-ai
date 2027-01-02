@@ -53,9 +53,14 @@ FLOW_MIN_LIQUIDITY_USD = 100_000
 FLOW_MIN_M5_TRADES = 5
 FLOW_DOMINANCE_RATIO = 0.60
 
-# cbBTC is the permanent fallback. SOL is only the Solana quote and fee asset.
+# Static paper candidates keep the experiment running if external discovery fails.
+# These are established, non-Pump.fun assets with verified liquidity and no
+# active mint/freeze authority reported by the connected token-risk data source.
+# Live execution remains separately allowlisted and disabled by the worker.
 ESTABLISHED_COINS = (
     {"symbol": "cbBTC", "mint": "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"},
+    {"symbol": "KMNO", "mint": "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS"},
+    {"symbol": "POPCAT", "mint": "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr"},
 )
 
 _SESSION = requests.Session()
