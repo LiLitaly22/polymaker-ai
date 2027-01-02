@@ -18,8 +18,7 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 DEFAULT_WALLET = ""
 WALLET_ADDRESS = os.getenv("SOLANA_MIRROR_WALLET_ADDRESS", DEFAULT_WALLET).strip()
 API_KEY = os.getenv("SOLANA_TRACKER_API_KEY", "").strip()
-BUY_USD = float(os.getenv("SOLANA_MIRROR_PAPER_BUY_USD", "100"))
-HOLD_SECONDS = int(os.getenv("SOLANA_MIRROR_PAPER_HOLD_SECONDS", "1800"))
+BUY_USD = float(os.getenv("SOLANA_MIRROR_PAPER_BUY_USD", "5"))
 POLL_SECONDS = max(3, min(60, int(os.getenv("SOLANA_MIRROR_PAPER_POLL_SECONDS", "5"))))
 MAX_OPEN_POSITIONS = max(1, min(250, int(os.getenv("SOLANA_MIRROR_PAPER_MAX_OPEN", "50"))))
 STARTING_CASH_USD = max(100.0, float(os.getenv("SOLANA_MIRROR_PAPER_STARTING_CASH_USD", "10000")))
@@ -290,8 +289,6 @@ def _open_paper_lot(state, trade, now):
         "source_price_usd": trade["price_usd"],
         "entry_price_source": "source_wallet_trade_price",
         "opened_at": _utc_iso(now),
-        "exit_at": _utc_iso(now.timestamp() + HOLD_SECONDS),
-        "hold_seconds": HOLD_SECONDS,
         "paper_buy_usd": budget,
         "entry_fee_usd": entry_fee,
         "entry_price_usd": entry_price,
@@ -480,7 +477,7 @@ def poll_once(state=None, session=None, now=None):
         state["last_poll_at"] = _utc_iso(now)
         if parsed:
             state["last_trade_at"] = parsed[-1]["timestamp"]
-        closed = _close_due_positions(state, session, now)
+        closed = []
         save_state(state)
         print(
             "WALLET MIRROR BASELINE SEEDED:",
@@ -524,7 +521,6 @@ def poll_once(state=None, session=None, now=None):
                 "symbol=", lot["symbol"],
                 "paper_usd=", round(lot["paper_buy_usd"], 2),
                 "source_buy_usd=", round(lot["source_buy_usd"], 2),
-                "hold_seconds=", HOLD_SECONDS,
                 "mint=", lot["mint"],
                 flush=True,
             )
@@ -543,7 +539,7 @@ def poll_once(state=None, session=None, now=None):
     state["seen_trade_ids"] = seen_ids[-2000:]
     state["skipped_trades"] = state.get("skipped_trades", [])[-1000:]
     state["last_poll_at"] = _utc_iso(now)
-    closed = _close_due_positions(state, session, now)
+    closed = []
     if closed:
         print(
             "WALLET MIRROR PAPER EXITS:",
@@ -570,7 +566,6 @@ def paper_summary(state=None):
         "paper_buy_usd": BUY_USD,
         "starting_cash_usd": _number(state.get("starting_cash_usd"), STARTING_CASH_USD),
         "max_open_positions": MAX_OPEN_POSITIONS,
-        "hold_seconds": HOLD_SECONDS,
         "poll_seconds": POLL_SECONDS,
         "open_positions": len(open_positions),
         "closed_positions": len(closed),
@@ -600,7 +595,6 @@ def _monitor_loop():
     print(
         "WALLET MIRROR PAPER MONITOR STARTED:",
         "paper_buy_usd=", BUY_USD,
-        "hold_seconds=", HOLD_SECONDS,
         "poll_seconds=", POLL_SECONDS,
         "wallet_configured=true",
         "live_execution=false",
