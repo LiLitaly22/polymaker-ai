@@ -52,6 +52,7 @@ class WorkerTests(unittest.TestCase):
         self.assertNotIn("hidden-mint", str(result))
         self.assertFalse(result["live_orders_enabled"])
         self.assertEqual(result["paper_execution_mode"], "simulation_only")
+        self.assertFalse(result["monitors"]["pumpfun_price_poller"])
 
     def test_diagnostic_token_requires_exact_bearer_secret(self):
         self.assertTrue(worker.diagnostic_token_matches("Bearer secret", "secret"))
