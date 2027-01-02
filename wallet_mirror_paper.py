@@ -1,7 +1,7 @@
 """Paper-only mirror of one public Solana wallet using Solana Tracker trades.
 
 This module never signs, submits, or routes live transactions. Each source-wallet
-buy creates a fixed-dollar paper lot with its own timed exit.
+buy creates a fixed-dollar paper lot; source-wallet sells control all exits.
 """
 import json
 import os
@@ -291,7 +291,7 @@ def _open_paper_lot(state, trade, now):
         "entry_price_source": "source_wallet_trade_price",
         "opened_at": _utc_iso(now),
         "exit_at": _utc_iso(now.timestamp() + HOLD_SECONDS),
-        "hold_seconds": HOLD_SECONDS,
+        "hold_seconds": None,
         "paper_buy_usd": budget,
         "entry_fee_usd": entry_fee,
         "entry_price_usd": entry_price,
@@ -406,56 +406,13 @@ def _record_source_sell(state, trade):
 
 
 def _close_due_positions(state, session, now):
-    remaining = []
-    closed_now = []
-    for lot in state.get("open_positions", []):
-        exit_at = _parse_time(lot.get("exit_at"))
-        if now < exit_at:
-            remaining.append(lot)
-            continue
-        try:
-            current_price = fetch_token_price_usd(lot["mint"], session=session)
-        except Exception as error:
-            current_price = None
-            lot["last_price_error"] = type(error).__name__
-        if current_price is None:
-            overdue = (now - exit_at).total_seconds()
-            if overdue < EXIT_PRICE_RETRY_SECONDS:
-                lot["exit_pending"] = True
-                remaining.append(lot)
-                continue
-            current_price = _number(lot.get("last_price_usd"), lot["entry_price_usd"])
-            exit_source = "last_known_price_fallback"
-        else:
-            lot["last_price_usd"] = current_price
-            exit_source = "solana_tracker_token_price"
+    """Copy mode exits only when the tracked source wallet sells.
 
-        exit_price = current_price * (1 - SLIPPAGE_BPS / 10000.0)
-        gross_proceeds = lot["tokens"] * exit_price
-        exit_fee = gross_proceeds * FEE_BPS / 10000.0
-        net_proceeds = gross_proceeds - exit_fee
-        total_cost = lot["paper_buy_usd"] + lot["entry_fee_usd"]
-        pnl = net_proceeds - total_cost
-        closed = dict(lot)
-        closed.update({
-            "closed_at": _utc_iso(now),
-            "exit_price_usd": exit_price,
-            "exit_price_source": exit_source,
-            "gross_proceeds_usd": gross_proceeds,
-            "exit_fee_usd": exit_fee,
-            "net_proceeds_usd": net_proceeds,
-            "total_cost_usd": total_cost,
-            "pnl_usd": pnl,
-            "return_pct": (pnl / total_cost * 100) if total_cost else 0.0,
-            "exit_reason": "fixed_30m_time_exit",
-            "actual_hold_seconds": max(0.0, (now - _parse_time(lot["opened_at"])).total_seconds()),
-        })
-        state["cash_usd"] = _number(state.get("cash_usd"), 10000.0) + net_proceeds
-        state.setdefault("closed_positions", []).append(closed)
-        closed_now.append(closed)
-    state["open_positions"] = remaining
-    state["closed_positions"] = state.get("closed_positions", [])[-5000:]
-    return closed_now
+    Do not close positions by age or by a generic price rule. Keeping this
+    compatibility function as a no-op prevents legacy callers from applying
+    the old 30-minute exit to copy positions.
+    """
+    return []
 
 
 def poll_once(state=None, session=None, now=None):
@@ -524,7 +481,7 @@ def poll_once(state=None, session=None, now=None):
                 "symbol=", lot["symbol"],
                 "paper_usd=", round(lot["paper_buy_usd"], 2),
                 "source_buy_usd=", round(lot["source_buy_usd"], 2),
-                "hold_seconds=", HOLD_SECONDS,
+                "exit_policy=source_wallet_sells_only",
                 "mint=", lot["mint"],
                 flush=True,
             )
