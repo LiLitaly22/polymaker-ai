@@ -69,6 +69,30 @@ class PumpFunPaperTests(unittest.TestCase):
             self.assertEqual(loaded["cash_sol"], 1.0)
             self.assertEqual(loaded["positions"], {})
 
+    def test_price_preflight_rejects_launch_without_helius_curve_quote(self):
+        with patch.object(pump, "REQUIRE_PRICE_PREFLIGHT", True), \
+             patch.object(pump, "solana_bonding_curve_price", return_value=None):
+            result = pump.process_event({
+                "txType": "create", "mint": "mint-no-curve",
+                "traderPublicKey": "dev-no-curve", "marketCapSol": 20,
+                "vSolInBondingCurve": 30,
+            }, self.state)
+        self.assertEqual(result, "rejected_no_verified_curve_price")
+        self.assertNotIn("mint-no-curve", self.state["positions"])
+
+    def test_price_preflight_uses_verified_helius_curve_quote(self):
+        with patch.object(pump, "REQUIRE_PRICE_PREFLIGHT", True), \
+             patch.object(pump, "solana_bonding_curve_price", return_value=0.00000001):
+            result = pump.process_event({
+                "txType": "create", "mint": "mint-with-curve",
+                "traderPublicKey": "dev-with-curve", "marketCapSol": 20,
+                "vSolInBondingCurve": 30,
+            }, self.state)
+        self.assertEqual(result, "paper_bought")
+        position = self.state["positions"]["mint-with-curve"]
+        self.assertEqual(position["entry_price_sol"], 0.00000001)
+        self.assertEqual(position["entry_price_source"], "helius_solana_rpc_curve")
+
     def test_rejects_low_market_cap_launches(self):
         result = pump.process_event({
             "txType": "create", "mint": "mint-too-small",
