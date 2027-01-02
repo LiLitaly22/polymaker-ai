@@ -571,7 +571,7 @@ async def run_forever():
                         if isinstance(message, str):
                             print("PUMP.FUN SERVER MESSAGE:", message[:200], flush=True)
                         continue
-                    caller_result = pumpfun_callout_follower._MONITOR.process_source_trade(event) if pumpfun_callout_follower._MONITOR is not None else "ignored"
+                    caller_result = pumpfun_callout_follower.process_source_trade(event)
                     if caller_result == "paper_sold":
                         print("PUMP.FUN CALLER FOLLOWER PAPER SELL: exact caller wallet sold", "mint=", event.get("mint"), flush=True)
                     with _STATE_LOCK:
