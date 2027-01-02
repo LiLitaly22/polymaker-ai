@@ -462,6 +462,10 @@ def source_wallets_to_watch():
     return _MONITOR.source_wallets_to_watch() if _MONITOR is not None else []
 
 
+def process_source_trade(event):
+    return _MONITOR.process_source_trade(event) if _MONITOR is not None else "ignored"
+
+
 def set_wallet_stream_connected(connected):
     if _MONITOR is not None:
         _MONITOR.set_wallet_stream_connected(connected)
