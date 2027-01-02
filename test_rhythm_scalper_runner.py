@@ -150,6 +150,13 @@ class RhythmScalperRunnerTests(unittest.TestCase):
         self.assertEqual(profile.min_relative_volume, 0.80)
         self.assertEqual(profile.min_movement_score, 45.0)
         self.assertEqual(profile.max_trade_usd, 3.0)
+        aggressive = runner.experimental_profiles["aggressive_probe"]
+        self.assertEqual(aggressive.min_liquidity_usd, 5000.0)
+        self.assertEqual(aggressive.min_volume_5m_usd, 50.0)
+        self.assertEqual(aggressive.min_buy_ratio, 0.35)
+        self.assertEqual(aggressive.min_relative_volume, 0.50)
+        self.assertEqual(aggressive.min_movement_score, 20.0)
+        self.assertEqual(aggressive.max_trade_usd, 3.0)
         self.assertEqual(runner.cfg.min_liquidity_usd, 10000.0)
         self.assertEqual(runner.cfg.min_volume_5m_usd, 1000.0)
 
