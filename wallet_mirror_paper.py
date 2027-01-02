@@ -538,7 +538,13 @@ def _monitor_loop():
                 save_state(state)
             except Exception:
                 pass
-            print("WALLET MIRROR PAPER POLL ERROR:", type(error).__name__, flush=True)
+            status = getattr(getattr(error, "response", None), "status_code", None)
+            print(
+                "WALLET MIRROR PAPER POLL ERROR:",
+                type(error).__name__,
+                "http_status=", status,
+                flush=True,
+            )
         time.sleep(POLL_SECONDS)
 
 
