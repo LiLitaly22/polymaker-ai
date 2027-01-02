@@ -229,7 +229,10 @@ def fetch_wallet_trades(wallet=None, session=None):
         return payload
     if not isinstance(payload, dict):
         return []
-    return payload.get("trades") or payload.get("data") or payload.get("result") or []
+    trades = payload.get("trades") or payload.get("data") or payload.get("result") or []
+    if isinstance(trades, dict):
+        trades = trades.get("trades") or trades.get("items") or trades.get("data") or []
+    return trades if isinstance(trades, list) else []
 
 
 def fetch_token_price_usd(mint, session=None):
@@ -276,6 +279,7 @@ def _open_paper_lot(state, trade, now):
         "source_platform": trade.get("platform"),
         "source_buy_usd": trade["volume_usd"],
         "source_price_usd": trade["price_usd"],
+        "entry_price_source": "source_wallet_trade_price",
         "opened_at": _utc_iso(now),
         "exit_at": _utc_iso(now.timestamp() + HOLD_SECONDS),
         "hold_seconds": HOLD_SECONDS,
