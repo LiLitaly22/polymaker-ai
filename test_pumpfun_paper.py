@@ -68,6 +68,95 @@ class PumpFunPaperTests(unittest.TestCase):
             self.assertEqual(loaded["cash_sol"], 1.0)
             self.assertEqual(loaded["positions"], {})
 
+    def test_allows_three_concurrent_paper_positions(self):
+        for index in range(3):
+            result = pump.process_event({
+                "txType": "create", "mint": f"mint-{index}",
+                "traderPublicKey": f"dev-{index}", "marketCapSol": 20,
+                "vSolInBondingCurve": 30,
+            }, self.state)
+            self.assertEqual(result, "paper_bought")
+        self.assertEqual(len(self.state["positions"]), 3)
+        self.assertEqual(
+            pump.process_event({
+                "txType": "create", "mint": "mint-overflow",
+                "traderPublicKey": "dev-overflow", "marketCapSol": 20,
+                "vSolInBondingCurve": 30,
+            }, self.state),
+            "slot_busy",
+        )
+
+    def test_public_price_poll_take_profit_closes_position(self):
+        pump.process_event({
+            "txType": "create", "mint": "mint-price",
+            "traderPublicKey": "dev-price", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        position = self.state["positions"]["mint-price"]
+        result = pump.process_market_price(
+            self.state, "mint-price", position["entry_price_sol"] * 1.51
+        )
+        self.assertEqual(result, "paper_sold")
+        self.assertEqual(self.state["trades"][-1]["exit_reason"], "take_profit_50_percent")
+
+    def test_public_price_poll_stop_loss_closes_position(self):
+        pump.process_event({
+            "txType": "create", "mint": "mint-stop",
+            "traderPublicKey": "dev-stop", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        position = self.state["positions"]["mint-stop"]
+        result = pump.process_market_price(
+            self.state, "mint-stop", position["entry_price_sol"] * 0.79
+        )
+        self.assertEqual(result, "paper_sold")
+        self.assertEqual(self.state["trades"][-1]["exit_reason"], "stop_loss_20_percent")
+
+    def test_public_price_poll_time_exit_closes_after_30_minutes(self):
+        from datetime import datetime, timedelta, timezone
+        pump.process_event({
+            "txType": "create", "mint": "mint-time",
+            "traderPublicKey": "dev-time", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        position = self.state["positions"]["mint-time"]
+        now = datetime.now(timezone.utc) + timedelta(seconds=pump.MAX_HOLD_SECONDS + 1)
+        result = pump.process_market_price(
+            self.state, "mint-time", position["entry_price_sol"] * 1.02, now=now
+        )
+        self.assertEqual(result, "paper_sold")
+        self.assertEqual(self.state["trades"][-1]["exit_reason"], "time_exit_30m")
+
+    def test_public_price_poll_uses_verified_sol_quote_and_deepest_pool(self):
+        pump.process_event({
+            "txType": "create", "mint": "mint-poll",
+            "traderPublicKey": "dev-poll", "marketCapSol": 20,
+            "vSolInBondingCurve": 30,
+        }, self.state)
+        entry = self.state["positions"]["mint-poll"]["entry_price_sol"]
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return [
+                    {"chainId": "solana", "baseToken": {"address": "mint-poll"},
+                     "quoteToken": {"address": pump.SOL_MINT}, "priceNative": str(entry * 1.51),
+                     "liquidity": {"usd": 1000}},
+                    {"chainId": "solana", "baseToken": {"address": "mint-poll"},
+                     "quoteToken": {"address": pump.SOL_MINT}, "priceNative": str(entry * 1.52),
+                     "liquidity": {"usd": 2000}},
+                    {"chainId": "solana", "baseToken": {"address": "mint-poll"},
+                     "quoteToken": {"address": "not-sol"}, "priceNative": str(entry * 2),
+                     "liquidity": {"usd": 999999}},
+                ]
+        class Session:
+            def get(self, url, timeout):
+                self.url = url
+                return Response()
+        result = pump.poll_open_positions_once(self.state, Session())
+        self.assertEqual(result["mint-poll"], "paper_sold")
+        self.assertEqual(self.state["trades"][-1]["exit_reason"], "take_profit_50_percent")
+
     def test_recovers_legacy_multi_position_state_and_archives_it(self):
         with tempfile.TemporaryDirectory() as directory:
             path = str(Path(directory) / "paper.json")
