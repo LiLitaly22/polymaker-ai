@@ -123,10 +123,10 @@ class PumpFunCalloutFollower:
             return payload
         raise RuntimeError("Pump.fun API retry limit reached")
 
-    def _leaderboard(self):
+    def _leaderboard(self, period="1m"):
         callers, cursor, generated = {}, None, None
         for _ in range(100):
-            params = {"period": "1m", "sort": "totalCallouts", "limit": 100}
+            params = {"period": period, "sort": "totalCallouts", "limit": 100}
             if cursor:
                 params["cursor"] = cursor
             page = self._get("/callout-leaderboard", params)
@@ -142,8 +142,8 @@ class PumpFunCalloutFollower:
                 break
         return callers
 
-    def _caller_stats(self, user_id):
-        return self._get("/users/" + user_id + "/callout-stats")
+    def _caller_stats(self, wallet_address):
+        return self._get("/users/" + wallet_address + "/callout-stats")
 
     def _caller_callouts(self, user_id):
         rows, token = [], None
@@ -161,15 +161,29 @@ class PumpFunCalloutFollower:
         return rows
 
     def refresh_callers_once(self):
-        board = self._leaderboard()
+        # Use the 7-day board to ensure a caller is still active, then the
+        # 30-day board for a meaningful repeatability sample.
+        active_board = self._leaderboard(period="1w")
+        board = self._leaderboard(period="1m")
+        active_counts = {
+            user_id: row.get("totalCallouts")
+            for user_id, row in active_board.items()
+            if isinstance(row.get("totalCallouts"), (int, float))
+        }
         eligible = {}
         for user_id, row in board.items():
+            active_callouts = active_counts.get(user_id, 0)
+            if active_callouts < 5:
+                continue
             if ((row.get("totalCallouts") or 0) < MIN_CALLOUTS
                     or (row.get("calloutsWithMultiple") or 0) < MIN_CALLOUTS
                     or (row.get("onePointTwoXPercent") or 0) < MIN_12X_RATE
                     or (row.get("medianMultiple") or 0) < MIN_MEDIAN_MULTIPLE):
                 continue
-            stats = self._caller_stats(user_id)
+            wallet_address = row.get("walletAddress")
+            if not _valid_wallet(wallet_address):
+                continue
+            stats = self._caller_stats(wallet_address)
             if not qualifies(row, stats):
                 continue
             callouts = self._caller_callouts(user_id)
@@ -180,10 +194,12 @@ class PumpFunCalloutFollower:
                     wallets.add(wallet)
             eligible[user_id] = {
                 "user_id": user_id, "username": row.get("username"),
-                "total_callouts": row.get("totalCallouts"),
-                "tracked_callouts": row.get("calloutsWithMultiple"),
+                "active_callouts_7d": active_callouts,
+                "total_callouts_30d": row.get("totalCallouts"),
+                "tracked_callouts_30d": row.get("calloutsWithMultiple"),
                 "one_point_two_x_percent": row.get("onePointTwoXPercent"),
                 "median_multiple": row.get("medianMultiple"),
+                "average_time_to_peak_ms": row.get("averageTimeToPeakMs"),
                 "tail_unique_buyers": (stats.get("monthly") or {}).get("tailUniqueBuyers"),
                 "tail_volume_usd": (stats.get("monthly") or {}).get("tailVolumeUsd"),
                 "wallets": sorted(wallets),
