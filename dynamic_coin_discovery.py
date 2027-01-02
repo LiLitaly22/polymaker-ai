@@ -122,10 +122,12 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
         source_errors.append(exc)
 
     if not mints:
-        if source_errors:
-            raise requests.RequestException("All Solana discovery sources failed")
+        # Cache the empty result after provider failure. Static paper candidates
+        # remain available, and this cooldown prevents hammering failing APIs.
         _CACHE = []
         _CACHE_AT = now
+        if source_errors:
+            raise requests.RequestException("All Solana discovery sources failed")
         return []
 
     best: dict[str, dict[str, Any]] = {}
@@ -176,6 +178,9 @@ def discover_candidates(now: float | None = None) -> list[dict[str, Any]]:
                 best[mint] = candidate
 
     if not best and source_errors:
+        # Preserve the static fallback and pause dynamic retries for one cache TTL.
+        _CACHE = []
+        _CACHE_AT = now
         raise requests.RequestException("Solana pair verification failed")
     ranked = sorted(
         best.values(),
