@@ -110,12 +110,20 @@ class PumpFunCalloutFollower:
         return {"Authorization": "Bearer " + key, "Accept": "application/json"}
 
     def _get(self, path, params=None):
-        response = self.session.get(API + path, params=params, headers=self._headers(), timeout=20)
-        response.raise_for_status()
-        payload = response.json()
-        if not isinstance(payload, dict):
-            raise ValueError("unexpected Pump.fun API response")
-        return payload
+        for attempt in range(5):
+            response = self.session.get(API + path, params=params, headers=self._headers(), timeout=20)
+            if response.status_code == 429 or response.status_code >= 500:
+                if attempt == 4:
+                    response.raise_for_status()
+                wait = float(response.headers.get("Retry-After", "2"))
+                time.sleep(max(1.0, min(wait, 30.0)))
+                continue
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict):
+                raise ValueError("unexpected Pump.fun API response")
+            return payload
+        raise RuntimeError("Pump.fun API retry limit reached")
 
     def _leaderboard(self):
         callers, cursor, generated = {}, None, None
@@ -141,7 +149,7 @@ class PumpFunCalloutFollower:
 
     def _caller_callouts(self, user_id):
         rows, token = [], None
-        for _ in range(20):
+        for _ in range(3):
             params = {"sortBy": "TIMESTAMP", "sortOrder": "DESC", "limit": 100}
             if token:
                 params["pageToken"] = token
