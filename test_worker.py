@@ -35,13 +35,15 @@ class WorkerTests(unittest.TestCase):
                 {"mode": "live", "pnl_lamports": 9999},
             ],
         }
-        with patch.object(worker.pumpfun_paper, "load_state", return_value=pump_state), \\
-             patch.object(worker.pumpfun_paper, "paper_summary", return_value={
-                 "cash_sol": 0.9, "open_positions": 1,
-                 "closed_positions": 1, "realized_pnl_sol": 0.02,
-             }), \\
-             patch.object(worker.established_strategy, "_load_state",
-                          return_value=established_state):
+        with (
+            patch.object(worker.pumpfun_paper, "load_state", return_value=pump_state),
+            patch.object(worker.pumpfun_paper, "paper_summary", return_value={
+                "cash_sol": 0.9, "open_positions": 1,
+                "closed_positions": 1, "realized_pnl_sol": 0.02,
+            }),
+            patch.object(worker.established_strategy, "_load_state",
+                         return_value=established_state),
+        ):
             result = worker.paper_status_snapshot()
         self.assertEqual(result["pumpfun"]["open_positions"], 1)
         self.assertEqual(result["established_coin"]["position_mode"], "paper")
