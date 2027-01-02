@@ -7,6 +7,8 @@ published approximate 10 requests/minute limit.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import asyncio
 import json
 import logging
@@ -74,6 +76,14 @@ class Ledger:
         self.db.execute("""CREATE TABLE IF NOT EXISTS state (
             id INTEGER PRIMARY KEY CHECK(id=1), state_json TEXT NOT NULL
         )""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS strategy_lab_states (
+            profile TEXT PRIMARY KEY, state_json TEXT NOT NULL
+        )""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS strategy_lab_decisions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL,
+            profile TEXT NOT NULL, action TEXT NOT NULL, reason TEXT NOT NULL,
+            result_json TEXT NOT NULL
+        )""")
         self.db.commit()
 
     def load_state(self) -> dict[str, Any]:
@@ -88,6 +98,32 @@ class Ledger:
     def save_state(self, state: dict[str, Any]) -> None:
         self.db.execute("INSERT OR REPLACE INTO state(id,state_json) VALUES(1,?)",
                         (json.dumps(state, separators=(",", ":")),))
+        self.db.commit()
+
+    def load_strategy_state(self, profile: str) -> dict[str, Any]:
+        row = self.db.execute(
+            "SELECT state_json FROM strategy_lab_states WHERE profile=?", (profile,)
+        ).fetchone()
+        if not row:
+            return new_state()
+        state = json.loads(row[0])
+        if state.get("mint") != DESIGNATED_MINT:
+            raise RuntimeError(f"Strategy lab mint mismatch for {profile}; refusing to run")
+        return state
+
+    def save_strategy_result(self, profile: str, at: float,
+                             state: dict[str, Any], result: dict[str, Any]) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO strategy_lab_states(profile,state_json) VALUES(?,?)",
+            (profile, json.dumps(state, separators=(",", ":"))),
+        )
+        self.db.execute(
+            "INSERT INTO strategy_lab_decisions(at,profile,action,reason,result_json) "
+            "VALUES(?,?,?,?,?)",
+            (at, profile, result.get("action", "HOLD"),
+             result.get("reason", "unknown"),
+             json.dumps(result, separators=(",", ":"), default=str)),
+        )
         self.db.commit()
 
     def upsert_candles(self, timeframe: int, rows: Iterable[dict[str, float]]) -> int:
@@ -302,6 +338,28 @@ class PaperRunner:
         self.ledger = ledger
         self.cfg = cfg
         self.state = ledger.load_state()
+        self.experimental_profiles = {
+            "lower_activity_gates": replace(
+                cfg, min_liquidity_usd=min(cfg.min_liquidity_usd, 5000.0),
+                min_volume_5m_usd=min(cfg.min_volume_5m_usd, 250.0),
+                min_buy_ratio=min(cfg.min_buy_ratio, 0.50),
+                min_relative_volume=min(cfg.min_relative_volume, 1.0),
+            ),
+            "faster_exit": replace(
+                cfg, take_profit_net_bps=50.0, stop_loss_net_bps=100.0,
+                cooldown_candles=1,
+            ),
+            "earlier_momentum": replace(
+                cfg, min_buy_ratio=min(cfg.min_buy_ratio, 0.50),
+                min_relative_volume=min(cfg.min_relative_volume, 1.0),
+                take_profit_net_bps=75.0, stop_loss_net_bps=150.0,
+                cooldown_candles=1, min_movement_score=55.0,
+            ),
+        }
+        self.experimental_states = {
+            name: ledger.load_strategy_state(name)
+            for name in self.experimental_profiles
+        }
         self.market = market or MarketSnapshot()
         self.candle_feed = candle_feed or HistoricalCandleFeed()
         self.last_candle_refresh = 0.0
@@ -361,6 +419,25 @@ class PaperRunner:
         })
         self.ledger.decision(now, result)
         self.ledger.save_state(self.state)
+        for profile, profile_cfg in self.experimental_profiles.items():
+            profile_state = self.experimental_states[profile]
+            profile_result = evaluate_tick(
+                DESIGNATED_MINT, one, five, market, profile_state, profile_cfg,
+            )
+            profile_result.update({
+                "profile": profile, "paper_only": True,
+                "live_order_submitted": False, "pool_address": pair_address,
+                "flow_metric": market.get("flow_metric"),
+            })
+            self.ledger.save_strategy_result(profile, now, profile_state, profile_result)
+            LOG.info(
+                "PAPER_ONLY EXPERIMENT profile=%s action=%s reason=%s "
+                "score=%s net_pnl=%s closed_trades=%d",
+                profile, profile_result.get("action"), profile_result.get("reason"),
+                (profile_result.get("movement") or {}).get("score"),
+                (profile_result.get("trade") or {}).get("realized_net_pnl_usd"),
+                len(profile_state.get("trades", [])),
+            )
         self.last_evaluated_candle = candle_id
         LOG.info(
             "PAPER_ONLY DECISION action=%s reason=%s candle=%s price_usd=%.12g "

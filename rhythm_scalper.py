@@ -27,6 +27,7 @@ class ScalperConfig:
     stop_loss_net_bps: float
     max_trade_usd: float = 3.0
     cooldown_candles: int = 2
+    min_movement_score: float = 65.0
 
 
 def new_state(mint: str = DESIGNATED_MINT) -> dict[str, Any]:
@@ -41,13 +42,15 @@ def _valid_config(config: ScalperConfig) -> None:
         config.min_buy_ratio, config.min_relative_volume,
         config.round_trip_cost_bps, config.take_profit_net_bps,
         config.stop_loss_net_bps, config.max_trade_usd,
+        config.min_movement_score,
     )
     if any(isinstance(v, bool) or not isinstance(v, (int, float))
            or not math.isfinite(v) for v in values):
         raise ValueError("Scalper configuration values must be finite numbers")
     if any(v < 0 for v in values):
         raise ValueError("Scalper limits cannot be negative")
-    if config.min_buy_ratio > 1 or config.cooldown_candles < 0:
+    if (config.min_buy_ratio > 1 or config.cooldown_candles < 0
+            or config.min_movement_score > 100):
         raise ValueError("Invalid buying-pressure or cooldown setting")
 
 
@@ -146,7 +149,7 @@ def evaluate_tick(
 
     dip_rebound = close > recent_low and close > prior_close
     confirmed = (
-        movement["score"] >= 65
+        movement["score"] >= config.min_movement_score
         and features["ema9"] > features["ema21"]
         and movement["chart_confirmation"]["5m_bullish"]
         and buy_ratio >= config.min_buy_ratio
