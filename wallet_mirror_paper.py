@@ -1,0 +1,527 @@
+"""Paper-only mirror of one public Solana wallet using Solana Tracker trades.
+
+This module never signs, submits, or routes live transactions. Each source-wallet
+buy creates a fixed-dollar paper lot with its own timed exit.
+"""
+import json
+import os
+import re
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+BASE_URL = "https://data.solanatracker.io"
+SOL_MINT = "So11111111111111111111111111111111111111112"
+DEFAULT_WALLET = ""
+WALLET_ADDRESS = os.getenv("SOLANA_MIRROR_WALLET_ADDRESS", DEFAULT_WALLET).strip()
+API_KEY = os.getenv("SOLANA_TRACKER_API_KEY", "").strip()
+BUY_USD = float(os.getenv("SOLANA_MIRROR_PAPER_BUY_USD", "100"))
+HOLD_SECONDS = int(os.getenv("SOLANA_MIRROR_PAPER_HOLD_SECONDS", "1800"))
+POLL_SECONDS = max(3, min(60, int(os.getenv("SOLANA_MIRROR_PAPER_POLL_SECONDS", "5"))))
+MAX_OPEN_POSITIONS = max(1, min(250, int(os.getenv("SOLANA_MIRROR_PAPER_MAX_OPEN", "100"))))
+MIN_SOURCE_BUY_USD = float(os.getenv("SOLANA_MIRROR_MIN_SOURCE_BUY_USD", "5"))
+SLIPPAGE_BPS = max(0, min(2000, int(os.getenv("SOLANA_MIRROR_PAPER_SLIPPAGE_BPS", "50"))))
+FEE_BPS = max(0, min(500, int(os.getenv("SOLANA_MIRROR_PAPER_FEE_BPS", "30"))))
+EXIT_PRICE_RETRY_SECONDS = max(30, min(1800, int(os.getenv("SOLANA_MIRROR_EXIT_PRICE_RETRY_SECONDS", "300"))))
+STATE_PATH = Path(os.getenv("SOLANA_MIRROR_PAPER_STATE_PATH", "/data/solana_mirror_5kh_state.json"))
+_STATE_LOCK = threading.RLock()
+_MONITOR_THREAD = None
+_SESSION = requests.Session()
+
+
+def _utc_iso(value=None):
+    value = value or datetime.now(timezone.utc)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _parse_time(value, fallback=None):
+    if isinstance(value, (int, float)):
+        stamp = float(value)
+        if stamp > 10_000_000_000:
+            stamp /= 1000.0
+        return datetime.fromtimestamp(stamp, timezone.utc)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            return parsed.astimezone(timezone.utc)
+        except ValueError:
+            pass
+    return fallback or datetime.now(timezone.utc)
+
+
+def _nested(value, *keys):
+    current = value
+    for key in keys:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(key)
+    return current
+
+
+def _number(value, default=0.0):
+    try:
+        result = float(value)
+        return result if result == result and abs(result) != float("inf") else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _valid_wallet(value):
+    return bool(
+        isinstance(value, str)
+        and 32 <= len(value) <= 44
+        and re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]+", value)
+    )
+
+
+def new_state(wallet=None):
+    return {
+        "version": 1,
+        "wallet": wallet or WALLET_ADDRESS,
+        "initialized": False,
+        "created_at": _utc_iso(),
+        "last_poll_at": None,
+        "last_trade_at": None,
+        "last_error": None,
+        "seen_trade_ids": [],
+        "open_positions": [],
+        "closed_positions": [],
+        "source_sells": [],
+        "skipped_trades": [],
+        "cash_usd": 10000.0,
+    }
+
+
+def load_state(path=None, wallet=None):
+    path = Path(path or STATE_PATH)
+    wallet = wallet or WALLET_ADDRESS
+    if path.exists():
+        state = json.loads(path.read_text())
+        if not isinstance(state, dict):
+            raise ValueError("wallet mirror state is not an object")
+        saved_wallet = state.get("wallet")
+        if wallet and saved_wallet != wallet:
+            raise ValueError("wallet mirror state belongs to a different source wallet")
+        state.setdefault("seen_trade_ids", [])
+        state.setdefault("open_positions", [])
+        state.setdefault("closed_positions", [])
+        state.setdefault("source_sells", [])
+        state.setdefault("skipped_trades", [])
+        state.setdefault("cash_usd", 10000.0)
+        state.setdefault("initialized", False)
+        return state
+    return new_state(wallet)
+
+
+def save_state(state, path=None):
+    path = Path(path or STATE_PATH)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(state, separators=(",", ":"), sort_keys=True))
+    os.replace(temporary, path)
+
+
+def _extract_owner(trade):
+    wallet = trade.get("wallet")
+    if isinstance(wallet, dict):
+        return wallet.get("owner")
+    if isinstance(wallet, str):
+        return wallet
+    return trade.get("owner") or trade.get("walletOwner") or trade.get("ownerAddress")
+
+
+def _parse_trade(trade, source_wallet):
+    if not isinstance(trade, dict):
+        return None
+    # Never mirror a fee-payer-only transaction. The actual token owner must match.
+    if _extract_owner(trade) != source_wallet:
+        return None
+
+    from_obj = trade.get("from") if isinstance(trade.get("from"), dict) else {}
+    to_obj = trade.get("to") if isinstance(trade.get("to"), dict) else {}
+    from_mint = from_obj.get("mint") or from_obj.get("address")
+    to_mint = to_obj.get("mint") or to_obj.get("address")
+    side = str(trade.get("type") or trade.get("side") or "").lower()
+    if side not in ("buy", "sell"):
+        if from_mint == SOL_MINT and to_mint and to_mint != SOL_MINT:
+            side = "buy"
+        elif to_mint == SOL_MINT and from_mint and from_mint != SOL_MINT:
+            side = "sell"
+        else:
+            return None
+
+    token = trade.get("token") if isinstance(trade.get("token"), dict) else {}
+    mint = token.get("mint") or token.get("address") or (
+        to_mint if side == "buy" else from_mint
+    )
+    if not isinstance(mint, str) or mint == SOL_MINT or not 32 <= len(mint) <= 44:
+        return None
+
+    price = _number(
+        trade.get("priceUsd")
+        or trade.get("price_usd")
+        or _nested(trade, "price", "usd")
+        or _nested(token, "price", "usd")
+    )
+    volume = _number(
+        trade.get("volumeUsd")
+        or trade.get("volume_usd")
+        or _nested(trade, "volume", "usd")
+    )
+    if volume <= 0:
+        amount = _number(
+            _nested(to_obj, "amount") if side == "buy" else _nested(from_obj, "amount")
+        )
+        volume = amount * price
+    if price <= 0 or volume <= 0:
+        return None
+
+    tx = (
+        trade.get("tx") or trade.get("signature") or trade.get("transactionHash")
+        or trade.get("txid") or trade.get("transaction")
+    )
+    swap_index = trade.get("swapIndex", trade.get("index", 0))
+    trade_id = f"{tx or 'no-tx'}:{swap_index}:{mint}:{side}:{trade.get('timestamp', trade.get('time', ''))}"
+    timestamp = _parse_time(
+        trade.get("timestamp") or trade.get("time") or trade.get("blockTime")
+    )
+    return {
+        "id": trade_id,
+        "side": side,
+        "mint": mint,
+        "symbol": token.get("symbol") or to_obj.get("symbol") or from_obj.get("symbol") or "UNKNOWN",
+        "name": token.get("name") or to_obj.get("name") or from_obj.get("name"),
+        "price_usd": price,
+        "volume_usd": volume,
+        "timestamp": _utc_iso(timestamp),
+        "tx": tx,
+        "platform": trade.get("program") or trade.get("platform") or trade.get("source"),
+    }
+
+
+def fetch_wallet_trades(wallet=None, session=None):
+    wallet = wallet or WALLET_ADDRESS
+    session = session or _SESSION
+    if not API_KEY:
+        raise RuntimeError("SOLANA_TRACKER_API_KEY is not configured")
+    if not _valid_wallet(wallet):
+        raise ValueError("SOLANA_MIRROR_WALLET_ADDRESS is not a valid Solana public key")
+    response = session.get(
+        f"{BASE_URL}/v2/wallet/{wallet}/trades",
+        params={"limit": 100, "fields": "full", "sortDirection": "DESC"},
+        headers={"x-api-key": API_KEY},
+        timeout=8,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if isinstance(payload, list):
+        return payload
+    if not isinstance(payload, dict):
+        return []
+    return payload.get("trades") or payload.get("data") or payload.get("result") or []
+
+
+def fetch_token_price_usd(mint, session=None):
+    session = session or _SESSION
+    response = session.get(
+        f"{BASE_URL}/tokens/{mint}",
+        headers={"x-api-key": API_KEY},
+        timeout=8,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    candidates = [
+        payload.get("priceUsd"),
+        _nested(payload, "price", "usd"),
+        _nested(payload, "token", "price", "usd"),
+        _nested(payload, "token", "priceUsd"),
+    ]
+    pools = payload.get("pools") if isinstance(payload, dict) else None
+    if isinstance(pools, list):
+        for pool in pools:
+            if isinstance(pool, dict):
+                candidates.extend([
+                    pool.get("priceUsd"),
+                    _nested(pool, "price", "usd"),
+                ])
+    for candidate in candidates:
+        price = _number(candidate)
+        if price > 0:
+            return price
+    return None
+
+
+def _open_paper_lot(state, trade, now):
+    budget = BUY_USD
+    entry_price = trade["price_usd"] * (1 + SLIPPAGE_BPS / 10000.0)
+    entry_fee = budget * FEE_BPS / 10000.0
+    lot = {
+        "lot_id": trade["id"],
+        "mint": trade["mint"],
+        "symbol": trade["symbol"],
+        "name": trade.get("name"),
+        "source_buy_at": trade["timestamp"],
+        "source_tx": trade.get("tx"),
+        "source_platform": trade.get("platform"),
+        "source_buy_usd": trade["volume_usd"],
+        "source_price_usd": trade["price_usd"],
+        "opened_at": _utc_iso(now),
+        "exit_at": _utc_iso(now.timestamp() + HOLD_SECONDS),
+        "hold_seconds": HOLD_SECONDS,
+        "paper_buy_usd": budget,
+        "entry_fee_usd": entry_fee,
+        "entry_price_usd": entry_price,
+        "tokens": budget / entry_price,
+        "last_price_usd": entry_price,
+        "source_sell_at": None,
+        "source_sell_price_usd": None,
+    }
+    state["cash_usd"] = _number(state.get("cash_usd"), 10000.0) - budget - entry_fee
+    state.setdefault("open_positions", []).append(lot)
+    return lot
+
+
+def _record_source_sell(state, trade):
+    signal = {
+        "mint": trade["mint"],
+        "symbol": trade["symbol"],
+        "source_sell_at": trade["timestamp"],
+        "source_sell_price_usd": trade["price_usd"],
+        "source_sell_usd": trade["volume_usd"],
+        "source_tx": trade.get("tx"),
+    }
+    state.setdefault("source_sells", []).append(signal)
+    state["source_sells"] = state["source_sells"][-1000:]
+    for lot in state.get("open_positions", []):
+        if lot.get("mint") == trade["mint"] and not lot.get("source_sell_at"):
+            lot["source_sell_at"] = trade["timestamp"]
+            lot["source_sell_price_usd"] = trade["price_usd"]
+
+
+def _close_due_positions(state, session, now):
+    remaining = []
+    closed_now = []
+    for lot in state.get("open_positions", []):
+        exit_at = _parse_time(lot.get("exit_at"))
+        if now < exit_at:
+            remaining.append(lot)
+            continue
+        try:
+            current_price = fetch_token_price_usd(lot["mint"], session=session)
+        except Exception as error:
+            current_price = None
+            lot["last_price_error"] = type(error).__name__
+        if current_price is None:
+            overdue = (now - exit_at).total_seconds()
+            if overdue < EXIT_PRICE_RETRY_SECONDS:
+                lot["exit_pending"] = True
+                remaining.append(lot)
+                continue
+            current_price = _number(lot.get("last_price_usd"), lot["entry_price_usd"])
+            exit_source = "last_known_price_fallback"
+        else:
+            lot["last_price_usd"] = current_price
+            exit_source = "solana_tracker_token_price"
+
+        exit_price = current_price * (1 - SLIPPAGE_BPS / 10000.0)
+        gross_proceeds = lot["tokens"] * exit_price
+        exit_fee = gross_proceeds * FEE_BPS / 10000.0
+        net_proceeds = gross_proceeds - exit_fee
+        total_cost = lot["paper_buy_usd"] + lot["entry_fee_usd"]
+        pnl = net_proceeds - total_cost
+        closed = dict(lot)
+        closed.update({
+            "closed_at": _utc_iso(now),
+            "exit_price_usd": exit_price,
+            "exit_price_source": exit_source,
+            "gross_proceeds_usd": gross_proceeds,
+            "exit_fee_usd": exit_fee,
+            "net_proceeds_usd": net_proceeds,
+            "total_cost_usd": total_cost,
+            "pnl_usd": pnl,
+            "return_pct": (pnl / total_cost * 100) if total_cost else 0.0,
+            "exit_reason": "fixed_30m_time_exit",
+            "actual_hold_seconds": max(0.0, (now - _parse_time(lot["opened_at"])).total_seconds()),
+        })
+        state["cash_usd"] = _number(state.get("cash_usd"), 10000.0) + net_proceeds
+        state.setdefault("closed_positions", []).append(closed)
+        closed_now.append(closed)
+    state["open_positions"] = remaining
+    state["closed_positions"] = state.get("closed_positions", [])[-5000:]
+    return closed_now
+
+
+def poll_once(state=None, session=None, now=None):
+    session = session or _SESSION
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    state = state if state is not None else load_state()
+    wallet = state.get("wallet") or WALLET_ADDRESS
+    raw_trades = fetch_wallet_trades(wallet=wallet, session=session)
+    parsed = []
+    for item in raw_trades:
+        parsed_trade = _parse_trade(item, wallet)
+        if parsed_trade:
+            parsed.append(parsed_trade)
+    parsed.sort(key=lambda item: _parse_time(item["timestamp"]))
+
+    # First poll seeds the cursor only. Never replay old buys as new paper entries.
+    if not state.get("initialized"):
+        state["seen_trade_ids"] = [item["id"] for item in parsed][-2000:]
+        state["initialized"] = True
+        state["last_poll_at"] = _utc_iso(now)
+        if parsed:
+            state["last_trade_at"] = parsed[-1]["timestamp"]
+        save_state(state)
+        print(
+            "WALLET MIRROR BASELINE SEEDED:",
+            "trades_seen=", len(parsed),
+            "historical_buys_not_replayed=true",
+            flush=True,
+        )
+        return {"seeded": len(parsed), "buys": 0, "sells": 0, "closed": 0}
+
+    seen = set(state.get("seen_trade_ids", []))
+    buys = sells = 0
+    for trade in parsed:
+        if trade["id"] in seen:
+            continue
+        seen.add(trade["id"])
+        state["last_trade_at"] = trade["timestamp"]
+        if trade["side"] == "buy":
+            if trade["volume_usd"] < MIN_SOURCE_BUY_USD:
+                state.setdefault("skipped_trades", []).append({
+                    "trade_id": trade["id"], "reason": "source_buy_below_minimum",
+                    "source_buy_usd": trade["volume_usd"],
+                })
+                continue
+            if len(state.get("open_positions", [])) >= MAX_OPEN_POSITIONS:
+                state.setdefault("skipped_trades", []).append({
+                    "trade_id": trade["id"], "reason": "max_open_positions",
+                })
+                continue
+            lot = _open_paper_lot(state, trade, now)
+            buys += 1
+            print(
+                "WALLET MIRROR PAPER BUY:",
+                "symbol=", lot["symbol"],
+                "paper_usd=", round(lot["paper_buy_usd"], 2),
+                "source_buy_usd=", round(lot["source_buy_usd"], 2),
+                "hold_seconds=", HOLD_SECONDS,
+                "mint=", lot["mint"],
+                flush=True,
+            )
+        else:
+            _record_source_sell(state, trade)
+            sells += 1
+            print(
+                "WALLET MIRROR SOURCE SELL SIGNAL:",
+                "symbol=", trade["symbol"],
+                "source_sell_usd=", round(trade["volume_usd"], 2),
+                "mint=", trade["mint"],
+                "fixed_time_exit_unchanged=true",
+                flush=True,
+            )
+
+    state["seen_trade_ids"] = list(seen)[-2000:]
+    state["last_poll_at"] = _utc_iso(now)
+    closed = _close_due_positions(state, session, now)
+    if closed:
+        print(
+            "WALLET MIRROR PAPER EXITS:",
+            "closed=", len(closed),
+            "realized_pnl_usd=", round(sum(item["pnl_usd"] for item in closed), 2),
+            flush=True,
+        )
+    save_state(state)
+    return {"seeded": 0, "buys": buys, "sells": sells, "closed": len(closed)}
+
+
+def paper_summary(state=None):
+    state = state if state is not None else load_state()
+    closed = state.get("closed_positions", [])
+    open_positions = state.get("open_positions", [])
+    pnl = sum(_number(item.get("pnl_usd")) for item in closed)
+    wins = sum(1 for item in closed if _number(item.get("pnl_usd")) > 0)
+    holds = [_number(item.get("actual_hold_seconds")) for item in closed]
+    return {
+        "enabled": bool(WALLET_ADDRESS and API_KEY),
+        "initialized": bool(state.get("initialized")),
+        "paper_only": True,
+        "source_wallet_label": "tracked_public_wallet",
+        "paper_buy_usd": BUY_USD,
+        "hold_seconds": HOLD_SECONDS,
+        "poll_seconds": POLL_SECONDS,
+        "open_positions": len(open_positions),
+        "closed_positions": len(closed),
+        "source_sell_signals": len(state.get("source_sells", [])),
+        "skipped_trades": len(state.get("skipped_trades", [])),
+        "realized_pnl_usd": round(pnl, 4),
+        "win_rate_pct": round(wins / len(closed) * 100, 2) if closed else 0.0,
+        "average_hold_minutes": round(sum(holds) / len(holds) / 60, 2) if holds else 0.0,
+        "cash_usd": round(_number(state.get("cash_usd"), 10000.0), 4),
+        "last_trade_at": state.get("last_trade_at"),
+        "last_poll_at": state.get("last_poll_at"),
+        "last_error": state.get("last_error"),
+    }
+
+
+def _monitor_loop():
+    state = load_state()
+    session = requests.Session()
+    print(
+        "WALLET MIRROR PAPER MONITOR STARTED:",
+        "paper_buy_usd=", BUY_USD,
+        "hold_seconds=", HOLD_SECONDS,
+        "poll_seconds=", POLL_SECONDS,
+        "wallet_configured=true",
+        "live_execution=false",
+        flush=True,
+    )
+    while True:
+        try:
+            result = poll_once(state=state, session=session)
+            state["last_error"] = None
+            if result.get("seeded") or result.get("buys") or result.get("sells") or result.get("closed"):
+                print("WALLET MIRROR PAPER POLL:", result, flush=True)
+        except Exception as error:
+            state["last_error"] = type(error).__name__
+            try:
+                save_state(state)
+            except Exception:
+                pass
+            print("WALLET MIRROR PAPER POLL ERROR:", type(error).__name__, flush=True)
+        time.sleep(POLL_SECONDS)
+
+
+def start_monitor():
+    global _MONITOR_THREAD
+    if not WALLET_ADDRESS:
+        print("WALLET MIRROR PAPER MONITOR DISABLED: no source wallet configured", flush=True)
+        return None
+    if not API_KEY:
+        print("WALLET MIRROR PAPER MONITOR BLOCKED: SOLANA_TRACKER_API_KEY missing", flush=True)
+        return None
+    if not _valid_wallet(WALLET_ADDRESS):
+        print("WALLET MIRROR PAPER MONITOR BLOCKED: invalid source wallet address", flush=True)
+        return None
+    if _MONITOR_THREAD and _MONITOR_THREAD.is_alive():
+        return _MONITOR_THREAD
+    try:
+        load_state()
+    except Exception as error:
+        print("WALLET MIRROR PAPER MONITOR BLOCKED:", type(error).__name__, flush=True)
+        return None
+    _MONITOR_THREAD = threading.Thread(
+        target=_monitor_loop, name="solana-wallet-mirror-paper", daemon=True
+    )
+    _MONITOR_THREAD.start()
+    return _MONITOR_THREAD
