@@ -452,12 +452,13 @@ class PaperRunner:
             self.ledger.save_strategy_result(profile, now, profile_state, profile_result)
             LOG.info(
                 "PAPER_ONLY EXPERIMENT profile=%s action=%s reason=%s "
-                "score=%s net_pnl=%s closed_trades=%d entry_checks=%s",
+                "score=%s net_pnl=%s closed_trades=%d entry_checks=%s market_checks=%s",
                 profile, profile_result.get("action"), profile_result.get("reason"),
                 (profile_result.get("movement") or {}).get("score"),
                 (profile_result.get("trade") or {}).get("realized_net_pnl_usd"),
                 len(profile_state.get("trades", [])),
                 profile_result.get("entry_checks"),
+                profile_result.get("market_checks"),
             )
         self.last_evaluated_candle = candle_id
         LOG.info(
