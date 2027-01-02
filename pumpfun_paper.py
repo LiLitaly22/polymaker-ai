@@ -418,12 +418,49 @@ def paper_position_poll_loop():
 
 def paper_summary(state):
     closed = [t for t in state["trades"] if t.get("status") == "paper_sold"]
-    pnl = sum(float(t.get("realized_pnl_sol", 0)) for t in closed)
+    pnls = [float(t.get("realized_pnl_sol", 0) or 0) for t in closed]
+    pnl = sum(pnls)
+    wins = [value for value in pnls if value > 0]
+    losses = [value for value in pnls if value < 0]
+    costs = [float(t.get("cost_sol", 0) or 0) for t in closed]
+    returns = [
+        value / cost * 100 for value, cost in zip(pnls, costs) if cost > 0
+    ]
+    hold_minutes = []
+    for trade in closed:
+        try:
+            opened = datetime.fromisoformat(trade["opened_at"])
+            sold = datetime.fromisoformat(trade["sold_at"])
+            if opened.tzinfo is None:
+                opened = opened.replace(tzinfo=timezone.utc)
+            if sold.tzinfo is None:
+                sold = sold.replace(tzinfo=timezone.utc)
+            hold_minutes.append(max(0.0, (sold - opened).total_seconds() / 60))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    exit_reasons = {}
+    cumulative = peak = max_drawdown = 0.0
+    for trade, value in zip(closed, pnls):
+        reason = str(trade.get("exit_reason") or "unknown")
+        exit_reasons[reason] = exit_reasons.get(reason, 0) + 1
+        cumulative += value
+        peak = max(peak, cumulative)
+        max_drawdown = max(max_drawdown, peak - cumulative)
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
     return {
         "cash_sol": round(float(state["cash_sol"]), 8),
         "open_positions": len(state["positions"]),
         "closed_positions": len(closed),
         "realized_pnl_sol": round(pnl, 8),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate_pct": round(len(wins) / len(closed) * 100, 2) if closed else 0.0,
+        "average_return_pct": round(sum(returns) / len(returns), 2) if returns else 0.0,
+        "average_hold_minutes": round(sum(hold_minutes) / len(hold_minutes), 2) if hold_minutes else 0.0,
+        "profit_factor": round(gross_profit / gross_loss, 3) if gross_loss else None,
+        "max_drawdown_sol": round(max_drawdown, 8),
+        "exit_reasons": exit_reasons,
     }
 
 
