@@ -31,6 +31,9 @@ MAX_CREATOR_WALLETS = int(os.environ.get("PUMP_FUN_MAX_CREATOR_WALLETS", "500"))
 MAX_OPEN_POSITIONS = int(os.environ.get("PUMP_FUN_PAPER_MAX_OPEN_POSITIONS", "3"))
 MAX_HOLD_SECONDS = int(os.environ.get("PUMP_FUN_MAX_HOLD_SECONDS", "1800"))
 MAX_UNPRICED_SECONDS = int(os.environ.get("PUMP_FUN_MAX_UNPRICED_SECONDS", "60"))
+REQUIRE_PRICE_PREFLIGHT = os.environ.get(
+    "PUMP_FUN_REQUIRE_PRICE_PREFLIGHT", "false"
+).strip().lower() in ("1", "true", "yes", "on")
 STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80"))
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
@@ -166,6 +169,13 @@ def process_event(event, state):
         if budget <= 0:
             return "no_cash"
         entry_price = market_cap / TOKEN_SUPPLY
+        entry_price_source = "pumpportal_market_cap"
+        if REQUIRE_PRICE_PREFLIGHT:
+            verified_curve_price = solana_bonding_curve_price(mint)
+            if verified_curve_price is None:
+                return "rejected_no_verified_curve_price"
+            entry_price = verified_curve_price
+            entry_price_source = "helius_solana_rpc_curve"
         tokens = budget / entry_price
         if not math.isfinite(tokens) or tokens <= 0:
             return "rejected"
@@ -177,6 +187,7 @@ def process_event(event, state):
             "initial_market_cap_sol": market_cap,
             "initial_virtual_sol_reserves": virtual_sol,
             "entry_price_sol": entry_price,
+            "entry_price_source": entry_price_source,
             "tokens": tokens,
             "cost_sol": budget,
             "opened_at": datetime.now(timezone.utc).isoformat(),
