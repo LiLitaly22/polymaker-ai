@@ -97,6 +97,7 @@ def new_state(wallet=None):
         "open_positions": [],
         "closed_positions": [],
         "source_sells": [],
+        "realized_exits": [],
         "skipped_trades": [],
         "starting_cash_usd": STARTING_CASH_USD,
         "cash_usd": STARTING_CASH_USD,
@@ -117,6 +118,7 @@ def load_state(path=None, wallet=None):
         state.setdefault("open_positions", [])
         state.setdefault("closed_positions", [])
         state.setdefault("source_sells", [])
+        state.setdefault("realized_exits", [])
         state.setdefault("skipped_trades", [])
         state.setdefault("starting_cash_usd", STARTING_CASH_USD)
         state.setdefault("cash_usd", state["starting_cash_usd"])
@@ -205,6 +207,10 @@ def _parse_trade(trade, source_wallet):
         "name": token.get("name") or to_obj.get("name") or from_obj.get("name"),
         "price_usd": price,
         "volume_usd": volume,
+        "token_amount": _number(
+            trade.get("amount")
+            or (_nested(trade, "from", "amount") if side == "sell" else _nested(trade, "to", "amount"))
+        ),
         "timestamp": _utc_iso(timestamp),
         "tx": tx,
         "platform": trade.get("program") or trade.get("platform") or trade.get("source"),
@@ -279,6 +285,8 @@ def _open_paper_lot(state, trade, now):
         "source_tx": trade.get("tx"),
         "source_platform": trade.get("platform"),
         "source_buy_usd": trade["volume_usd"],
+        "source_token_amount": trade.get("token_amount", 0.0),
+        "source_remaining_tokens": trade.get("token_amount", 0.0),
         "source_price_usd": trade["price_usd"],
         "entry_price_source": "source_wallet_trade_price",
         "opened_at": _utc_iso(now),
@@ -288,6 +296,8 @@ def _open_paper_lot(state, trade, now):
         "entry_fee_usd": entry_fee,
         "entry_price_usd": entry_price,
         "tokens": budget / entry_price,
+        "remaining_cost_usd": budget + entry_fee,
+        "realized_pnl_usd": 0.0,
         "last_price_usd": entry_price,
         "source_sell_at": None,
         "source_sell_price_usd": None,
@@ -298,32 +308,101 @@ def _open_paper_lot(state, trade, now):
 
 
 def _record_source_sell(state, trade):
+    """Mirror the source wallet's observed sell fraction across our open paper lots.
+
+    The denominator is the source-token inventory represented by buys observed
+    since this monitor's baseline. Older/unobserved wallet inventory is not
+    guessed; sells larger than tracked inventory are capped at 100%.
+    """
     signal = {
         "mint": trade["mint"],
         "symbol": trade["symbol"],
         "source_sell_at": trade["timestamp"],
         "source_sell_price_usd": trade["price_usd"],
         "source_sell_usd": trade["volume_usd"],
+        "source_token_amount": trade.get("token_amount", 0.0),
         "source_tx": trade.get("tx"),
     }
     state.setdefault("source_sells", []).append(signal)
     state["source_sells"] = state["source_sells"][-1000:]
-    for lot in state.get("open_positions", []):
-        if lot.get("mint") == trade["mint"] and not lot.get("source_sell_at"):
-            # Counterfactual only: what if this $100 lot had exited on the
-            # first observed source-wallet sell? The actual lot still holds
-            # until its requested fixed 30-minute timer.
-            exit_price = trade["price_usd"] * (1 - SLIPPAGE_BPS / 10000.0)
-            gross = lot["tokens"] * exit_price
-            exit_fee = gross * FEE_BPS / 10000.0
-            total_cost = lot["paper_buy_usd"] + lot["entry_fee_usd"]
-            source_exit_pnl = gross - exit_fee - total_cost
-            lot["source_sell_at"] = trade["timestamp"]
-            lot["source_sell_price_usd"] = trade["price_usd"]
-            lot["source_sell_exit_pnl_usd"] = source_exit_pnl
-            lot["source_sell_exit_return_pct"] = (
-                source_exit_pnl / total_cost * 100 if total_cost else 0.0
-            )
+
+    matching = [
+        lot for lot in state.get("open_positions", [])
+        if lot.get("mint") == trade["mint"] and _number(lot.get("source_remaining_tokens")) > 0
+    ]
+    tracked_source_tokens = sum(_number(lot.get("source_remaining_tokens")) for lot in matching)
+    sold_source_tokens = _number(trade.get("token_amount"))
+    if not matching or tracked_source_tokens <= 0 or sold_source_tokens <= 0:
+        signal["mirror_status"] = "not_mirrored_missing_tracked_token_amount"
+        return 0
+
+    sell_fraction = min(1.0, sold_source_tokens / tracked_source_tokens)
+    exit_price = trade["price_usd"] * (1 - SLIPPAGE_BPS / 10000.0)
+    mirrored_lots = 0
+    for lot in matching:
+        source_before = _number(lot.get("source_remaining_tokens"))
+        paper_before = _number(lot.get("tokens"))
+        if source_before <= 0 or paper_before <= 0:
+            continue
+        source_sold = source_before * sell_fraction
+        paper_sold = paper_before * sell_fraction
+        gross = paper_sold * exit_price
+        exit_fee = gross * FEE_BPS / 10000.0
+        net = gross - exit_fee
+        cost_before = _number(lot.get("remaining_cost_usd"))
+        allocated_cost = cost_before * sell_fraction
+        pnl = net - allocated_cost
+
+        lot["source_remaining_tokens"] = max(0.0, source_before - source_sold)
+        lot["tokens"] = max(0.0, paper_before - paper_sold)
+        lot["remaining_cost_usd"] = max(0.0, cost_before - allocated_cost)
+        lot["realized_pnl_usd"] = _number(lot.get("realized_pnl_usd")) + pnl
+        lot["last_price_usd"] = trade["price_usd"]
+        state["cash_usd"] = _number(state.get("cash_usd")) + net
+        state.setdefault("realized_exits", []).append({
+            "lot_id": lot.get("lot_id"),
+            "mint": lot["mint"],
+            "symbol": lot.get("symbol"),
+            "source_tx": trade.get("tx"),
+            "source_sell_at": trade["timestamp"],
+            "source_token_amount_sold": source_sold,
+            "paper_tokens_sold": paper_sold,
+            "sell_fraction_pct": sell_fraction * 100,
+            "exit_price_usd": exit_price,
+            "gross_proceeds_usd": gross,
+            "exit_fee_usd": exit_fee,
+            "net_proceeds_usd": net,
+            "allocated_cost_usd": allocated_cost,
+            "pnl_usd": pnl,
+            "exit_reason": "mirrored_source_wallet_sell",
+        })
+        mirrored_lots += 1
+
+        if lot["tokens"] <= max(1e-12, paper_before * 1e-9):
+            closed = dict(lot)
+            closed.update({
+                "closed_at": _utc_iso(),
+                "exit_price_usd": exit_price,
+                "exit_price_source": "source_wallet_sell",
+                "exit_reason": "mirrored_source_wallet_full_exit",
+                "pnl_usd": _number(lot.get("realized_pnl_usd")),
+                "return_pct": (
+                    _number(lot.get("realized_pnl_usd"))
+                    / (_number(lot.get("paper_buy_usd")) + _number(lot.get("entry_fee_usd")))
+                    * 100
+                ) if (_number(lot.get("paper_buy_usd")) + _number(lot.get("entry_fee_usd"))) else 0.0,
+            })
+            state.setdefault("closed_positions", []).append(closed)
+            lot["_mirror_closed"] = True
+
+    state["open_positions"] = [
+        lot for lot in state.get("open_positions", []) if not lot.pop("_mirror_closed", False)
+    ]
+    state["realized_exits"] = state.get("realized_exits", [])[-5000:]
+    signal["mirror_status"] = "mirrored"
+    signal["mirrored_fraction_pct"] = sell_fraction * 100
+    signal["mirrored_lots"] = mirrored_lots
+    return mirrored_lots
 
 
 def _close_due_positions(state, session, now):
@@ -450,14 +529,14 @@ def poll_once(state=None, session=None, now=None):
                 flush=True,
             )
         else:
-            _record_source_sell(state, trade)
+            mirrored = _record_source_sell(state, trade)
             sells += 1
             print(
                 "WALLET MIRROR SOURCE SELL SIGNAL:",
                 "symbol=", trade["symbol"],
                 "source_sell_usd=", round(trade["volume_usd"], 2),
                 "mint=", trade["mint"],
-                "fixed_time_exit_unchanged=true",
+                "mirrored_lots=", mirrored,
                 flush=True,
             )
 
@@ -480,7 +559,7 @@ def paper_summary(state=None):
     state = state if state is not None else load_state()
     closed = state.get("closed_positions", [])
     open_positions = state.get("open_positions", [])
-    pnl = sum(_number(item.get("pnl_usd")) for item in closed)
+    pnl = sum(_number(item.get("pnl_usd")) for item in state.get("realized_exits", []))
     wins = sum(1 for item in closed if _number(item.get("pnl_usd")) > 0)
     holds = [_number(item.get("actual_hold_seconds")) for item in closed]
     return {
@@ -496,6 +575,7 @@ def paper_summary(state=None):
         "open_positions": len(open_positions),
         "closed_positions": len(closed),
         "source_sell_signals": len(state.get("source_sells", [])),
+        "mirrored_sell_events": len(state.get("realized_exits", [])),
         "source_sell_counterfactual_lots": sum(
             1 for item in closed if item.get("source_sell_exit_pnl_usd") is not None
         ),
