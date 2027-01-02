@@ -55,6 +55,21 @@ class RhythmScalperTests(unittest.TestCase):
         self.assertFalse(result["live_order_submitted"])
         self.assertEqual(state["position"]["budget_usd"], 3.0)
 
+    def test_low_volume_probe_can_paper_trade_without_changing_baseline_gates(self):
+        probe = config(
+            min_liquidity_usd=5000, min_volume_5m_usd=50,
+            min_buy_ratio=0.45, min_relative_volume=0.8,
+            min_movement_score=45,
+        )
+        result = evaluate_tick(
+            DESIGNATED_MINT, candles(), candles(),
+            market(liquidity_usd=8000, volume_5m_usd=80, buys_m5=6, sells_m5=2),
+            new_state(), probe,
+        )
+        self.assertEqual(result["action"], "BUY")
+        self.assertTrue(result["paper_only"])
+        self.assertFalse(result["live_order_submitted"])
+
     def test_insufficient_history_holds(self):
         result = evaluate_tick(DESIGNATED_MINT, candles(20), candles(),
                                market(), new_state(), config())
