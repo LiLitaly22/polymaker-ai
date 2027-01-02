@@ -96,11 +96,6 @@ def evaluate_tick(
         "buys_m5": int(buys),
         "sells_m5": int(sells),
     }
-    if liquidity < config.min_liquidity_usd or volume_5m < config.min_volume_5m_usd:
-        return {"action": "HOLD", "reason": "liquidity_or_volume_below_minimum",
-                "movement": movement, "market_checks": market_checks,
-                "paper_only": True}
-
     features = movement["features"]["1m"]
     buy_ratio = buys / (buys + sells) if buys + sells > 0 else 0.0
     relative_volume = features["relative_volume"]
@@ -145,7 +140,15 @@ def evaluate_tick(
                     "movement": movement, "paper_only": True}
         return {"action": "HOLD", "reason": "position_open_no_exit_signal",
                 "net_pnl_estimate_usd": round(net_pnl, 8),
-                "movement": movement, "paper_only": True}
+                "movement": movement, "market_checks": market_checks,
+                "paper_only": True}
+
+    # Liquidity and volume gates apply to new entries only. They must never
+    # prevent an open paper position from reaching its stop, target, or trend exit.
+    if liquidity < config.min_liquidity_usd or volume_5m < config.min_volume_5m_usd:
+        return {"action": "HOLD", "reason": "liquidity_or_volume_below_minimum",
+                "movement": movement, "market_checks": market_checks,
+                "paper_only": True}
 
     if state.get("last_exit_candle") is not None:
         try:
