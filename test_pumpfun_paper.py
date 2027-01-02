@@ -197,7 +197,7 @@ class PumpFunPaperTests(unittest.TestCase):
                 self.url = url
                 return Response()
         result = pump.poll_open_positions_once(self.state, Session())
-        self.assertEqual(result["mint-poll"], "paper_sold")
+        self.assertEqual(result["mint-poll"], "paper_sold:dexscreener_sol_pool")
         self.assertEqual(self.state["trades"][-1]["exit_reason"], "take_profit_50_percent")
 
     def test_recovers_legacy_multi_position_state_and_archives_it(self):
