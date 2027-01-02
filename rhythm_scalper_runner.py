@@ -505,7 +505,8 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
     state_dir = Path(os.getenv("PAPER_STATE_DIR", "/data"))
-    if not state_dir.exists() or not state_dir.is_dir():
+    state_dir.mkdir(parents=True, exist_ok=True)
+    if not state_dir.is_dir():
         raise RuntimeError("PAPER_STATE_DIR must be an attached persistent Railway volume")
     if not os.access(state_dir, os.W_OK):
         raise RuntimeError("Paper state volume is not writable")
