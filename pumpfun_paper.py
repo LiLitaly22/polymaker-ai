@@ -25,10 +25,12 @@ STATE_PATH = os.environ.get("PUMP_FUN_STATE_PATH", "/data/pumpfun_paper_state.js
 STARTING_CASH_SOL = float(os.environ.get("PUMP_FUN_PAPER_STARTING_SOL", "1.0"))
 TRADE_BUDGET_SOL = float(os.environ.get("PUMP_FUN_PAPER_TRADE_SOL", "0.01"))
 MAX_MARKET_CAP_SOL = float(os.environ.get("PUMP_FUN_MAX_MARKET_CAP_SOL", "100"))
-MIN_VIRTUAL_SOL = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "5"))
+MIN_MARKET_CAP_SOL = float(os.environ.get("PUMP_FUN_MIN_MARKET_CAP_SOL", "15"))
+MIN_VIRTUAL_SOL = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "10"))
 MAX_CREATOR_WALLETS = int(os.environ.get("PUMP_FUN_MAX_CREATOR_WALLETS", "500"))
 MAX_OPEN_POSITIONS = int(os.environ.get("PUMP_FUN_PAPER_MAX_OPEN_POSITIONS", "3"))
 MAX_HOLD_SECONDS = int(os.environ.get("PUMP_FUN_MAX_HOLD_SECONDS", "1800"))
+MAX_UNPRICED_SECONDS = int(os.environ.get("PUMP_FUN_MAX_UNPRICED_SECONDS", "60"))
 STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80"))
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
@@ -153,7 +155,7 @@ def process_event(event, state):
         virtual_sol = _number(event.get("vSolInBondingCurve"))
         cash = _number(state.get("cash_sol"))
         if (market_cap is None or virtual_sol is None or cash is None
-                or market_cap <= 0 or market_cap > MAX_MARKET_CAP_SOL
+                or market_cap < MIN_MARKET_CAP_SOL or market_cap > MAX_MARKET_CAP_SOL
                 or virtual_sol < MIN_VIRTUAL_SOL):
             return "rejected"
         if creator not in state["creator_wallets"]:
@@ -172,6 +174,8 @@ def process_event(event, state):
             "name": str(event.get("name") or "")[:100],
             "symbol": str(event.get("symbol") or "")[:30],
             "creator_wallet": creator,
+            "initial_market_cap_sol": market_cap,
+            "initial_virtual_sol_reserves": virtual_sol,
             "entry_price_sol": entry_price,
             "tokens": tokens,
             "cost_sol": budget,
@@ -390,7 +394,25 @@ def poll_open_positions_once(state=None, session=None, now=None):
                 except (requests.RequestException, ValueError, TypeError, KeyError):
                     pass
             if price_native is None:
-                results[mint] = "price_unavailable:rpc_curve_or_coin_api_or_dex"
+                position = state.get("positions", {}).get(mint)
+                opened_at = position.get("opened_at") if isinstance(position, dict) else None
+                age_seconds = None
+                try:
+                    opened = datetime.fromisoformat(opened_at)
+                    if opened.tzinfo is None:
+                        opened = opened.replace(tzinfo=timezone.utc)
+                    current = now or datetime.now(timezone.utc)
+                    age_seconds = (current - opened).total_seconds()
+                except (TypeError, ValueError, OverflowError):
+                    pass
+                if age_seconds is not None and age_seconds >= MAX_UNPRICED_SECONDS:
+                    result = close_paper_position(
+                        state, mint, position.get("entry_price_sol"),
+                        "unpriced_position_timeout",
+                    )
+                    results[mint] = result + ":unpriced_timeout"
+                else:
+                    results[mint] = "price_unavailable:rpc_curve_or_coin_api_or_dex"
                 continue
             result = process_market_price(state, mint, price_native, now=now)
             results[mint] = result + ":" + str(price_source)
