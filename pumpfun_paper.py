@@ -489,7 +489,7 @@ def paper_summary(state):
         "batch_closed_trades": int(state.get("batch_closed_trades", 0)),
         "batch_trade_limit": PAPER_BATCH_TRADE_LIMIT,
         "batch_paused": bool(state.get("batch_paused", False)),
-        "stop_loss_pct": round((1 - STOP_LOSS_MULTIPLE) * 100, 2),
+        "stop_loss_pct": None,  # strategy intentionally has no stop-loss
         "take_profit_pct": round((TAKE_PROFIT_MULTIPLE - 1) * 100, 2),
         "realized_pnl_sol": round(pnl, 8),
         "wins": len(wins),
