@@ -158,7 +158,10 @@ class PumpFunCalloutFollower:
         board = self._leaderboard()
         eligible = {}
         for user_id, row in board.items():
-            if (row.get("totalCallouts") or 0) < MIN_CALLOUTS:
+            if ((row.get("totalCallouts") or 0) < MIN_CALLOUTS
+                    or (row.get("calloutsWithMultiple") or 0) < MIN_CALLOUTS
+                    or (row.get("onePointTwoXPercent") or 0) < MIN_12X_RATE
+                    or (row.get("medianMultiple") or 0) < MIN_MEDIAN_MULTIPLE):
                 continue
             stats = self._caller_stats(user_id)
             if not qualifies(row, stats):
@@ -354,9 +357,9 @@ class PumpFunCalloutFollower:
         uri = PUMPPORTAL + "?" + urlencode({"api-key": key})
         subscribed = set()
         async with websockets.connect(uri, ping_interval=20, ping_timeout=20, close_timeout=10) as ws:
-            await ws.send(json.dumps({"method": "subscribeAccountTrade", "keys": []}))
             self._status["wallet_stream_connected"] = True
-            while not self._stop.is_set():
+            connected_at = time.time()
+            while not self._stop.is_set() and time.time() - connected_at < 240:
                 while True:
                     try:
                         wallet = _QUEUE.get_nowait()
