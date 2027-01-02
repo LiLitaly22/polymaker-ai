@@ -29,7 +29,7 @@ MIN_MARKET_CAP_SOL = float(os.environ.get("PUMP_FUN_MIN_MARKET_CAP_SOL", "15"))
 MIN_VIRTUAL_SOL = float(os.environ.get("PUMP_FUN_MIN_VIRTUAL_SOL", "10"))
 MAX_CREATOR_WALLETS = int(os.environ.get("PUMP_FUN_MAX_CREATOR_WALLETS", "500"))
 MAX_OPEN_POSITIONS = int(os.environ.get("PUMP_FUN_PAPER_MAX_OPEN_POSITIONS", "3"))
-MAX_HOLD_SECONDS = int(os.environ.get("PUMP_FUN_MAX_HOLD_SECONDS", "1800"))
+MAX_HOLD_SECONDS = int(os.environ.get("PUMP_FUN_MAX_HOLD_SECONDS", "3600"))
 MAX_UNPRICED_SECONDS = int(os.environ.get("PUMP_FUN_MAX_UNPRICED_SECONDS", "60"))
 REQUIRE_PRICE_PREFLIGHT = os.environ.get(
     "PUMP_FUN_REQUIRE_PRICE_PREFLIGHT", "false"
@@ -38,7 +38,7 @@ PRICE_PREFLIGHT_RETRIES = max(1, min(5, int(os.environ.get("PUMP_FUN_PRICE_PREFL
 PRICE_PREFLIGHT_RETRY_DELAY_SECONDS = max(
     0.0, min(1.0, float(os.environ.get("PUMP_FUN_PRICE_PREFLIGHT_RETRY_DELAY_SECONDS", "0.25")))
 )
-STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.50"))
+STOP_LOSS_MULTIPLE = None  # no price-based stop; one-hour time exit is the downside boundary
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
 PUMP_FUN_COIN_DATA_URL = "https://frontend-api-v3.pump.fun/coins-v2/{mint}"
@@ -220,26 +220,10 @@ def process_event(event, state):
         position = state["positions"].get(mint)
         if not position:
             return "ignored"
-        is_creator_sell = (
-            tx_type == "sell"
-            and isinstance(creator, str)
-            and creator == position.get("creator_wallet")
-        )
-        market_cap = _number(event.get("marketCapSol"))
-        if market_cap is None or market_cap <= 0:
-            sol_amount = _number(event.get("solAmount"))
-            token_amount = _number(event.get("tokenAmount"))
-            if sol_amount is None or token_amount is None or sol_amount <= 0 or token_amount <= 0:
-                return "no_exit_price"
-            exit_price = sol_amount / token_amount
-        else:
-            exit_price = market_cap / TOKEN_SUPPLY
-        target_price = position["entry_price_sol"] * TAKE_PROFIT_MULTIPLE
-        hit_take_profit = exit_price >= target_price * (1 - 1e-12)
-        if not is_creator_sell and not hit_take_profit:
-            return "hold"
-        exit_reason = "creator_wallet_sell" if is_creator_sell else "take_profit_50_percent"
-        return close_paper_position(state, mint, exit_price, exit_reason)
+        # Token trade events are not reliable portfolio marks. Never copy the
+        # creator's sell or close on a down move; the independent price poller
+        # applies the +50% target and one-hour time exit.
+        return "hold"
     return "ignored"
 
 
@@ -282,10 +266,9 @@ def process_market_price(state, mint, price_native, now=None):
     entry = _number(position.get("entry_price_sol"))
     if entry is None or entry <= 0:
         return "invalid_position"
+    position["last_price_sol"] = price_native
     if price_native >= entry * TAKE_PROFIT_MULTIPLE:
         reason = "take_profit_50_percent"
-    elif price_native <= entry * STOP_LOSS_MULTIPLE:
-        reason = "stop_loss_50_percent"
     else:
         opened = position.get("opened_at")
         try:
@@ -298,7 +281,7 @@ def process_market_price(state, mint, price_native, now=None):
             return "invalid_position_time"
         if age < MAX_HOLD_SECONDS:
             return "hold"
-        reason = "time_exit_30m"
+        reason = "time_exit_60m"
     return close_paper_position(state, mint, price_native, reason)
 
 
@@ -438,12 +421,8 @@ def poll_open_positions_once(state=None, session=None, now=None):
                     age_seconds = (current - opened).total_seconds()
                 except (TypeError, ValueError, OverflowError):
                     pass
-                if age_seconds is not None and age_seconds >= MAX_UNPRICED_SECONDS:
-                    result = close_paper_position(
-                        state, mint, position.get("entry_price_sol"),
-                        "unpriced_position_timeout",
-                    )
-                    results[mint] = result + ":unpriced_timeout"
+                if age_seconds is not None and age_seconds >= MAX_HOLD_SECONDS:
+                    results[mint] = "one_hour_exit_due_but_price_unavailable_hold_for_verified_quote"
                 else:
                     results[mint] = "price_unavailable:rpc_curve_or_coin_api_or_dex"
                 continue
