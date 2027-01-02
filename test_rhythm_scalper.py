@@ -82,8 +82,12 @@ class RhythmScalperTests(unittest.TestCase):
     def test_early_flow_probe_can_enter_without_trend_confirmation(self):
         candles_1m = candles(growth=-0.0005)
         candles_5m = candles(growth=-0.0005)
-        movement = rhythm_scalper.score_candidate(candles_1m, candles_5m)
+        movement = rhythm_scalper.score_candidate(candles(), candles())
         movement["score"] = 50.0
+        movement["features"]["1m"]["ema9"] = (
+            movement["features"]["1m"]["ema21"] - 0.01
+        )
+        movement["chart_confirmation"]["5m_bullish"] = False
         with patch.object(rhythm_scalper, "score_candidate", return_value=movement):
             result = evaluate_tick(
                 DESIGNATED_MINT, candles_1m, candles_5m,
