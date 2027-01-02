@@ -7,12 +7,18 @@ cost estimate. It has no wallet, RPC, swap, or live-order imports.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
 from movement_intelligence import score_candidate
 
-DESIGNATED_MINT = "no8XwMvnRRmRs9HSDPNPXWvqghp9cn49QpKyLT7pump"
+DESIGNATED_MINT = os.getenv(
+    "RHYTHM_SCALPER_MINT",
+    "no8XwMvnRRmRs9HSDPNPXWvqghp9cn49QpKyLT7pump",
+).strip()
+if not DESIGNATED_MINT:
+    raise RuntimeError("RHYTHM_SCALPER_MINT must be a Solana mint address")
 
 
 @dataclass(frozen=True)
