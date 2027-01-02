@@ -79,8 +79,14 @@ class PolymarketUSScannerTests(unittest.TestCase):
         })
 
     def test_paginates_past_a_full_first_page(self):
-        first_page = [market(f"eth-{index}", "eth") for index in range(500)]
-        second_page = [market("btc-on-page-two")]
+        first_page = []
+        for index in range(500):
+            row = market(f"eth-{index}", "eth")
+            row["id"] = str(index)
+            first_page.append(row)
+        second = market("btc-on-page-two")
+        second["id"] = "500"
+        second_page = [second]
         class PaginatedClient:
             def __init__(self):
                 self.offsets = []
