@@ -13,6 +13,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from polymarket_us_scanner import fetch_btc_market_snapshots
+import Bot as polymaker_scanner
+import paper_trader as polymaker_paper
 import established_coin_strategy as established_strategy
 import pumpfun_paper
 import raydium_live as live_adapter
@@ -529,19 +531,22 @@ def start_health_server():
 
 
 def scan_once():
-    """Read-only BTC Up/Down scan; never creates simulated or live orders."""
-    diagnostics = {}
-    snapshots = fetch_btc_market_snapshots(
-        window_minutes=20, limit=500, diagnostics=diagnostics
-    )
+    """Run the archived December 25 BTC paired-outcome strategy in paper mode."""
+    opportunities = polymaker_scanner.scan_markets()
+    state = polymaker_paper.process_opportunities(opportunities)
+    summary = polymaker_paper.paper_performance_summary(state)
     print(
-        "POLYMARKET US BTC SCAN COMPLETE:",
-        "markets=", len(snapshots),
-        "diagnostics=", diagnostics,
-        "mode=read_only", "paper_orders=0", "live_orders=0",
+        "POLYMAKER DEC25 PAPER CYCLE COMPLETE:",
+        "opportunities=", len(opportunities),
+        "open_positions=", summary["open_positions"],
+        "settled_trades=", summary["settled_trades"],
+        "realized_pnl_usd=", summary["realized_pnl"],
+        "cash_usd=", summary["cash"],
+        "early_exit_enabled=", polymaker_paper.EARLY_EXIT_ENABLED,
+        "live_orders=0",
         flush=True,
     )
-    return snapshots
+    return state
 
 
 def polymarket_scan_loop():
