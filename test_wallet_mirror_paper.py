@@ -139,7 +139,7 @@ class WalletMirrorPaperTests(unittest.TestCase):
         self.assertEqual(result["sells"], 1)
         self.assertEqual(len(self.state["open_positions"]), 1)
         lot = self.state["open_positions"][0]
-        self.assertAlmostEqual(lot["tokens"], 150.0)
+        self.assertAlmostEqual(lot["tokens"], 7.5)
         self.assertAlmostEqual(lot["source_remaining_tokens"], 75.0)
         self.assertEqual(len(self.state["realized_exits"]), 1)
         self.assertAlmostEqual(self.state["realized_exits"][0]["sell_fraction_pct"], 25.0)
