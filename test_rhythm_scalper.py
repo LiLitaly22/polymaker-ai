@@ -90,6 +90,9 @@ class RhythmScalperTests(unittest.TestCase):
         result = evaluate_tick(DESIGNATED_MINT, candles(), candles(),
                                market(liquidity_usd=100), new_state(), config())
         self.assertEqual(result["reason"], "liquidity_or_volume_below_minimum")
+        self.assertIn("market_checks", result)
+        self.assertEqual(result["market_checks"]["min_liquidity_usd"], 10000.0)
+        self.assertEqual(result["market_checks"]["min_volume_5m_usd"], 1000.0)
 
     def test_position_exit_records_net_after_estimated_cost(self):
         state = new_state()
