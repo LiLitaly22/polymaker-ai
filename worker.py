@@ -42,6 +42,7 @@ def paper_status_snapshot():
     return {
         "status": "ok",
         "mode": "paper_only",
+        "paper_execution_mode": "simulation_only",
         "live_orders_enabled": False,
         "monitors": {
             name: bool(thread and thread.is_alive())
