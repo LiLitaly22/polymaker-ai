@@ -22,25 +22,21 @@ class PumpFunPaperTests(unittest.TestCase):
         self.assertEqual(self.state["cash_sol"], 0.99)
         self.assertEqual(self.state["positions"]["mint-1"]["creator_wallet"], "dev-1")
 
-    def test_only_creator_sell_closes_position(self):
+    def test_creator_and_non_creator_sells_do_not_close_position(self):
         pump.process_event({
             "txType": "create", "mint": "mint-1",
             "traderPublicKey": "dev-1", "marketCapSol": 20,
             "vSolInBondingCurve": 30, "initialBuy": 1000,
         }, self.state)
-        wrong = pump.process_event({
-            "txType": "sell", "mint": "mint-1",
-            "traderPublicKey": "other", "marketCapSol": 25,
-        }, self.state)
-        self.assertEqual(wrong, "hold")
-        self.assertIn("mint-1", self.state["positions"])
-        sold = pump.process_event({
-            "txType": "sell", "mint": "mint-1",
-            "traderPublicKey": "dev-1", "marketCapSol": 25,
-        }, self.state)
-        self.assertEqual(sold, "paper_sold")
-        self.assertNotIn("mint-1", self.state["positions"])
-        self.assertEqual(len(self.state["trades"]), 2)
+        for trader in ("other", "dev-1"):
+            with self.subTest(trader=trader):
+                result = pump.process_event({
+                    "txType": "sell", "mint": "mint-1",
+                    "traderPublicKey": trader, "marketCapSol": 25,
+                }, self.state)
+                self.assertEqual(result, "hold")
+                self.assertIn("mint-1", self.state["positions"])
+        self.assertEqual(len(self.state["trades"]), 1)
 
     def test_duplicate_create_is_not_bought_twice(self):
         event = {
@@ -280,7 +276,7 @@ class PumpFunPaperTests(unittest.TestCase):
             self.assertEqual(len(recovered["trades"]), 1)
             self.assertEqual(len(list(Path(directory).glob("paper.json.legacy-*.json"))), 1)
 
-    def test_take_profit_at_50_percent_closes_on_any_token_trade(self):
+    def test_token_buy_does_not_trigger_take_profit_without_verified_price(self):
         pump.process_event({
             "txType": "create", "mint": "mint-tp",
             "traderPublicKey": "dev-1", "marketCapSol": 20,
@@ -292,9 +288,8 @@ class PumpFunPaperTests(unittest.TestCase):
         }, self.state)
         self.assertEqual(result, "hold")
         self.assertIn("mint-tp", self.state["positions"])
-        closed = self.state["trades"][-1]
-        self.assertEqual(closed["exit_reason"], "take_profit_50_percent")
-        self.assertGreater(closed["realized_pnl_sol"], 0)
+        self.assertEqual(len(self.state["trades"]), 1)
+        self.assertEqual(self.state["trades"][0]["status"], "paper_open")
 
     def test_non_creator_sell_below_target_does_not_close(self):
         pump.process_event({
