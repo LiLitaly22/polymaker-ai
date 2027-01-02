@@ -19,12 +19,13 @@ It does not import wallet, RPC, swap, or live-order code.
 
 ## Strategy and risk settings
 
-The existing strategy rules are preserved: 30 completed candles on both
-timeframes, movement score at least 65, aligned EMA trend, dip/rebound,
-relative-volume confirmation, buy-pressure confirmation, and configured
-minimum liquidity and five-minute volume. Each simulated entry remains capped
-at $3. Estimated round-trip costs are deducted; take-profit and stop-loss
-thresholds remain unchanged.
+The strategy requires 30 completed candles on both timeframes, movement score
+at least 65, aligned EMA trend, dip/rebound, relative-volume confirmation,
+buy-pressure confirmation, configured minimum liquidity and five-minute volume,
+and a latest completed one-minute candle with a 1.0%–2.0% high-to-low range.
+Each simulated entry remains capped at $3. Paper exits are fixed at +15% net
+profit or -15% net loss after estimated round-trip costs. Trend-break exits are
+disabled; only the take-profit and stop-loss close a position.
 
 ## Important interpretation
 
