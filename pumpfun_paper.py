@@ -7,12 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import base64
+import hashlib
 import math
 import os
+import struct
 import threading
 import time
 from datetime import datetime, timezone
 import requests
+from solders.pubkey import Pubkey
 
 from pumpfun_live import get_live_position, handle_live_event
 from urllib.parse import quote
@@ -29,6 +33,8 @@ STOP_LOSS_MULTIPLE = float(os.environ.get("PUMP_FUN_STOP_LOSS_MULTIPLE", "0.80")
 MARKET_POLL_SECONDS = 15
 DEX_TOKEN_PAIRS_URL = "https://api.dexscreener.com/token-pairs/v1/solana/{mint}"
 PUMP_FUN_COIN_DATA_URL = "https://frontend-api-v3.pump.fun/coins-v2/{mint}"
+PUMP_PROGRAM_ID = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+BONDING_CURVE_DISCRIMINATOR = hashlib.sha256(b"account:BondingCurve").digest()[:8]
 SOL_MINT = "So11111111111111111111111111111111111111112"
 EXIT_SLIPPAGE = 0.01
 TAKE_PROFIT_MULTIPLE = float(os.environ.get("PUMP_FUN_TAKE_PROFIT_MULTIPLE", "1.5"))
@@ -258,6 +264,50 @@ def process_market_price(state, mint, price_native, now=None):
     return close_paper_position(state, mint, price_native, reason)
 
 
+def solana_bonding_curve_price(mint, session=None):
+    """Read and validate Pump.fun bonding-curve reserves directly through Solana RPC."""
+    endpoint = os.environ.get("SOLANA_RPC_URL", "").strip()
+    if not endpoint.startswith("https://"):
+        return None
+    session = session or _DEX_SESSION
+    mint_key = Pubkey.from_string(mint)
+    program_key = Pubkey.from_string(PUMP_PROGRAM_ID)
+    curve_key, _ = Pubkey.find_program_address(
+        [b"bonding-curve", bytes(mint_key)], program_key
+    )
+    response = session.post(
+        endpoint,
+        json={
+            "jsonrpc": "2.0", "id": 1, "method": "getAccountInfo",
+            "params": [
+                str(curve_key),
+                {"encoding": "base64", "commitment": "processed"},
+            ],
+        },
+        timeout=8,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("error"):
+        return None
+    value = ((payload.get("result") or {}).get("value"))
+    if not isinstance(value, dict) or value.get("owner") != PUMP_PROGRAM_ID:
+        return None
+    encoded = value.get("data")
+    if not isinstance(encoded, list) or len(encoded) < 1 or not isinstance(encoded[0], str):
+        return None
+    raw = base64.b64decode(encoded[0], validate=True)
+    if len(raw) < 49 or raw[:8] != BONDING_CURVE_DISCRIMINATOR:
+        return None
+    virtual_tokens = struct.unpack_from("<Q", raw, 8)[0]
+    virtual_sol = struct.unpack_from("<Q", raw, 16)[0]
+    complete = raw[48]
+    if complete != 0 or virtual_tokens <= 0 or virtual_sol <= 0:
+        return None
+    price_native = (virtual_sol / 1_000_000_000) / (virtual_tokens / 1_000_000)
+    return price_native if math.isfinite(price_native) and price_native > 0 else None
+
+
 def pumpfun_bonding_curve_price(mint, session=None):
     """Read a pre-graduation SOL curve price from Pump.fun's public coin endpoint."""
     session = session or _DEX_SESSION
@@ -319,19 +369,27 @@ def poll_open_positions_once(state=None, session=None, now=None):
             price_native = None
             price_source = None
             try:
-                price_native = pumpfun_bonding_curve_price(mint, session=session)
+                price_native = solana_bonding_curve_price(mint, session=session)
                 if price_native is not None:
-                    price_source = "pumpfun_curve"
+                    price_source = "helius_solana_rpc_curve"
             except (requests.RequestException, ValueError, TypeError, KeyError):
-                # The public coin endpoint may be unavailable for migrated tokens;
-                # continue to the independent DEX pool price source.
                 pass
             if price_native is None:
-                price_native = dexscreener_sol_price(mint, session=session)
-                if price_native is not None:
-                    price_source = "dexscreener_sol_pool"
+                try:
+                    price_native = pumpfun_bonding_curve_price(mint, session=session)
+                    if price_native is not None:
+                        price_source = "pumpfun_coin_api_curve"
+                except (requests.RequestException, ValueError, TypeError, KeyError):
+                    pass
             if price_native is None:
-                results[mint] = "price_unavailable"
+                try:
+                    price_native = dexscreener_sol_price(mint, session=session)
+                    if price_native is not None:
+                        price_source = "dexscreener_sol_pool"
+                except (requests.RequestException, ValueError, TypeError, KeyError):
+                    pass
+            if price_native is None:
+                results[mint] = "price_unavailable:rpc_curve_or_coin_api_or_dex"
                 continue
             result = process_market_price(state, mint, price_native, now=now)
             results[mint] = result + ":" + str(price_source)
