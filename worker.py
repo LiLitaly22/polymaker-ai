@@ -713,6 +713,10 @@ def start_paper_monitors():
         "live_execution_forced_off=true",
         flush=True,
     )
+    try:
+        print("PAPER LEDGER STARTUP STATUS:", paper_status_snapshot(), flush=True)
+    except Exception as error:
+        print("PAPER LEDGER STARTUP STATUS UNAVAILABLE:", type(error).__name__, flush=True)
     return pumpfun_thread, established_thread
 
 
