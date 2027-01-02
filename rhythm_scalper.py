@@ -34,6 +34,9 @@ class ScalperConfig:
     max_trade_usd: float = 3.0
     cooldown_candles: int = 2
     min_movement_score: float = 65.0
+    require_ema_confirmation: bool = True
+    require_five_minute_bullish: bool = True
+    require_dip_rebound: bool = True
 
 
 def new_state(mint: str = DESIGNATED_MINT) -> dict[str, Any]:
@@ -176,14 +179,17 @@ def evaluate_tick(
         "relative_volume": round(float(relative_volume), 4),
         "min_relative_volume": float(config.min_relative_volume),
         "dip_rebound": bool(dip_rebound),
+        "require_ema_confirmation": bool(config.require_ema_confirmation),
+        "require_five_minute_bullish": bool(config.require_five_minute_bullish),
+        "require_dip_rebound": bool(config.require_dip_rebound),
     }
     confirmed = (
         movement["score"] >= config.min_movement_score
-        and entry_checks["ema9_above_ema21"]
-        and entry_checks["five_minute_bullish"]
+        and (not config.require_ema_confirmation or entry_checks["ema9_above_ema21"])
+        and (not config.require_five_minute_bullish or entry_checks["five_minute_bullish"])
         and buy_ratio >= config.min_buy_ratio
         and relative_volume >= config.min_relative_volume
-        and dip_rebound
+        and (not config.require_dip_rebound or dip_rebound)
     )
     if not confirmed:
         return {"action": "HOLD", "reason": "entry_confirmation_missing",
