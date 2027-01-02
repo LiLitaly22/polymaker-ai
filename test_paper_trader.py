@@ -36,6 +36,29 @@ class PaperTraderTests(unittest.TestCase):
                     again = paper_trader.load_state()
                     self.assertEqual(again["cash"], 987.65)
 
+    def test_dec25_total_open_exposure_is_capped_at_100_dollars(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state_path = Path(directory) / "paper_state.json"
+            opportunities = [
+                {"market_id": "btc-window-1", "price_1": 0.49, "price_2": 0.50,
+                 "size_1": 500, "size_2": 500},
+                {"market_id": "btc-window-2", "price_1": 0.49, "price_2": 0.50,
+                 "size_1": 500, "size_2": 500},
+            ]
+            with patch.object(paper_trader, "STATE_PATH", str(state_path)), \
+                 patch.object(paper_trader, "MAX_TRADE_BUDGET", 100.0), \
+                 patch.object(paper_trader, "MAX_TOTAL_EXPOSURE", 100.0):
+                state = paper_trader.process_opportunities(
+                    opportunities, market_fetcher=lambda _: {"closed": False}
+                )
+            self.assertEqual(len(state["positions"]), 1)
+            exposure = sum(item["cost"] for item in state["positions"].values())
+            self.assertLessEqual(exposure, 100.0 + 1e-8)
+            self.assertAlmostEqual(exposure, 100.0, places=6)
+
+    def test_dec25_baseline_does_not_enable_later_early_exit_rule(self):
+        self.assertFalse(paper_trader.EARLY_EXIT_ENABLED)
+
     def test_opportunity_opens_pair_and_persists_state(self):
         with tempfile.TemporaryDirectory() as directory:
             state_path = Path(directory) / "paper_state.json"
