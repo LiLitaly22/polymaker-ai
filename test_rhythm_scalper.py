@@ -70,6 +70,17 @@ class RhythmScalperTests(unittest.TestCase):
         self.assertTrue(result["paper_only"])
         self.assertFalse(result["live_order_submitted"])
 
+    def test_entry_hold_explains_each_failed_gate(self):
+        result = evaluate_tick(
+            DESIGNATED_MINT, candles(), candles(),
+            market(buys_m5=1, sells_m5=20), new_state(),
+            config(min_movement_score=20, min_buy_ratio=0.35),
+        )
+        self.assertEqual(result["reason"], "entry_confirmation_missing")
+        self.assertIn("entry_checks", result)
+        self.assertLess(result["entry_checks"]["buy_ratio"], 0.35)
+        self.assertIn("five_minute_bullish", result["entry_checks"])
+
     def test_insufficient_history_holds(self):
         result = evaluate_tick(DESIGNATED_MINT, candles(20), candles(),
                                market(), new_state(), config())
