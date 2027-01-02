@@ -70,13 +70,13 @@ class PolymarketUSScannerTests(unittest.TestCase):
         diagnostics = {}
         result = discover_btc_markets(client, NOW, diagnostics=diagnostics)
         self.assertEqual(len(result), 1)
-        self.assertEqual(diagnostics, {
-            "pages_fetched": 1,
-            "markets_returned": 3,
-            "btc_asset_markets": 2,
-            "btc_markets_in_window": 1,
-            "tradable_binary_btc_markets": 1,
-        })
+        self.assertEqual(diagnostics["pages_fetched"], 1)
+        self.assertEqual(diagnostics["markets_returned"], 3)
+        self.assertEqual(diagnostics["btc_asset_markets"], 2)
+        self.assertEqual(diagnostics["btc_markets_in_window"], 1)
+        self.assertEqual(diagnostics["tradable_binary_btc_markets"], 1)
+        self.assertIn("assetPriceTerms", diagnostics["sample_market_keys"])
+        self.assertEqual(diagnostics["sample_question"], "Bitcoin Up or Down?")
 
     def test_paginates_past_a_full_first_page(self):
         first_page = []
