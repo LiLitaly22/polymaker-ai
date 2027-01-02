@@ -141,6 +141,18 @@ class RhythmScalperRunnerTests(unittest.TestCase):
         self.assertIn("pool-123", session.calls[0][0])
         self.assertEqual(session.calls[0][1]["params"]["token"], "base")
 
+    def test_low_volume_probe_is_isolated_and_keeps_three_dollar_cap(self):
+        runner = PaperRunner(self.ledger, cfg(), FakeMarket(), FakeCandleFeed())
+        profile = runner.experimental_profiles["low_volume_probe"]
+        self.assertEqual(profile.min_liquidity_usd, 5000.0)
+        self.assertEqual(profile.min_volume_5m_usd, 50.0)
+        self.assertEqual(profile.min_buy_ratio, 0.45)
+        self.assertEqual(profile.min_relative_volume, 0.80)
+        self.assertEqual(profile.min_movement_score, 45.0)
+        self.assertEqual(profile.max_trade_usd, 3.0)
+        self.assertEqual(runner.cfg.min_liquidity_usd, 10000.0)
+        self.assertEqual(runner.cfg.min_volume_5m_usd, 1000.0)
+
     def test_runner_opens_paper_position_when_real_candle_data_confirms_entry(self):
         runner = PaperRunner(self.ledger, cfg(), FakeMarket(), FakeCandleFeed())
         result = runner.tick(force=True)
