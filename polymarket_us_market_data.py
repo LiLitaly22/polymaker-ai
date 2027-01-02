@@ -58,6 +58,14 @@ class PolymarketUSMarketData:
             raise PublicMarketDataError("Unsupported public market-list filter")
         return self._get("/v1/markets", params=filters or None)
 
+    def search(self, query: str, limit: int = 100) -> dict:
+        """Search public Polymarket US events and markets without credentials."""
+        if not isinstance(query, str) or not query.strip() or len(query) > 120:
+            raise PublicMarketDataError("A valid public search query is required")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise PublicMarketDataError("Search limit must be between 1 and 100")
+        return self._get("/v1/search", params={"query": query.strip(), "limit": limit})
+
     def get_bbo(self, market_slug: str) -> dict:
         """Get current best bid/offer and market stats for one market."""
         if not isinstance(market_slug, str) or not market_slug.strip() or len(market_slug) > 256:
