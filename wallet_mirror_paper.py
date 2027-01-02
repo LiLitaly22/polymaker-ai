@@ -205,15 +205,17 @@ def _parse_trade(trade, source_wallet):
     # Provider timestamps can vary between repeated history reads. Use transaction
     # signature + swap index as stable identity when available.
     fallback_time = trade.get("timestamp", trade.get("time", ""))
+    legacy_trade_id = f"{tx or 'no-tx'}:{swap_index}:{mint}:{side}:{fallback_time}"
     trade_id = (
         f"{tx}:{swap_index}:{mint}:{side}"
-        if tx else f"no-tx:{swap_index}:{mint}:{side}:{fallback_time}"
+        if tx else legacy_trade_id
     )
     timestamp = _parse_time(
         trade.get("timestamp") or trade.get("time") or trade.get("blockTime")
     )
     return {
         "id": trade_id,
+        "legacy_id": legacy_trade_id,
         "side": side,
         "mint": mint,
         "symbol": token.get("symbol") or to_obj.get("symbol") or from_obj.get("symbol") or "UNKNOWN",
@@ -488,7 +490,7 @@ def poll_once(state=None, session=None, now=None):
 
     # First poll seeds the cursor only. Never replay old buys as new paper entries.
     if not state.get("initialized"):
-        state["seen_trade_ids"] = [item["id"] for item in parsed][-2000:]
+        state["seen_trade_ids"] = [key for item in parsed for key in (item["id"], item.get("legacy_id")) if key][-2000:]
         state["initialized"] = True
         state["last_poll_at"] = _utc_iso(now)
         if parsed:
@@ -507,10 +509,13 @@ def poll_once(state=None, session=None, now=None):
     seen = set(seen_ids)
     buys = sells = 0
     for trade in parsed:
-        if trade["id"] in seen:
+        if trade["id"] in seen or trade.get("legacy_id") in seen:
             continue
         seen.add(trade["id"])
         seen_ids.append(trade["id"])
+        if trade.get("legacy_id"):
+            seen.add(trade["legacy_id"])
+            seen_ids.append(trade["legacy_id"])
         state["last_trade_at"] = trade["timestamp"]
         if trade["side"] == "buy":
             required_cash = BUY_USD * (1 + FEE_BPS / 10000.0)
@@ -572,7 +577,14 @@ def paper_summary(state=None):
     state = state if state is not None else load_state()
     closed = state.get("closed_positions", [])
     open_positions = state.get("open_positions", [])
-    pnl = sum(_number(item.get("pnl_usd")) for item in state.get("realized_exits", []))
+    closed_lot_ids = {item.get("lot_id") for item in closed}
+    closed_pnl = sum(_number(item.get("pnl_usd")) for item in closed)
+    open_realized_pnl = sum(
+        _number(item.get("pnl_usd"))
+        for item in state.get("realized_exits", [])
+        if item.get("lot_id") not in closed_lot_ids
+    )
+    pnl = closed_pnl + open_realized_pnl
     wins = sum(1 for item in closed if _number(item.get("pnl_usd")) > 0)
     holds = [_number(item.get("actual_hold_seconds")) for item in closed]
     return {
