@@ -125,8 +125,11 @@ def _confirm(signature: str) -> dict:
     raise LiveTradingError("Transaction was submitted but confirmation is unresolved; manual reconciliation required")
 
 
+MAX_TRADE_USD = 2.0
+
+
 def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
-                  idempotency_key: str, max_trade_usd: float = 3.0) -> dict:
+                  idempotency_key: str, max_trade_usd: float = MAX_TRADE_USD) -> dict:
     """Submit exactly one locally signed trade after strict preflight checks.
 
     Caller must persist its own strategy decision and must not retry an unresolved
@@ -140,8 +143,8 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
         raise LiveTradingError("Token mint is malformed")
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise LiveTradingError("A unique idempotency key is required")
-    if max_trade_usd != 3.0:
-        raise LiveTradingError("Initial live trade cap is fixed at $3 USD")
+    if max_trade_usd != MAX_TRADE_USD:
+        raise LiveTradingError("Initial live trade cap is fixed at $2 USD")
     if action == "buy":
         try:
             sol_amount = float(amount)
@@ -165,8 +168,8 @@ def execute_trade(*, action: str, mint: str, amount, denominated_in_sol: bool,
             raise LiveTradingError("Duplicate trade request blocked")
         if action == "buy":
             sol_usd = _sol_usd()
-            if float(amount) * sol_usd > 3.0:
-                raise LiveTradingError("Buy exceeds the $3 USD per-trade cap at the current SOL price")
+            if float(amount) * sol_usd > MAX_TRADE_USD:
+                raise LiveTradingError("Buy exceeds the $2 USD per-trade cap at the current SOL price")
             balance = _wallet_balance_sol(address)
             reserve = 0.02
             if balance < float(amount) + reserve:
@@ -496,6 +499,8 @@ def live_readiness() -> dict:
         trade_sol = float(os.environ.get("PUMP_FUN_LIVE_TRADE_SOL", "0.01"))
         if not (0 < trade_sol <= 0.05):
             raise LiveTradingError("Configured live buy amount is outside the safe range")
+        if trade_sol * _sol_usd() > MAX_TRADE_USD:
+            raise LiveTradingError("Configured buy exceeds the $2 USD per-trade cap")
         return {"enabled": True, "ready": True, "mode": "live"}
     except Exception as error:
         return {"enabled": True, "ready": False, "mode": "blocked",
