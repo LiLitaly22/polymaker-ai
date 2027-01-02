@@ -37,6 +37,9 @@ class ScalperConfig:
     require_ema_confirmation: bool = True
     require_five_minute_bullish: bool = True
     require_dip_rebound: bool = True
+    min_candle_range_pct: float = 1.0
+    max_candle_range_pct: float = 2.0
+    exit_on_trend_break: bool = False
 
 
 def new_state(mint: str = DESIGNATED_MINT) -> dict[str, Any]:
@@ -51,7 +54,8 @@ def _valid_config(config: ScalperConfig) -> None:
         config.min_buy_ratio, config.min_relative_volume,
         config.round_trip_cost_bps, config.take_profit_net_bps,
         config.stop_loss_net_bps, config.max_trade_usd,
-        config.min_movement_score,
+        config.min_movement_score, config.min_candle_range_pct,
+        config.max_candle_range_pct,
     )
     if any(isinstance(v, bool) or not isinstance(v, (int, float))
            or not math.isfinite(v) for v in values):
@@ -59,7 +63,8 @@ def _valid_config(config: ScalperConfig) -> None:
     if any(v < 0 for v in values):
         raise ValueError("Scalper limits cannot be negative")
     if (config.min_buy_ratio > 1 or config.cooldown_candles < 0
-            or config.min_movement_score > 100):
+            or config.min_movement_score > 100
+            or config.min_candle_range_pct > config.max_candle_range_pct):
         raise ValueError("Invalid buying-pressure or cooldown setting")
 
 
@@ -82,7 +87,11 @@ def evaluate_tick(
 
     try:
         movement = score_candidate(candles_1m, candles_5m, market_data)
-        close = float(candles_1m[-1]["close"])
+        latest = candles_1m[-1]
+        candle_open = float(latest["open"])
+        candle_high = float(latest["high"])
+        candle_low = float(latest["low"])
+        close = float(latest["close"])
         prior_close = float(candles_1m[-2]["close"])
         recent_low = min(float(row["low"]) for row in candles_1m[-4:-1])
         liquidity = float(market_data.get("liquidity_usd", 0))
@@ -93,9 +102,11 @@ def evaluate_tick(
         return {"action": "HOLD", "reason": "invalid_market_data", "paper_only": True}
 
     if not all(math.isfinite(v) for v in
-               (close, prior_close, recent_low, liquidity, volume_5m, buys, sells)):
+               (candle_open, candle_high, candle_low, close, prior_close, recent_low, liquidity, volume_5m, buys, sells)):
         return {"action": "HOLD", "reason": "non_finite_market_data", "paper_only": True}
-    if close <= 0 or prior_close <= 0 or liquidity < 0 or volume_5m < 0 or buys < 0 or sells < 0:
+    if (candle_open <= 0 or candle_high < candle_low or candle_low <= 0
+            or close <= 0 or prior_close <= 0 or liquidity < 0 or volume_5m < 0
+            or buys < 0 or sells < 0):
         return {"action": "HOLD", "reason": "invalid_market_data", "paper_only": True}
     market_checks = {
         "liquidity_usd": round(liquidity, 2),
@@ -108,6 +119,7 @@ def evaluate_tick(
     features = movement["features"]["1m"]
     buy_ratio = buys / (buys + sells) if buys + sells > 0 else 0.0
     relative_volume = features["relative_volume"]
+    candle_range_pct = (candle_high - candle_low) / candle_open * 100.0
     position = state.get("position")
     candle_id = candles_1m[-1].get("timestamp")
 
@@ -131,7 +143,7 @@ def evaluate_tick(
             reason = "net_take_profit"
         elif net_bps <= -config.stop_loss_net_bps:
             reason = "net_stop_loss"
-        elif trend_broken:
+        elif config.exit_on_trend_break and trend_broken:
             reason = "momentum_or_buy_pressure_broke"
         if reason:
             trade = {
@@ -177,6 +189,9 @@ def evaluate_tick(
         "buy_ratio": round(buy_ratio, 4),
         "min_buy_ratio": float(config.min_buy_ratio),
         "relative_volume": round(float(relative_volume), 4),
+        "latest_1m_candle_range_pct": round(candle_range_pct, 4),
+        "min_candle_range_pct": float(config.min_candle_range_pct),
+        "max_candle_range_pct": float(config.max_candle_range_pct),
         "min_relative_volume": float(config.min_relative_volume),
         "dip_rebound": bool(dip_rebound),
         "require_ema_confirmation": bool(config.require_ema_confirmation),
@@ -189,6 +204,7 @@ def evaluate_tick(
         and (not config.require_five_minute_bullish or entry_checks["five_minute_bullish"])
         and buy_ratio >= config.min_buy_ratio
         and relative_volume >= config.min_relative_volume
+        and config.min_candle_range_pct <= candle_range_pct <= config.max_candle_range_pct
         and (not config.require_dip_rebound or dip_rebound)
     )
     if not confirmed:
