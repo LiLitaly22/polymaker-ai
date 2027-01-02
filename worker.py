@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from polymarket_us_scanner import fetch_btc_market_snapshots
 import established_coin_strategy as established_strategy
 import pumpfun_paper
+import pumpfun_callout_follower
 import raydium_live as live_adapter
 import telegram_control
 import wallet_mirror_paper
@@ -28,7 +29,7 @@ from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
 
 wallet_links = WalletLinkManager()
-_PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None, "wallet_mirror": None}
+_PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None, "wallet_mirror": None, "callout_follower": None}
 
 
 def paper_status_snapshot():
@@ -65,6 +66,7 @@ def paper_status_snapshot():
             "price_preflight_retries": pumpfun_paper.PRICE_PREFLIGHT_RETRIES,
         },
         "wallet_mirror_paper": wallet_mirror_paper.paper_summary(),
+        "pumpfun_callout_follower": pumpfun_callout_follower.monitor_status(),
         "established_coin": {
             "position_open": isinstance(established_position, dict),
             "position_symbol": (
@@ -713,6 +715,8 @@ def start_paper_monitors():
     pumpfun_thread = pumpfun_paper.start_monitor()
     established_thread = established_strategy.start_monitor()
     wallet_mirror_thread = wallet_mirror_paper.start_monitor()
+    callout_follower_thread = pumpfun_callout_follower.start_monitor()
+    _PAPER_MONITOR_THREADS["callout_follower"] = callout_follower_thread
     _PAPER_MONITOR_THREADS["pumpfun"] = pumpfun_thread
     _PAPER_MONITOR_THREADS["established_coin"] = established_thread
     _PAPER_MONITOR_THREADS["wallet_mirror"] = wallet_mirror_thread
@@ -721,6 +725,7 @@ def start_paper_monitors():
         "pumpfun_alive=", bool(pumpfun_thread and pumpfun_thread.is_alive()),
         "established_alive=", bool(established_thread and established_thread.is_alive()),
         "wallet_mirror_alive=", bool(wallet_mirror_thread and wallet_mirror_thread.is_alive()),
+        "callout_follower_alive=", bool(callout_follower_thread and callout_follower_thread.is_alive()),
         "live_execution_forced_off=true",
         flush=True,
     )
