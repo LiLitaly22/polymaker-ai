@@ -3,13 +3,24 @@ from rhythm_micro import RhythmMicroEngine
 
 
 def rhythm_rows(last_close=1.01):
+    # Three genuine repeated support pivots and three repeated ceiling pivots.
+    # The gradual slopes avoid flat regions being counted as dozens of swing
+    # points by the engine's local-extrema detector.
+    lows = [
+        1.02, 1.015, 1.01, 1.0, 1.01, 1.02, 1.03, 1.02,
+        1.01, 1.005, 1.0, 1.01, 1.02, 1.03, 1.02, 1.01,
+        1.005, 1.0, 1.01, 1.02, 1.03, 1.02, 1.01, 1.005,
+    ]
+    highs = [
+        1.01, 1.012, 1.014, 1.016, 1.018, 1.02, 1.03, 1.02,
+        1.018, 1.016, 1.014, 1.016, 1.02, 1.03, 1.02, 1.018,
+        1.016, 1.014, 1.016, 1.02, 1.03, 1.02, 1.018, 1.016,
+    ]
     rows = []
     for i in range(24):
-        low = 1.0 if i in (3, 10, 17) else 1.01
-        high = 1.03 if i in (6, 13, 20) else 1.02
         close = last_close if i == 23 else 1.01
-        rows.append({"timestamp": i, "open": 1.01, "high": high,
-                     "low": low, "close": close, "volume_sol": 0.1,
+        rows.append({"timestamp": i, "open": 1.01, "high": highs[i],
+                     "low": lows[i], "close": close, "volume_sol": 0.1,
                      "buys": 2, "sells": 1})
     return rows
 
