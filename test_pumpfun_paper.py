@@ -127,6 +127,30 @@ class PumpFunPaperTests(unittest.TestCase):
         self.assertEqual(result, "paper_sold")
         self.assertEqual(self.state["trades"][-1]["exit_reason"], "time_exit_30m")
 
+    def test_solana_rpc_curve_price_validates_owner_discriminator_and_reserves(self):
+        import base64
+        import struct
+        raw = bytearray(49)
+        raw[:8] = pump.BONDING_CURVE_DISCRIMINATOR
+        struct.pack_into("<Q", raw, 8, 1_000_000_000_000_000)
+        struct.pack_into("<Q", raw, 16, 30_000_000_000)
+        raw[48] = 0
+        class Response:
+            def raise_for_status(self):
+                return None
+            def json(self):
+                return {"result": {"value": {
+                    "owner": pump.PUMP_PROGRAM_ID,
+                    "data": [base64.b64encode(raw).decode("ascii"), "base64"],
+                }}}
+        class Session:
+            def post(self, url, json, timeout):
+                self.request = json
+                return Response()
+        with patch.dict("os.environ", {"SOLANA_RPC_URL": "https://rpc.example"}):
+            price = pump.solana_bonding_curve_price(pump.SOL_MINT, Session())
+        self.assertAlmostEqual(price, 0.00000003)
+
     def test_pumpfun_curve_price_uses_virtual_sol_and_token_reserves(self):
         class Response:
             def raise_for_status(self):
