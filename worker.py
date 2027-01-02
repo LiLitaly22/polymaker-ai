@@ -17,6 +17,7 @@ import established_coin_strategy as established_strategy
 import pumpfun_paper
 import raydium_live as live_adapter
 import telegram_control
+import wallet_mirror_paper
 from bitquery_readonly import BitqueryReadOnlyMonitor
 from massive_market_data import MassiveDataError, verify_connection as verify_massive_connection
 
@@ -27,7 +28,7 @@ from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
 
 wallet_links = WalletLinkManager()
-_PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None}
+_PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None, "wallet_mirror": None}
 
 
 def paper_status_snapshot():
@@ -63,6 +64,7 @@ def paper_status_snapshot():
             "require_price_preflight": pumpfun_paper.REQUIRE_PRICE_PREFLIGHT,
             "price_preflight_retries": pumpfun_paper.PRICE_PREFLIGHT_RETRIES,
         },
+        "wallet_mirror_paper": wallet_mirror_paper.paper_summary(),
         "established_coin": {
             "position_open": isinstance(established_position, dict),
             "position_symbol": (
@@ -412,6 +414,7 @@ class HealthHandler(BaseHTTPRequestHandler):
             "telegram_configured": bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_ALLOWED_CHAT_ID")),
             "polymarket_us": {"scanner": "btc_up_down_ending_within_20_minutes", "scanner_mode": "read_only", "paper_trading_enabled": False, "live_orders_enabled": False},
             "bitquery_read_only": bitquery_status,
+            "wallet_mirror_paper": wallet_mirror_paper.paper_summary(),
         }).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -709,12 +712,15 @@ def start_paper_monitors():
 
     pumpfun_thread = pumpfun_paper.start_monitor()
     established_thread = established_strategy.start_monitor()
+    wallet_mirror_thread = wallet_mirror_paper.start_monitor()
     _PAPER_MONITOR_THREADS["pumpfun"] = pumpfun_thread
     _PAPER_MONITOR_THREADS["established_coin"] = established_thread
+    _PAPER_MONITOR_THREADS["wallet_mirror"] = wallet_mirror_thread
     print(
         "SOLANA PAPER MONITORS STARTED:",
         "pumpfun_alive=", bool(pumpfun_thread and pumpfun_thread.is_alive()),
         "established_alive=", bool(established_thread and established_thread.is_alive()),
+        "wallet_mirror_alive=", bool(wallet_mirror_thread and wallet_mirror_thread.is_alive()),
         "live_execution_forced_off=true",
         flush=True,
     )
@@ -722,7 +728,7 @@ def start_paper_monitors():
         print("PAPER LEDGER STARTUP STATUS:", paper_status_snapshot(), flush=True)
     except Exception as error:
         print("PAPER LEDGER STARTUP STATUS UNAVAILABLE:", type(error).__name__, flush=True)
-    return pumpfun_thread, established_thread
+    return pumpfun_thread, established_thread, wallet_mirror_thread
 
 
 def run_forever():
