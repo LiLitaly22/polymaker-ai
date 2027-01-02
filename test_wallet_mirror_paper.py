@@ -106,6 +106,18 @@ class WalletMirrorPaperTests(unittest.TestCase):
         )
         self.assertAlmostEqual(lot["entry_price_usd"], 0.5025)
 
+    def test_buy_is_skipped_when_paper_cash_cannot_cover_fixed_budget(self):
+        self.state["initialized"] = True
+        self.state["cash_usd"] = 50.0
+        session = FakeSession([FakeResponse({"trades": [buy_trade()]})])
+        with patch.object(mirror, "API_KEY", "test-key"):
+            result = mirror.poll_once(self.state, session, now=self.now)
+        self.assertEqual(result["buys"], 0)
+        self.assertEqual(self.state["open_positions"], [])
+        self.assertEqual(
+            self.state["skipped_trades"][-1]["reason"], "insufficient_paper_cash"
+        )
+
     def test_source_sell_is_recorded_but_fixed_30_minute_lot_stays_open(self):
         self.state["initialized"] = True
         self.state["open_positions"] = [{
