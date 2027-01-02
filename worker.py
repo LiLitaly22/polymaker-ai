@@ -32,7 +32,7 @@ _PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None}
 
 def paper_status_snapshot():
     """Expose sanitized paper-ledger status without wallet addresses or secrets."""
-    pump_state = pumpfun_paper.load_state()
+    pump_state = pumpfun_paper.load_state(migrate=False)
     established_state = established_strategy._load_state()
     established_position = established_state.get("position")
     paper_history = [
