@@ -15,8 +15,10 @@ class BitqueryReadOnlyTests(unittest.TestCase):
             "https://streaming.bitquery.io/graphql", 403, "Forbidden", {},
             BytesIO(b"invalid token or expired token"),
         )
-        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \\
-             patch.object(bitquery_readonly, "urlopen", side_effect=error):
+        with (
+            patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}),
+            patch.object(bitquery_readonly, "urlopen", side_effect=error),
+        ):
             result = bitquery_readonly.query_latest_solana_trade()
         self.assertEqual(result["error"], "token_invalid_or_expired")
         self.assertNotIn("test-token", str(result))
@@ -29,8 +31,10 @@ class BitqueryReadOnlyTests(unittest.TestCase):
             "https://streaming.bitquery.io/graphql", 403, "Forbidden", {},
             BytesIO(b'access restricted: your plan only allows "realtime"'),
         )
-        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \\
-             patch.object(bitquery_readonly, "urlopen", side_effect=error):
+        with (
+            patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}),
+            patch.object(bitquery_readonly, "urlopen", side_effect=error),
+        ):
             result = bitquery_readonly.query_latest_solana_trade()
         self.assertEqual(result["error"], "plan_dataset_restriction")
 
@@ -47,8 +51,10 @@ class BitqueryReadOnlyTests(unittest.TestCase):
             def __exit__(self, *args): return False
             def read(self): return b'{"errors":[{"message":"private detail"}]}'
 
-        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \
-             patch.object(bitquery_readonly, "urlopen", return_value=Response()):
+        with (
+            patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}),
+            patch.object(bitquery_readonly, "urlopen", return_value=Response()),
+        ):
             result = bitquery_readonly.query_latest_solana_trade()
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "graphql_error")
@@ -66,8 +72,10 @@ class BitqueryReadOnlyTests(unittest.TestCase):
             def __exit__(self, *args): return False
             def read(self): return __import__("json").dumps(payload).encode()
 
-        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \
-             patch.object(bitquery_readonly, "urlopen", return_value=Response()):
+        with (
+            patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}),
+            patch.object(bitquery_readonly, "urlopen", return_value=Response()),
+        ):
             result = bitquery_readonly.query_latest_solana_trade()
         self.assertTrue(result["ok"])
         self.assertTrue(result["trade_found"])
