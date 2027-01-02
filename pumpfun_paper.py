@@ -509,6 +509,7 @@ async def run_forever():
         print("PUMP.FUN PAPER MONITOR DISABLED: PUMPPORTAL_API_KEY is not configured", flush=True)
         return
     import websockets
+    import pumpfun_callout_follower
 
     uri = "wss://pumpportal.fun/api/data?api-key=" + quote(api_key, safe="")
     backoff = 2
@@ -523,6 +524,7 @@ async def run_forever():
                     state = load_state()
                     wallets = list(state["creator_wallets"])
                     open_mints = list(state["positions"].keys())
+                wallets.extend(pumpfun_callout_follower.source_wallets_to_watch())
                 live_position = get_live_position()
                 if live_position:
                     open_mints.append(live_position["mint"])
@@ -531,14 +533,30 @@ async def run_forever():
                 subscribed_wallets = set(wallets)
                 if wallets:
                     await websocket.send(json.dumps({
-                        "method": "subscribeAccountTrade", "keys": wallets
+                        "method": "subscribeAccountTrade", "keys": sorted(subscribed_wallets)
                     }))
+                pumpfun_callout_follower.set_wallet_stream_connected(True)
                 if open_mints:
                     await websocket.send(json.dumps({
                         "method": "subscribeTokenTrade", "keys": open_mints
                     }))
                 backoff = 2
-                async for raw in websocket:
+                while True:
+                    # New caller wallets can be discovered while this socket is
+                    # already open. Subscribe them on this same connection.
+                    pending_wallets = [
+                        wallet for wallet in pumpfun_callout_follower.source_wallets_to_watch()
+                        if wallet not in subscribed_wallets
+                    ]
+                    if pending_wallets:
+                        await websocket.send(json.dumps({
+                            "method": "subscribeAccountTrade", "keys": pending_wallets
+                        }))
+                        subscribed_wallets.update(pending_wallets)
+                    try:
+                        raw = await asyncio.wait_for(websocket.recv(), timeout=1.0)
+                    except asyncio.TimeoutError:
+                        continue
                     try:
                         event = json.loads(raw)
                     except (TypeError, ValueError):
@@ -553,6 +571,9 @@ async def run_forever():
                         if isinstance(message, str):
                             print("PUMP.FUN SERVER MESSAGE:", message[:200], flush=True)
                         continue
+                    caller_result = pumpfun_callout_follower.process_source_trade(event)
+                    if caller_result == "paper_sold":
+                        print("PUMP.FUN CALLER FOLLOWER PAPER SELL: exact caller wallet sold", "mint=", event.get("mint"), flush=True)
                     with _STATE_LOCK:
                         state = load_state()
                         result = process_event(event, state)
@@ -573,14 +594,17 @@ async def run_forever():
                         # open position, including holds. This distinguishes a quiet
                         # market from a connected socket that never delivers events.
                         if (event.get("txType") == "create" or result != "ignored"
+                                or caller_result != "ignored"
                                 or live_result not in ("ignored", "disabled")):
                             print("PUMP.FUN EVENT HANDLED:",
                                   "type=", event.get("txType"),
                                   "paper_result=", result,
+                                  "caller_result=", caller_result,
                                   "live_result=", live_result,
                                   "mint=", event.get("mint"),
                                   paper_summary(state), flush=True)
         except Exception as error:
+            pumpfun_callout_follower.set_wallet_stream_connected(False)
             print("PUMP.FUN WEBSOCKET ERROR:", repr(error), flush=True)
         await asyncio.sleep(backoff)
         backoff = min(60, backoff * 2)
