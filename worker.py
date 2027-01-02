@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from polymarket_us_scanner import fetch_btc_market_snapshots
 import established_coin_strategy as established_strategy
+import pumpfun_paper
 import raydium_live as live_adapter
 import telegram_control
 from bitquery_readonly import BitqueryReadOnlyMonitor
@@ -615,10 +616,31 @@ def massive_connection_check_once():
     return False
 
 
+def start_paper_monitors():
+    """Start Solana strategy monitors with live execution forcibly disabled."""
+    # These overrides are process-local and applied before either monitor starts.
+    # Paper monitors remain usable; live adapters fail closed in this worker.
+    os.environ["PUMP_FUN_LIVE_TRADING_ENABLED"] = "false"
+    os.environ["RAYDIUM_LIVE_TRADING_ENABLED"] = "false"
+    os.environ["RAYDIUM_LAUNCHLAB_LIVE_ENABLED"] = "false"
+
+    pumpfun_thread = pumpfun_paper.start_monitor()
+    established_thread = established_strategy.start_monitor()
+    print(
+        "SOLANA PAPER MONITORS STARTED:",
+        "pumpfun_alive=", bool(pumpfun_thread and pumpfun_thread.is_alive()),
+        "established_alive=", bool(established_thread and established_thread.is_alive()),
+        "live_execution_forced_off=true",
+        flush=True,
+    )
+    return pumpfun_thread, established_thread
+
+
 def run_forever():
     interval = scan_interval_seconds()
     print("SCAN INTERVAL SECONDS:", interval, flush=True)
     start_health_server()
+    start_paper_monitors()
     massive_thread = threading.Thread(target=massive_connection_check_once, name="massive-market-data-check", daemon=True)
     massive_thread.start()
     polymarket_thread = threading.Thread(target=polymarket_scan_loop, name="polymarket-us-btc-scanner", daemon=True)
