@@ -5,6 +5,35 @@ import bitquery_readonly
 
 
 class BitqueryReadOnlyTests(unittest.TestCase):
+    def test_health_query_uses_realtime_dataset(self):
+        self.assertIn("Solana(dataset: realtime)", bitquery_readonly.QUERY)
+
+    def test_classifies_expired_token_without_exposing_response_body(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        error = HTTPError(
+            "https://streaming.bitquery.io/graphql", 403, "Forbidden", {},
+            BytesIO(b"invalid token or expired token"),
+        )
+        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \\
+             patch.object(bitquery_readonly, "urlopen", side_effect=error):
+            result = bitquery_readonly.query_latest_solana_trade()
+        self.assertEqual(result["error"], "token_invalid_or_expired")
+        self.assertNotIn("test-token", str(result))
+        self.assertNotIn("invalid token", str(result))
+
+    def test_classifies_plan_dataset_restriction(self):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        error = HTTPError(
+            "https://streaming.bitquery.io/graphql", 403, "Forbidden", {},
+            BytesIO(b'access restricted: your plan only allows "realtime"'),
+        )
+        with patch.dict("os.environ", {"BITQUERY_ACCESS_TOKEN": "test-token"}), \\
+             patch.object(bitquery_readonly, "urlopen", side_effect=error):
+            result = bitquery_readonly.query_latest_solana_trade()
+        self.assertEqual(result["error"], "plan_dataset_restriction")
+
     def test_missing_token_fails_closed_without_network(self):
         with patch.dict("os.environ", {}, clear=True):
             result = bitquery_readonly.query_latest_solana_trade()
