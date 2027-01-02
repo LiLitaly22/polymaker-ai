@@ -6,6 +6,7 @@ import worker
 
 
 class WorkerTests(unittest.TestCase):
+    # Full-suite verification snapshot for the paper wallet-mirror monitor.
     def test_start_paper_monitors_forces_live_off_before_starting(self):
         with patch.dict("os.environ", {
             "PUMP_FUN_LIVE_TRADING_ENABLED": "true",
