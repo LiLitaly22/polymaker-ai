@@ -27,6 +27,49 @@ from wallet_link import PUBLIC_ORIGIN, WalletLinkError, WalletLinkManager
 
 
 wallet_links = WalletLinkManager()
+_PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None}
+
+
+def paper_status_snapshot():
+    """Expose sanitized paper-ledger status without wallet addresses or secrets."""
+    pump_state = pumpfun_paper.load_state()
+    established_state = established_strategy._load_state()
+    established_position = established_state.get("position")
+    paper_history = [
+        item for item in established_state.get("history", [])
+        if isinstance(item, dict) and item.get("mode") == "paper"
+    ]
+    return {
+        "status": "ok",
+        "mode": "paper_only",
+        "live_orders_enabled": False,
+        "monitors": {
+            name: bool(thread and thread.is_alive())
+            for name, thread in _PAPER_MONITOR_THREADS.items()
+        },
+        "pumpfun": {
+            **pumpfun_paper.paper_summary(pump_state),
+            "max_open_positions": pumpfun_paper.MAX_OPEN_POSITIONS,
+            "max_hold_seconds": pumpfun_paper.MAX_HOLD_SECONDS,
+        },
+        "established_coin": {
+            "position_open": isinstance(established_position, dict),
+            "position_symbol": (
+                established_position.get("symbol")
+                if isinstance(established_position, dict) else None
+            ),
+            "position_mode": (
+                "live_record_not_executed" if isinstance(established_position, dict)
+                and established_position.get("live") else
+                "paper" if isinstance(established_position, dict) else "flat"
+            ),
+            "closed_paper_trades": len(paper_history),
+            "realized_paper_pnl_lamports": sum(
+                int(item.get("pnl_lamports", 0) or 0) for item in paper_history
+            ),
+        },
+    }
+
 
 # JUP is not an allowed trading asset. This exact legacy mint is recognized only
 # so a stale paper-only record can be cleared after independent zero-balance checks.
@@ -272,6 +315,16 @@ class HealthHandler(BaseHTTPRequestHandler):
                     "state_mutated": False,
                 })
             return
+        if request_path == "/api/paper/status":
+            try:
+                self._send_json(200, paper_status_snapshot())
+            except Exception as error:
+                self._send_json(503, {
+                    "status": "unavailable",
+                    "reason": type(error).__name__,
+                    "live_orders_enabled": False,
+                })
+            return
         if request_path == "/connect":
             try:
                 page = Path(__file__).with_name("wallet_connect.html").read_bytes()
@@ -310,11 +363,15 @@ class HealthHandler(BaseHTTPRequestHandler):
             pumpfun_monitor_status = {"connected": False, "last_error": "live_mode_disabled"}
             active_mode = "manual_command_only"
             active_live_orders = False
+        paper_monitors = {
+            name: bool(thread and thread.is_alive())
+            for name, thread in _PAPER_MONITOR_THREADS.items()
+        }
         jupiter_key_configured = bool(os.environ.get("JUPITER_API_KEY", "").strip())
         raydium_jupiter = {
             "provider": "Established Solana coins (metrics-gated) + Jupiter Swap API V2",
             "mode": "manual_only",
-            "paper_strategy_enabled": False,
+            "paper_strategy_enabled": paper_monitors["established_coin"],
             "jupiter_access_mode": "keyed" if jupiter_key_configured else "keyless_0.5_rps",
             "jupiter_api_key_configured": jupiter_key_configured,
             "live_orders_enabled": False,
@@ -331,8 +388,9 @@ class HealthHandler(BaseHTTPRequestHandler):
                 "readiness": pumpfun_readiness,
                 "monitor": pumpfun_monitor_status,
             },
-            "pumpfun_paper_enabled": False,
-            "established_coin_monitor_enabled": False,
+            "pumpfun_paper_enabled": paper_monitors["pumpfun"],
+            "established_coin_monitor_enabled": paper_monitors["established_coin"],
+            "paper_monitors": paper_monitors,
             "automatic_execution": False,
             "manual_command_only": True,
             "telegram_configured": bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_ALLOWED_CHAT_ID")),
@@ -626,6 +684,8 @@ def start_paper_monitors():
 
     pumpfun_thread = pumpfun_paper.start_monitor()
     established_thread = established_strategy.start_monitor()
+    _PAPER_MONITOR_THREADS["pumpfun"] = pumpfun_thread
+    _PAPER_MONITOR_THREADS["established_coin"] = established_thread
     print(
         "SOLANA PAPER MONITORS STARTED:",
         "pumpfun_alive=", bool(pumpfun_thread and pumpfun_thread.is_alive()),
