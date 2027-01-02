@@ -8,12 +8,17 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
+import time
 
 from polymarket_us_market_data import PolymarketUSMarketData
 
 
 class MarketScanError(RuntimeError):
     """Raised when the public market response cannot be safely interpreted."""
+
+
+MARKET_LIST_CACHE_TTL_SECONDS = 30
+_MARKET_LIST_CACHE: dict[int, tuple[float, list[dict], int]] = {}
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -66,33 +71,41 @@ def discover_btc_markets(
     now = now.astimezone(timezone.utc)
     cutoff = now + timedelta(minutes=window_minutes)
 
-    markets = []
-    seen_market_ids = set()
-    pages_fetched = 0
-    for page in range(10):
-        filters = {
-            "limit": limit, "active": True, "closed": False, "archived": False,
-        }
-        if page:
-            filters["offset"] = page * limit
-        response = client.list_markets(**filters)
-        rows = response.get("markets")
-        if not isinstance(rows, list):
-            raise MarketScanError("Market list response is missing a markets array")
-        pages_fetched += 1
-        new_rows = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            identity = str(row.get("id") or row.get("slug") or "")
-            if identity and identity in seen_market_ids:
-                continue
-            if identity:
-                seen_market_ids.add(identity)
-            new_rows.append(row)
-        markets.extend(new_rows)
-        if len(rows) < limit or not new_rows:
-            break
+    cached = _MARKET_LIST_CACHE.get(limit) if isinstance(client, PolymarketUSMarketData) else None
+    if (cached is not None
+            and time.monotonic() - cached[0] < MARKET_LIST_CACHE_TTL_SECONDS):
+        markets = list(cached[1])
+        pages_fetched = cached[2]
+    else:
+        markets = []
+        seen_market_ids = set()
+        pages_fetched = 0
+        for page in range(10):
+            filters = {
+                "limit": limit, "active": True, "closed": False, "archived": False,
+            }
+            if page:
+                filters["offset"] = page * limit
+            response = client.list_markets(**filters)
+            rows = response.get("markets")
+            if not isinstance(rows, list):
+                raise MarketScanError("Market list response is missing a markets array")
+            pages_fetched += 1
+            new_rows = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                identity = str(row.get("id") or row.get("slug") or "")
+                if identity and identity in seen_market_ids:
+                    continue
+                if identity:
+                    seen_market_ids.add(identity)
+                new_rows.append(row)
+            markets.extend(new_rows)
+            if len(rows) < limit or not new_rows:
+                break
+        if isinstance(client, PolymarketUSMarketData):
+            _MARKET_LIST_CACHE[limit] = (time.monotonic(), list(markets), pages_fetched)
 
     found = []
     btc_asset_count = 0
@@ -142,6 +155,12 @@ def discover_btc_markets(
             "btc_asset_markets": btc_asset_count,
             "btc_markets_in_window": btc_window_count,
             "tradable_binary_btc_markets": len(found),
+            "sample_market_keys": sorted(markets[0].keys()) if markets else [],
+            "sample_question": str(markets[0].get("question") or markets[0].get("title") or "")[:120] if markets else "",
+            "sample_asset_price_terms": (
+                markets[0].get("assetPriceTerms")
+                if isinstance(markets[0].get("assetPriceTerms"), dict) else None
+            ) if markets else None,
         })
     return found
 
