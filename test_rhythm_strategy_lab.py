@@ -23,6 +23,9 @@ class RhythmStrategyLabTests(unittest.TestCase):
                      "low_volume_probe", "aggressive_probe", "early_flow_probe"},
                 )
                 self.assertEqual(len(runner.experimental_states), 6)
+        self.assertEqual(
+            runner.experimental_profiles["early_flow_probe"].min_buy_ratio, 0.55
+        )
                 self.assertTrue(all(
                     state["mint"] == baseline["paper_position"]["mint"]
                     for state in runner.experimental_states.values()
