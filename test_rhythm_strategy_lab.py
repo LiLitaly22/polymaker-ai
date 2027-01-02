@@ -20,9 +20,9 @@ class RhythmStrategyLabTests(unittest.TestCase):
                 self.assertEqual(
                     {row[0] for row in rows},
                     {"earlier_momentum", "faster_exit", "lower_activity_gates",
-                     "low_volume_probe", "aggressive_probe"},
+                     "low_volume_probe", "aggressive_probe", "early_flow_probe"},
                 )
-                self.assertEqual(len(runner.experimental_states), 5)
+                self.assertEqual(len(runner.experimental_states), 6)
                 self.assertTrue(all(
                     state["mint"] == baseline["paper_position"]["mint"]
                     for state in runner.experimental_states.values()
@@ -31,7 +31,7 @@ class RhythmStrategyLabTests(unittest.TestCase):
                     ledger.db.execute(
                         "SELECT COUNT(*) FROM strategy_lab_states"
                     ).fetchone()[0],
-                    5,
+                    6,
                 )
                 # The baseline account remains in its original state table.
                 self.assertEqual(
