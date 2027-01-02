@@ -72,13 +72,13 @@ class RhythmScalperTests(unittest.TestCase):
 
     def test_early_flow_probe_can_enter_without_trend_confirmation(self):
         result = evaluate_tick(
-            DESIGNATED_MINT, candles(growth=0.0), candles(growth=0.0),
+            DESIGNATED_MINT, candles(growth=-0.0005), candles(growth=-0.0005),
             market(liquidity_usd=50000, volume_5m_usd=5000, buys_m5=12, sells_m5=2),
             new_state(),
             config(
                 min_liquidity_usd=5000, min_volume_5m_usd=500,
                 min_buy_ratio=0.65, min_relative_volume=0.8,
-                min_movement_score=0,
+                min_movement_score=-100,
                 require_ema_confirmation=False,
                 require_five_minute_bullish=False,
                 require_dip_rebound=False,
