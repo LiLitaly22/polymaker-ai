@@ -36,6 +36,7 @@ _PAPER_MONITOR_THREADS = {"pumpfun": None, "established_coin": None, "wallet_mir
 def paper_status_snapshot():
     """Expose sanitized paper-ledger status without wallet addresses or secrets."""
     pump_state = pumpfun_paper.load_state(migrate=False)
+    polymaker_state = polymaker_paper.load_state()
     established_state = established_strategy._load_state()
     established_position = established_state.get("position")
     paper_history = [
@@ -65,6 +66,14 @@ def paper_status_snapshot():
             "min_virtual_sol": pumpfun_paper.MIN_VIRTUAL_SOL,
             "require_price_preflight": pumpfun_paper.REQUIRE_PRICE_PREFLIGHT,
             "price_preflight_retries": pumpfun_paper.PRICE_PREFLIGHT_RETRIES,
+        },
+        "polymaker_btc_updown": {
+            **polymaker_paper.paper_performance_summary(polymaker_state),
+            "starting_cash_usd": polymaker_paper.STARTING_CASH,
+            "max_total_exposure_usd": polymaker_paper.MAX_TOTAL_EXPOSURE,
+            "max_trade_budget_usd": polymaker_paper.MAX_TRADE_BUDGET,
+            "early_exit_enabled": polymaker_paper.EARLY_EXIT_ENABLED,
+            "scanner_interval_seconds": scan_interval_seconds(),
         },
         "wallet_mirror_paper": wallet_mirror_paper.paper_summary(),
         "established_coin": {
