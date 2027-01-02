@@ -61,6 +61,38 @@ class PolymarketUSScannerTests(unittest.TestCase):
             "limit": 500, "active": True, "closed": False, "archived": False
         }])
 
+    def test_reports_why_btc_candidates_were_filtered(self):
+        client = FakeClient([
+            market(),
+            market("eth-window", "eth"),
+            market("too-late", "btc", "2026-12-31T12:25:00Z"),
+        ])
+        diagnostics = {}
+        result = discover_btc_markets(client, NOW, diagnostics=diagnostics)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(diagnostics, {
+            "pages_fetched": 1,
+            "markets_returned": 3,
+            "btc_asset_markets": 2,
+            "btc_markets_in_window": 1,
+            "tradable_binary_btc_markets": 1,
+        })
+
+    def test_paginates_past_a_full_first_page(self):
+        first_page = [market(f"eth-{index}", "eth") for index in range(500)]
+        second_page = [market("btc-on-page-two")]
+        class PaginatedClient:
+            def __init__(self):
+                self.offsets = []
+            def list_markets(self, **filters):
+                offset = filters.get("offset", 0)
+                self.offsets.append(offset)
+                return {"markets": first_page if offset == 0 else second_page}
+        client = PaginatedClient()
+        result = discover_btc_markets(client, NOW)
+        self.assertEqual([item["slug"] for item in result], ["btc-on-page-two"])
+        self.assertEqual(client.offsets, [0, 500])
+
     def test_rejects_naive_clock_and_invalid_window(self):
         with self.assertRaises(ValueError):
             discover_btc_markets(FakeClient([]), datetime(2026, 12, 31, 12))
