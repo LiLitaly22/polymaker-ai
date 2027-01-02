@@ -115,16 +115,17 @@ def discover_btc_markets(
         "search_error": None,
     }
     search_markets = []
-    if isinstance(client, PolymarketUSMarketData):
+    search_method = getattr(client, "search", None)
+    if callable(search_method):
         global _SEARCH_CACHE
-        cached_search = _SEARCH_CACHE
+        cached_search = _SEARCH_CACHE if isinstance(client, PolymarketUSMarketData) else None
         if (cached_search is not None
                 and time.monotonic() - cached_search[0] < MARKET_LIST_CACHE_TTL_SECONDS):
             search_markets = list(cached_search[1])
             search_diagnostics.update(cached_search[2])
         else:
             try:
-                search_response = client.search("Bitcoin", limit=100)
+                search_response = search_method("Bitcoin", limit=100)
                 events = search_response.get("events") if isinstance(search_response, dict) else None
                 if not isinstance(events, list):
                     events = []
@@ -148,9 +149,10 @@ def discover_btc_markets(
                 search_diagnostics["search_markets_returned"] = len(search_markets)
             except Exception as error:
                 search_diagnostics["search_error"] = type(error).__name__
-            _SEARCH_CACHE = (
-                time.monotonic(), list(search_markets), dict(search_diagnostics)
-            )
+            if isinstance(client, PolymarketUSMarketData):
+                _SEARCH_CACHE = (
+                    time.monotonic(), list(search_markets), dict(search_diagnostics)
+                )
     if search_markets:
         known = {
             str(item.get("id") or item.get("slug") or "")
