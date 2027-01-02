@@ -70,6 +70,25 @@ class RhythmScalperTests(unittest.TestCase):
         self.assertTrue(result["paper_only"])
         self.assertFalse(result["live_order_submitted"])
 
+    def test_early_flow_probe_can_enter_without_trend_confirmation(self):
+        result = evaluate_tick(
+            DESIGNATED_MINT, candles(growth=0.0), candles(growth=0.0),
+            market(liquidity_usd=50000, volume_5m_usd=5000, buys_m5=12, sells_m5=2),
+            new_state(),
+            config(
+                min_liquidity_usd=5000, min_volume_5m_usd=500,
+                min_buy_ratio=0.65, min_relative_volume=0.8,
+                min_movement_score=0,
+                require_ema_confirmation=False,
+                require_five_minute_bullish=False,
+                require_dip_rebound=False,
+            ),
+        )
+        self.assertEqual(result["action"], "BUY")
+        self.assertFalse(result["entry_checks"]["require_ema_confirmation"])
+        self.assertFalse(result["entry_checks"]["require_five_minute_bullish"])
+        self.assertFalse(result["entry_checks"]["require_dip_rebound"])
+
     def test_open_position_exit_is_not_blocked_by_entry_liquidity_gate(self):
         candles_1m = candles()
         last_close = float(candles_1m[-1]["close"])
