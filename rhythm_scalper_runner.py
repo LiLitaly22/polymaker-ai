@@ -47,8 +47,8 @@ def config_from_env() -> ScalperConfig:
         min_buy_ratio=env_float("PAPER_MIN_BUY_RATIO", 0.55),
         min_relative_volume=env_float("PAPER_MIN_RELATIVE_VOLUME", 1.2),
         round_trip_cost_bps=env_float("PAPER_ROUND_TRIP_COST_BPS", 150),
-        take_profit_net_bps=env_float("PAPER_TAKE_PROFIT_NET_BPS", 100),
-        stop_loss_net_bps=env_float("PAPER_STOP_LOSS_NET_BPS", 200),
+        take_profit_net_bps=env_float("PAPER_TAKE_PROFIT_NET_BPS", 1500),
+        stop_loss_net_bps=env_float("PAPER_STOP_LOSS_NET_BPS", 1500),
         max_trade_usd=3.0,
         cooldown_candles=2,
     )
@@ -352,7 +352,7 @@ class PaperRunner:
             "earlier_momentum": replace(
                 cfg, min_buy_ratio=min(cfg.min_buy_ratio, 0.50),
                 min_relative_volume=min(cfg.min_relative_volume, 1.0),
-                take_profit_net_bps=75.0, stop_loss_net_bps=150.0,
+                take_profit_net_bps=1500.0, stop_loss_net_bps=1500.0,
                 cooldown_candles=1, min_movement_score=55.0,
             ),
             # Deliberately paper-only probe for the current low-volume regime.
@@ -362,7 +362,7 @@ class PaperRunner:
                 min_volume_5m_usd=min(cfg.min_volume_5m_usd, 50.0),
                 min_buy_ratio=min(cfg.min_buy_ratio, 0.45),
                 min_relative_volume=min(cfg.min_relative_volume, 0.80),
-                take_profit_net_bps=100.0, stop_loss_net_bps=200.0,
+                take_profit_net_bps=1500.0, stop_loss_net_bps=1500.0,
                 cooldown_candles=1, min_movement_score=45.0,
             ),
             # More aggressive paper-only experiment. It still requires a bullish
@@ -372,7 +372,7 @@ class PaperRunner:
                 min_volume_5m_usd=min(cfg.min_volume_5m_usd, 50.0),
                 min_buy_ratio=min(cfg.min_buy_ratio, 0.35),
                 min_relative_volume=min(cfg.min_relative_volume, 0.50),
-                take_profit_net_bps=75.0, stop_loss_net_bps=200.0,
+                take_profit_net_bps=1500.0, stop_loss_net_bps=1500.0,
                 cooldown_candles=0, min_movement_score=20.0,
             ),
             # Flow-leading paper test: buys strong, liquid bid pressure before
@@ -383,7 +383,7 @@ class PaperRunner:
                 min_volume_5m_usd=max(500.0, min(cfg.min_volume_5m_usd, 500.0)),
                 min_buy_ratio=max(0.55, cfg.min_buy_ratio),
                 min_relative_volume=max(0.80, min(cfg.min_relative_volume, 0.80)),
-                take_profit_net_bps=75.0, stop_loss_net_bps=200.0,
+                take_profit_net_bps=1500.0, stop_loss_net_bps=1500.0,
                 cooldown_candles=0, min_movement_score=35.0,
                 require_ema_confirmation=False,
                 require_five_minute_bullish=False,
