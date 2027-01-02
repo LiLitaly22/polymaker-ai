@@ -514,23 +514,8 @@ class PaperRunner:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=os.getenv("LOG_LEVEL", "INFO"),
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
-    state_dir = Path(os.getenv("PAPER_STATE_DIR", "/data"))
-    state_dir.mkdir(parents=True, exist_ok=True)
-    if not state_dir.is_dir():
-        raise RuntimeError("PAPER_STATE_DIR must be an attached persistent Railway volume")
-    if not os.access(state_dir, os.W_OK):
-        raise RuntimeError("Paper state volume is not writable")
-    ledger = Ledger(state_dir / "rhythm_scalper_paper.sqlite3")
-    runner = PaperRunner(ledger, config_from_env())
-    try:
-        asyncio.run(runner.run())
-    finally:
-        ledger.save_state(runner.state)
-        ledger.close()
+    from rhythm_micro_runner import main as micro_main
+    micro_main()
 
 
 if __name__ == "__main__":

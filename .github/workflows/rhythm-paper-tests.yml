@@ -24,4 +24,4 @@ jobs:
       - name: Install runner dependencies
         run: python -m pip install requests 'websockets>=12,<16'
       - name: Run focused paper strategy and runner tests
-        run: python -m unittest -v test_rhythm_scalper test_rhythm_scalper_runner test_rhythm_strategy_lab
+        run: python -m unittest -v test_rhythm_scalper test_rhythm_scalper_runner test_rhythm_strategy_lab test_rhythm_micro
