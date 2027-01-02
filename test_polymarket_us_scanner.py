@@ -78,6 +78,20 @@ class PolymarketUSScannerTests(unittest.TestCase):
         self.assertIn("assetPriceTerms", diagnostics["sample_market_keys"])
         self.assertEqual(diagnostics["sample_question"], "Bitcoin Up or Down?")
 
+    def test_search_finds_btc_market_when_general_pages_are_sports_only(self):
+        row = market("bitcoin-up-down", "eth")
+        row["assetPriceTerms"] = None
+        row["question"] = "Bitcoin Up or Down?"
+        row["endDate"] = (NOW + timedelta(minutes=5)).isoformat()
+        class SearchClient(FakeClient):
+            def search(self, query, limit):
+                self.assertions = (query, limit)
+                return {"events": [{"markets": [row]}]}
+        client = SearchClient([])
+        result = discover_btc_markets(client, NOW)
+        self.assertEqual([item["slug"] for item in result], ["bitcoin-up-down"])
+        self.assertEqual(client.assertions, ("Bitcoin", 100))
+
     def test_paginates_past_a_full_first_page(self):
         first_page = []
         for index in range(500):
