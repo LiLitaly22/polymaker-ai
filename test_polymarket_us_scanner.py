@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from polymarket_us_scanner import (
     MarketScanError,
@@ -51,7 +51,7 @@ class PolymarketUSScannerTests(unittest.TestCase):
         ]
         client = FakeClient([
             market(),
-            market("eth-window", "eth"),
+            dict(market("eth-window", "eth"), question="Ethereum Up or Down?"),
             market("too-late", "btc", "2026-12-31T12:25:00Z"),
             non_binary,
         ])
@@ -101,6 +101,7 @@ class PolymarketUSScannerTests(unittest.TestCase):
         first_page = []
         for index in range(500):
             row = market(f"eth-{index}", "eth")
+            row["question"] = "Ethereum Up or Down?"
             row["id"] = str(index)
             first_page.append(row)
         second = market("btc-on-page-two")
