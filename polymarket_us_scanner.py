@@ -19,6 +19,7 @@ class MarketScanError(RuntimeError):
 
 MARKET_LIST_CACHE_TTL_SECONDS = 30
 _MARKET_LIST_CACHE: dict[int, tuple[float, list[dict], int]] = {}
+_SEARCH_CACHE: tuple[float, list[dict], dict] | None = None
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -107,19 +108,88 @@ def discover_btc_markets(
         if isinstance(client, PolymarketUSMarketData):
             _MARKET_LIST_CACHE[limit] = (time.monotonic(), list(markets), pages_fetched)
 
+    search_diagnostics = {
+        "search_events_returned": 0,
+        "search_markets_returned": 0,
+        "search_sample_event_keys": [],
+        "search_error": None,
+    }
+    search_markets = []
+    if isinstance(client, PolymarketUSMarketData):
+        global _SEARCH_CACHE
+        cached_search = _SEARCH_CACHE
+        if (cached_search is not None
+                and time.monotonic() - cached_search[0] < MARKET_LIST_CACHE_TTL_SECONDS):
+            search_markets = list(cached_search[1])
+            search_diagnostics.update(cached_search[2])
+        else:
+            try:
+                search_response = client.search("Bitcoin", limit=100)
+                events = search_response.get("events") if isinstance(search_response, dict) else None
+                if not isinstance(events, list):
+                    events = []
+                search_diagnostics["search_events_returned"] = len(events)
+                if events and isinstance(events[0], dict):
+                    search_diagnostics["search_sample_event_keys"] = sorted(events[0].keys())
+                direct = search_response.get("markets") if isinstance(search_response, dict) else None
+                if isinstance(direct, list):
+                    search_markets.extend(item for item in direct if isinstance(item, dict))
+                for event in events:
+                    if not isinstance(event, dict):
+                        continue
+                    nested = event.get("markets")
+                    if isinstance(nested, list):
+                        search_markets.extend(item for item in nested if isinstance(item, dict))
+                    single = event.get("market")
+                    if isinstance(single, dict):
+                        search_markets.append(single)
+                    if isinstance(event.get("marketSides"), list):
+                        search_markets.append(event)
+                search_diagnostics["search_markets_returned"] = len(search_markets)
+            except Exception as error:
+                search_diagnostics["search_error"] = type(error).__name__
+            _SEARCH_CACHE = (
+                time.monotonic(), list(search_markets), dict(search_diagnostics)
+            )
+    if search_markets:
+        known = {
+            str(item.get("id") or item.get("slug") or "")
+            for item in markets if isinstance(item, dict)
+        }
+        for item in search_markets:
+            identity = str(item.get("id") or item.get("slug") or "")
+            if not identity or identity not in known:
+                markets.append(item)
+                if identity:
+                    known.add(identity)
+
     found = []
     btc_asset_count = 0
     btc_window_count = 0
+    btc_candidate_samples = []
     for market in markets:
         if not isinstance(market, dict):
             continue
         terms = market.get("assetPriceTerms")
         asset = terms.get("asset") if isinstance(terms, dict) else None
         symbol = asset.get("symbol") if isinstance(asset, dict) else None
-        if str(symbol or "").lower() not in ("btc", "bitcoin"):
+        question_text = str(market.get("question") or market.get("title") or "")
+        identity_text = str(market.get("slug") or "")
+        is_btc = (
+            str(symbol or "").lower() in ("btc", "bitcoin")
+            or "bitcoin" in question_text.lower()
+            or "bitcoin" in identity_text.lower()
+            or "btc" in identity_text.lower()
+        )
+        if not is_btc:
             continue
         btc_asset_count += 1
-        end_time = _parse_time(terms.get("windowEnd"))
+        if len(btc_candidate_samples) < 3:
+            btc_candidate_samples.append(market)
+        end_value = (
+            terms.get("windowEnd") if isinstance(terms, dict) else None
+        ) or market.get("endDate")
+        end_time = _parse_time(end_value)
         if end_time is None or not now < end_time <= cutoff:
             continue
         btc_window_count += 1
@@ -161,6 +231,16 @@ def discover_btc_markets(
                 markets[0].get("assetPriceTerms")
                 if isinstance(markets[0].get("assetPriceTerms"), dict) else None
             ) if markets else None,
+            **search_diagnostics,
+            "btc_candidate_samples": [
+                {
+                    "question": str(item.get("question") or item.get("title") or "")[:120],
+                    "slug": str(item.get("slug") or "")[:120],
+                    "asset_price_terms": item.get("assetPriceTerms"),
+                    "end_date": item.get("endDate"),
+                }
+                for item in btc_candidate_samples
+            ],
         })
     return found
 
