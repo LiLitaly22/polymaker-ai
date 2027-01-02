@@ -21,7 +21,8 @@ API_KEY = os.getenv("SOLANA_TRACKER_API_KEY", "").strip()
 BUY_USD = float(os.getenv("SOLANA_MIRROR_PAPER_BUY_USD", "100"))
 HOLD_SECONDS = int(os.getenv("SOLANA_MIRROR_PAPER_HOLD_SECONDS", "1800"))
 POLL_SECONDS = max(3, min(60, int(os.getenv("SOLANA_MIRROR_PAPER_POLL_SECONDS", "5"))))
-MAX_OPEN_POSITIONS = max(1, min(250, int(os.getenv("SOLANA_MIRROR_PAPER_MAX_OPEN", "100"))))
+MAX_OPEN_POSITIONS = max(1, min(250, int(os.getenv("SOLANA_MIRROR_PAPER_MAX_OPEN", "50"))))
+STARTING_CASH_USD = max(100.0, float(os.getenv("SOLANA_MIRROR_PAPER_STARTING_CASH_USD", "10000")))
 MIN_SOURCE_BUY_USD = float(os.getenv("SOLANA_MIRROR_MIN_SOURCE_BUY_USD", "5"))
 SLIPPAGE_BPS = max(0, min(2000, int(os.getenv("SOLANA_MIRROR_PAPER_SLIPPAGE_BPS", "50"))))
 FEE_BPS = max(0, min(500, int(os.getenv("SOLANA_MIRROR_PAPER_FEE_BPS", "30"))))
@@ -97,8 +98,8 @@ def new_state(wallet=None):
         "closed_positions": [],
         "source_sells": [],
         "skipped_trades": [],
-        "starting_cash_usd": 10000.0,
-        "cash_usd": 10000.0,
+        "starting_cash_usd": STARTING_CASH_USD,
+        "cash_usd": STARTING_CASH_USD,
     }
 
 
@@ -117,7 +118,7 @@ def load_state(path=None, wallet=None):
         state.setdefault("closed_positions", [])
         state.setdefault("source_sells", [])
         state.setdefault("skipped_trades", [])
-        state.setdefault("starting_cash_usd", 10000.0)
+        state.setdefault("starting_cash_usd", STARTING_CASH_USD)
         state.setdefault("cash_usd", state["starting_cash_usd"])
         state.setdefault("initialized", False)
         return state
@@ -420,6 +421,12 @@ def poll_once(state=None, session=None, now=None):
         seen_ids.append(trade["id"])
         state["last_trade_at"] = trade["timestamp"]
         if trade["side"] == "buy":
+            required_cash = BUY_USD * (1 + FEE_BPS / 10000.0)
+            if _number(state.get("cash_usd"), STARTING_CASH_USD) < required_cash:
+                state.setdefault("skipped_trades", []).append({
+                    "trade_id": trade["id"], "reason": "insufficient_paper_cash",
+                })
+                continue
             if trade["volume_usd"] < MIN_SOURCE_BUY_USD:
                 state.setdefault("skipped_trades", []).append({
                     "trade_id": trade["id"], "reason": "source_buy_below_minimum",
@@ -455,6 +462,7 @@ def poll_once(state=None, session=None, now=None):
             )
 
     state["seen_trade_ids"] = seen_ids[-2000:]
+    state["skipped_trades"] = state.get("skipped_trades", [])[-1000:]
     state["last_poll_at"] = _utc_iso(now)
     closed = _close_due_positions(state, session, now)
     if closed:
@@ -481,6 +489,8 @@ def paper_summary(state=None):
         "paper_only": True,
         "source_wallet_label": "tracked_public_wallet",
         "paper_buy_usd": BUY_USD,
+        "starting_cash_usd": _number(state.get("starting_cash_usd"), STARTING_CASH_USD),
+        "max_open_positions": MAX_OPEN_POSITIONS,
         "hold_seconds": HOLD_SECONDS,
         "poll_seconds": POLL_SECONDS,
         "open_positions": len(open_positions),
