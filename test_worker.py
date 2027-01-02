@@ -46,6 +46,9 @@ class WorkerTests(unittest.TestCase):
         ):
             result = worker.paper_status_snapshot()
         self.assertEqual(result["pumpfun"]["open_positions"], 1)
+        self.assertEqual(result["pumpfun"]["min_market_cap_sol"], 15.0)
+        self.assertEqual(result["pumpfun"]["min_virtual_sol"], 10.0)
+        self.assertEqual(result["pumpfun"]["max_unpriced_seconds"], 60)
         self.assertEqual(result["established_coin"]["position_mode"], "paper")
         self.assertEqual(result["established_coin"]["realized_paper_pnl_lamports"], 1234)
         self.assertNotIn("mint-secret", str(result))
