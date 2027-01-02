@@ -11,7 +11,7 @@ import established_coin_strategy as strategy
 
 class EstablishedCoinStrategyTests(unittest.TestCase):
     def test_paper_universe_has_verified_non_pumpfun_candidates(self):
-        by_symbol = {coin["symbol"]: coin["mint"] for coin in strategy.ESTABLISHED_COINS}
+        by_symbol = {coin["symbol"]: coin["mint"] for coin in strategy.PAPER_COINS}
         self.assertEqual(
             by_symbol,
             {
