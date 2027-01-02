@@ -1,10 +1,25 @@
 import unittest
+import os
 from unittest.mock import patch
 
 import worker
 
 
 class WorkerTests(unittest.TestCase):
+    def test_start_paper_monitors_forces_live_off_before_starting(self):
+        with patch.dict("os.environ", {
+            "PUMP_FUN_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LIVE_TRADING_ENABLED": "true",
+            "RAYDIUM_LAUNCHLAB_LIVE_ENABLED": "true",
+        }), patch.object(worker.pumpfun_paper, "start_monitor", return_value=None) as pump, \
+             patch.object(worker.established_strategy, "start_monitor", return_value=None) as established:
+            self.assertEqual(worker.start_paper_monitors(), (None, None))
+            self.assertEqual(os.environ["PUMP_FUN_LIVE_TRADING_ENABLED"], "false")
+            self.assertEqual(os.environ["RAYDIUM_LIVE_TRADING_ENABLED"], "false")
+            self.assertEqual(os.environ["RAYDIUM_LAUNCHLAB_LIVE_ENABLED"], "false")
+        pump.assert_called_once()
+        established.assert_called_once()
+
     def test_diagnostic_token_requires_exact_bearer_secret(self):
         self.assertTrue(worker.diagnostic_token_matches("Bearer secret", "secret"))
         self.assertFalse(worker.diagnostic_token_matches("secret", "secret"))
