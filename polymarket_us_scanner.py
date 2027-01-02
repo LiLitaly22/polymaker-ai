@@ -48,8 +48,13 @@ def discover_btc_markets(
     now: datetime | None = None,
     window_minutes: int = 20,
     limit: int = 500,
+    diagnostics: dict | None = None,
 ) -> list[dict]:
-    """Find active, tradable binary BTC markets ending within the next window."""
+    """Find active, tradable binary BTC markets ending within the next window.
+
+    Page through the public market list so a busy first page cannot hide BTC
+    windows. Optional diagnostics explain exactly where candidates were filtered.
+    """
     if isinstance(window_minutes, bool) or not isinstance(window_minutes, int) or window_minutes <= 0:
         raise ValueError("window_minutes must be a positive integer")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
@@ -61,12 +66,37 @@ def discover_btc_markets(
     now = now.astimezone(timezone.utc)
     cutoff = now + timedelta(minutes=window_minutes)
 
-    response = client.list_markets(limit=limit, active=True, closed=False, archived=False)
-    markets = response.get("markets")
-    if not isinstance(markets, list):
-        raise MarketScanError("Market list response is missing a markets array")
+    markets = []
+    seen_market_ids = set()
+    pages_fetched = 0
+    for page in range(10):
+        filters = {
+            "limit": limit, "active": True, "closed": False, "archived": False,
+        }
+        if page:
+            filters["offset"] = page * limit
+        response = client.list_markets(**filters)
+        rows = response.get("markets")
+        if not isinstance(rows, list):
+            raise MarketScanError("Market list response is missing a markets array")
+        pages_fetched += 1
+        new_rows = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            identity = str(row.get("id") or row.get("slug") or "")
+            if identity and identity in seen_market_ids:
+                continue
+            if identity:
+                seen_market_ids.add(identity)
+            new_rows.append(row)
+        markets.extend(new_rows)
+        if len(rows) < limit or not new_rows:
+            break
 
     found = []
+    btc_asset_count = 0
+    btc_window_count = 0
     for market in markets:
         if not isinstance(market, dict):
             continue
@@ -75,9 +105,11 @@ def discover_btc_markets(
         symbol = asset.get("symbol") if isinstance(asset, dict) else None
         if str(symbol or "").lower() not in ("btc", "bitcoin"):
             continue
+        btc_asset_count += 1
         end_time = _parse_time(terms.get("windowEnd"))
         if end_time is None or not now < end_time <= cutoff:
             continue
+        btc_window_count += 1
         slug = market.get("slug")
         sides = market.get("marketSides")
         if not isinstance(slug, str) or not slug.strip() or not isinstance(sides, list) or len(sides) != 2:
@@ -103,6 +135,14 @@ def discover_btc_markets(
                 for side in sides
             ],
         })
+    if diagnostics is not None:
+        diagnostics.update({
+            "pages_fetched": pages_fetched,
+            "markets_returned": len(markets),
+            "btc_asset_markets": btc_asset_count,
+            "btc_markets_in_window": btc_window_count,
+            "tradable_binary_btc_markets": len(found),
+        })
     return found
 
 
@@ -111,10 +151,13 @@ def fetch_btc_market_snapshots(
     now: datetime | None = None,
     window_minutes: int = 20,
     limit: int = 500,
+    diagnostics: dict | None = None,
 ) -> list[dict]:
     """Attach verified BBO fields to each qualifying BTC market, read-only."""
     client = client or PolymarketUSMarketData()
-    markets = discover_btc_markets(client, now, window_minutes, limit)
+    markets = discover_btc_markets(
+        client, now, window_minutes, limit, diagnostics=diagnostics
+    )
     snapshots = []
     for market in markets:
         response = client.get_bbo(market["slug"])
