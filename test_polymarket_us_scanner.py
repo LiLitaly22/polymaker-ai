@@ -63,12 +63,14 @@ class PolymarketUSScannerTests(unittest.TestCase):
 
     def test_reports_why_btc_candidates_were_filtered(self):
         next_window = market()
+        next_window["id"] = "btc-in-window"
         next_window["assetPriceTerms"]["marketType"] = "ASSET_PRICE_MARKET_TYPE_UP_DOWN"
-        client = FakeClient([
-            next_window,
-            market("eth-window", "eth"),
-            market("too-late", "btc", "2026-12-31T12:25:00Z"),
-        ])
+        eth_window = market("eth-window", "eth")
+        eth_window["id"] = "eth-window-id"
+        eth_window["question"] = "Ethereum Up or Down?"
+        too_late = market("too-late", "btc", "2026-12-31T12:25:00Z")
+        too_late["id"] = "btc-too-late"
+        client = FakeClient([next_window, eth_window, too_late])
         diagnostics = {}
         result = discover_btc_markets(client, NOW, diagnostics=diagnostics)
         self.assertEqual(len(result), 1)
