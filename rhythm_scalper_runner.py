@@ -355,6 +355,16 @@ class PaperRunner:
                 take_profit_net_bps=75.0, stop_loss_net_bps=150.0,
                 cooldown_candles=1, min_movement_score=55.0,
             ),
+            # Deliberately paper-only probe for the current low-volume regime.
+            # The baseline and existing experiments retain their original gates.
+            "low_volume_probe": replace(
+                cfg, min_liquidity_usd=min(cfg.min_liquidity_usd, 5000.0),
+                min_volume_5m_usd=min(cfg.min_volume_5m_usd, 50.0),
+                min_buy_ratio=min(cfg.min_buy_ratio, 0.45),
+                min_relative_volume=min(cfg.min_relative_volume, 0.80),
+                take_profit_net_bps=100.0, stop_loss_net_bps=200.0,
+                cooldown_candles=1, min_movement_score=45.0,
+            ),
         }
         self.experimental_states = {
             name: ledger.load_strategy_state(name)
