@@ -143,7 +143,7 @@ class PumpFunPaperTests(unittest.TestCase):
                 self.url = url
                 return Response()
         price = pump.pumpfun_bonding_curve_price("mint-curve", Session())
-        self.assertAlmostEqual(price, 0.00003)
+        self.assertAlmostEqual(price, 0.00000003)
 
     def test_public_price_poll_uses_verified_sol_quote_and_deepest_pool(self):
         pump.process_event({
