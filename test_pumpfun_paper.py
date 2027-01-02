@@ -250,5 +250,36 @@ class PumpFunPaperTests(unittest.TestCase):
         self.assertIn("mint-hold", self.state["positions"])
 
 
+    def test_paper_summary_reports_win_rate_holds_profit_factor_and_exit_reasons(self):
+        state = {
+            "cash_sol": 1.0,
+            "positions": {},
+            "trades": [
+                {
+                    "status": "paper_sold", "cost_sol": 0.1,
+                    "realized_pnl_sol": 0.02,
+                    "opened_at": "2027-01-01T00:00:00+00:00",
+                    "sold_at": "2027-01-01T00:10:00+00:00",
+                    "exit_reason": "take_profit_50_percent",
+                },
+                {
+                    "status": "paper_sold", "cost_sol": 0.1,
+                    "realized_pnl_sol": -0.01,
+                    "opened_at": "2027-01-01T00:00:00+00:00",
+                    "sold_at": "2027-01-01T00:10:00+00:00",
+                    "exit_reason": "stop_loss_20_percent",
+                },
+            ],
+        }
+        summary = pump.paper_summary(state)
+        self.assertEqual(summary["wins"], 1)
+        self.assertEqual(summary["losses"], 1)
+        self.assertEqual(summary["win_rate_pct"], 50.0)
+        self.assertEqual(summary["average_return_pct"], 5.0)
+        self.assertEqual(summary["average_hold_minutes"], 10.0)
+        self.assertEqual(summary["profit_factor"], 2.0)
+        self.assertEqual(summary["max_drawdown_sol"], 0.01)
+        self.assertEqual(summary["exit_reasons"]["take_profit_50_percent"], 1)
+
 if __name__ == "__main__":
     unittest.main()
